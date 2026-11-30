@@ -41,13 +41,14 @@ fn rects(character: char) -> Vec<(u32, u32, u32, u32)> {
 }
 
 #[test]
-fn only_straight_lines_junctions_and_blocks_are_drawn() {
+fn every_box_drawing_and_block_character_is_drawn() {
     for drawn in [
-        '─', '┃', '┼', '╋', '═', '║', '╬', '╴', '╿', '▀', '█', '░', '▟',
+        '─', '┃', '┼', '╋', '═', '║', '╬', '╴', '╿', '▀', '█', '░', '▟', '┄', '┋', '╌', '╏', '╭',
+        '╰', '╱', '╳',
     ] {
         assert!(is_drawn(drawn), "{drawn}");
     }
-    for from_font in ['┄', '┋', '╌', '╏', '╭', '╰', '╱', '╳', '■', 'a'] {
+    for from_font in ['\u{24FF}', '■', 'a'] {
         assert!(!is_drawn(from_font), "{from_font}");
     }
 }
@@ -59,7 +60,7 @@ fn every_drawn_character_has_a_glyph_and_the_others_none() {
         let shape = glyph(character, TALL, 1);
         assert_eq!(shape.is_some(), is_drawn(character), "U+{code:X}");
         assert!(
-            shape.is_none_or(|shape| !shape.rects().is_empty()),
+            shape.is_none_or(|shape| !shape.rects().is_empty() || !shape.quads().is_empty()),
             "U+{code:X}"
         );
     }
@@ -256,4 +257,170 @@ fn shades_fill_the_cell_at_a_quarter_half_and_three_quarters() {
         assert_eq!(rects(shade), [(0, 0, 8, 16)]);
     }
     assert_eq!(glyph('█', TALL, 1).unwrap().opacity(), 1.0);
+}
+
+#[test]
+fn dashes_and_gaps_are_equal_with_half_a_gap_at_each_end() {
+    let wide = CellPixels {
+        width: 12,
+        height: 7,
+    };
+    assert_eq!(bitmap('┄', wide, 1)[3], ".##..##..##.");
+    assert_eq!(bitmap('┈', wide, 1)[3], ".#..#..#..#.");
+    let wider = CellPixels {
+        width: 16,
+        height: 7,
+    };
+    assert_eq!(bitmap('╌', wider, 1)[3], "..####....####..");
+    assert_eq!(
+        bitmap('╍', wider, 1)[2..4],
+        ["..####....####..", "..####....####.."].map(String::from)
+    );
+}
+
+#[test]
+fn vertical_dashes_run_down_the_middle_column() {
+    assert_eq!(
+        bitmap(
+            '┆',
+            CellPixels {
+                width: 5,
+                height: 12
+            },
+            1
+        ),
+        [
+            ".....", "..#..", "..#..", ".....", ".....", "..#..", "..#..", ".....", ".....",
+            "..#..", "..#..", "....."
+        ]
+    );
+    assert_eq!(
+        rects('┋'),
+        [(3, 1, 2, 2), (3, 5, 2, 2), (3, 9, 2, 2), (3, 13, 2, 2)]
+    );
+}
+
+#[test]
+fn dashes_keep_their_spacing_across_cells() {
+    for code in (0x2504..=0x250B).chain(0x254C..=0x254F) {
+        let character = char::from_u32(code).unwrap();
+        for width in 5..24 {
+            let cell = CellPixels { width, height: 16 };
+            let run: String = (0..3).map(|_| edge_along(character, cell)).collect();
+            // Between dashes, so not the half gaps at the ends of the run.
+            let gaps: Vec<usize> = run
+                .trim_matches('.')
+                .split('#')
+                .filter(|gap| !gap.is_empty())
+                .map(str::len)
+                .collect();
+            let (shortest, longest) = (gaps.iter().min(), gaps.iter().max());
+            assert!(
+                longest
+                    .zip(shortest)
+                    .is_some_and(|(long, short)| long - short <= 1),
+                "U+{code:X} width {width}: {run}"
+            );
+        }
+    }
+}
+
+/// The pixels along the middle of a dashed character's line.
+fn edge_along(character: char, cell: CellPixels) -> String {
+    let rows = bitmap(character, cell, 1);
+    let vertical = u32::from(character) % 4 >= 2;
+    let middle = (cell.width as usize - 1) / 2;
+    match vertical {
+        true => rows.iter().map(|row| &row[middle..=middle]).collect(),
+        false => rows[(cell.height as usize - 1) / 2].clone(),
+    }
+}
+
+#[test]
+fn dashes_sit_where_the_straight_line_of_their_weight_does() {
+    for (dashed, straight) in [('┄', '─'), ('┅', '━'), ('┆', '│'), ('┇', '┃'), ('╍', '━')]
+    {
+        let line = rects(straight);
+        for dash in rects(dashed) {
+            let across = match straight {
+                '─' | '━' => (dash.1, dash.3, line[0].1, line[0].3),
+                _ => (dash.0, dash.2, line[0].0, line[0].2),
+            };
+            assert_eq!((across.0, across.1), (across.2, across.3), "{dashed}");
+        }
+    }
+}
+
+/// The quadrilaterals' corners rounded to hundredths, for exact comparisons.
+fn quads(character: char, cell: CellPixels) -> Vec<[(f32, f32); 4]> {
+    let round = |(x, y): (f32, f32)| ((x * 100.0).round() / 100.0, (y * 100.0).round() / 100.0);
+    glyph(character, cell, 1)
+        .expect("drawn")
+        .quads()
+        .iter()
+        .map(|quad| quad.corners.map(round))
+        .collect()
+}
+
+#[test]
+fn a_rounded_corner_meets_the_straight_lines_at_both_cell_edges() {
+    assert_eq!(rects('╭'), [(3, 11, 1, 5), (7, 7, 1, 1)]);
+    // The arc reaches the left edge itself: the line's centre is nearer the left.
+    assert_eq!(rects('╮'), [(3, 11, 1, 5)]);
+    assert_eq!(rects('╯'), [(3, 0, 1, 4)]);
+    assert_eq!(rects('╰'), [(3, 0, 1, 4), (7, 7, 1, 1)]);
+    let arc = quads('╭', TALL);
+    assert_eq!((arc[0][0], arc[0][3]), ((3.0, 11.0), (4.0, 11.0)));
+    assert_eq!((arc[7][1], arc[7][2]), ((7.0, 7.0), (7.0, 8.0)));
+}
+
+#[test]
+fn a_rounded_corner_has_a_radius_of_about_half_the_narrower_cell_side() {
+    let arc = quads(
+        '╯',
+        CellPixels {
+            width: 11,
+            height: 32,
+        },
+    );
+    // Light lines through x 5.5 and y 15.5: a radius of 5.5 from the centre (0, 10).
+    assert_eq!((arc[0][0], arc[0][3]), ((6.0, 10.0), (5.0, 10.0)));
+    assert_eq!((arc[7][1], arc[7][2]), ((0.0, 16.0), (0.0, 15.0)));
+}
+
+#[test]
+fn a_rounded_corner_arc_is_one_unbroken_stroke() {
+    for character in ['╭', '╮', '╯', '╰'] {
+        let arc = quads(character, TALL);
+        assert_eq!(arc.len(), ARC_SEGMENTS);
+        for pair in arc.windows(2) {
+            assert_eq!(
+                (pair[0][1], pair[0][2]),
+                (pair[1][0], pair[1][3]),
+                "{character}"
+            );
+        }
+    }
+}
+
+#[test]
+fn diagonals_run_corner_to_corner_and_continue_into_the_next_row() {
+    let cell = CellPixels {
+        width: 6,
+        height: 8,
+    };
+    // Half a light line across the diagonal, measured along a row: 0.5 * 10 / 8, rounded.
+    assert_eq!(
+        quads('╲', cell),
+        [[(-0.63, 0.0), (0.63, 0.0), (6.63, 8.0), (5.38, 8.0)]]
+    );
+    for (character, step) in [('╲', 6.0), ('╱', -6.0)] {
+        let [top_left, top_right, bottom_right, bottom_left] =
+            glyph(character, cell, 1).unwrap().quads()[0].corners;
+        let next_row = |(x, y): (f32, f32)| (x - step, y - 8.0);
+        assert_eq!(next_row(bottom_left), top_left, "{character}");
+        assert_eq!(next_row(bottom_right), top_right, "{character}");
+    }
+    assert_eq!(quads('╳', cell).len(), 2);
+    assert!(glyph('╳', cell, 1).unwrap().rects().is_empty());
 }

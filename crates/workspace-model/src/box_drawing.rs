@@ -1,15 +1,25 @@
 //! Box-drawing and block characters drawn as rectangles filling the cell edge to edge, so lines
-//! join across cells without the gaps a font's glyph bounds leave between rows.
+//! join across cells without the gaps a font's glyph bounds leave between rows. Rounded corners
+//! and diagonals add quadrilaterals, painted antialiased.
 //!
-//! The geometry is in whole device pixels from the cell's top-left corner.
+//! The geometry is in device pixels from the cell's top-left corner, whole for rectangles.
 
 #[cfg(test)]
 mod tests;
 
 /// The most rectangles one character needs: four double arms of two strokes each.
 const MAX_RECTS: usize = 8;
+/// Quadrilaterals approximating a rounded corner's quarter circle: the most one character needs.
+const ARC_SEGMENTS: usize = 8;
 const FIRST_LINE: u32 = 0x2500;
-const FIRST_BLOCK: u32 = 0x2580;
+const FIRST_DASH: u32 = 0x2504;
+const LAST_DASH: u32 = 0x250B;
+const FIRST_DOUBLE_DASH: u32 = 0x254C;
+const LAST_DOUBLE_DASH: u32 = 0x254F;
+const FIRST_ROUNDED: u32 = 0x256D;
+/// The diagonals U+2571 to U+2573 are this plus 1 (╱), 2 (╲) and 3 (both, ╳).
+const DIAGONAL_BASE: u32 = 0x2570;
+const LAST_DIAGONAL: u32 = 0x2573;
 const UPPER_HALF: u32 = 0x2580;
 const FULL_BLOCK: u32 = 0x2588;
 const LOWER_EIGHTH: u32 = 0x2581;
@@ -33,7 +43,7 @@ fn eighths(extent: u32, count: u32) -> u32 {
 const SHADE_STEP: f32 = 0.25;
 
 /// The arms of U+2500 to U+257F as up, right, down, left: `.` none, `l` light, `h` heavy,
-/// `d` double. Empty: dashed lines, rounded corners and diagonals, still drawn from the font.
+/// `d` double. Empty: dashed lines, rounded corners and diagonals, drawn by their own functions.
 const LINES: [&str; 128] = [
     // U+2500
     ".l.l", ".h.h", "l.l.", "h.h.", "", "", "", "", "", "", "", "", ".ll.", ".hl.", ".lh.", ".hh.",
@@ -53,6 +63,10 @@ const LINES: [&str; 128] = [
     "", "", "", "", "...l", "l...", ".l..", "..l.", "...h", "h...", ".h..", "..h.", ".h.l", "l.h.",
     ".l.h", "h.l.",
 ];
+
+/// The sides the arms of the rounded corners U+256D to U+2570 (╭╮╯╰) go to, as (horizontal,
+/// vertical): 1 toward the right or bottom, -1 toward the left or top.
+const ROUNDED: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
 
 /// Quadrants of U+2596 to U+259F, as bits: upper left 1, upper right 2, lower left 4, lower
 /// right 8.
@@ -94,11 +108,21 @@ impl BoxRect {
     }
 }
 
-/// The rectangles of one character, painted in the foreground at `opacity`.
+/// A convex quadrilateral in device pixels from the cell's top-left corner, its corners in
+/// order around it. It may reach a little past the cell, where a diagonal's stroke does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoxQuad {
+    pub corners: [(f32, f32); 4],
+}
+
+/// The rectangles and antialiased quadrilaterals of one character, painted in the foreground at
+/// `opacity`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxGlyph {
     rects: [BoxRect; MAX_RECTS],
     len: usize,
+    quads: [BoxQuad; ARC_SEGMENTS],
+    quad_len: usize,
     opacity: f32,
 }
 
@@ -107,6 +131,8 @@ impl BoxGlyph {
         Self {
             rects: [BoxRect::default(); MAX_RECTS],
             len: 0,
+            quads: [BoxQuad::default(); ARC_SEGMENTS],
+            quad_len: 0,
             opacity,
         }
     }
@@ -115,8 +141,18 @@ impl BoxGlyph {
         &self.rects[..self.len]
     }
 
+    /// The parts painted as an antialiased path: arcs and diagonals.
+    pub fn quads(&self) -> &[BoxQuad] {
+        &self.quads[..self.quad_len]
+    }
+
     pub fn opacity(&self) -> f32 {
         self.opacity
+    }
+
+    fn push_quad(&mut self, quad: BoxQuad) {
+        self.quads[self.quad_len] = quad;
+        self.quad_len += 1;
     }
 
     /// Adds `rect` unless it is empty.
@@ -128,11 +164,10 @@ impl BoxGlyph {
     }
 }
 
-/// Whether `character` is drawn by `glyph` rather than from the font. A range test first: this
-/// runs for every visible cell.
+/// Whether `character` is drawn by `glyph` rather than from the font: every box-drawing and
+/// block element. A range test: this runs for every visible cell.
 pub fn is_drawn(character: char) -> bool {
-    let code = u32::from(character);
-    (FIRST_LINE..=LAST_BLOCK).contains(&code) && (code >= FIRST_BLOCK || line_arms(code).is_some())
+    (FIRST_LINE..=LAST_BLOCK).contains(&u32::from(character))
 }
 
 /// The width of a light line in device pixels for a cell `cell_height` pixels high: a
@@ -148,12 +183,15 @@ pub fn device_pixel(logical: f32, scale_factor: f32) -> f32 {
     (scaled.abs() - 0.5).ceil().copysign(scaled)
 }
 
-/// The rectangles drawing `character` in a cell, given the light line thickness, or `None`
-/// when the font draws it.
+/// The rectangles and quadrilaterals drawing `character` in a cell, given the light line
+/// thickness, or `None` when the font draws it.
 pub fn glyph(character: char, cell: CellPixels, light: u32) -> Option<BoxGlyph> {
     let code = u32::from(character);
     line_arms(code)
         .map(|arms| lines(arms, cell, light))
+        .or_else(|| dashed(code, cell, light))
+        .or_else(|| rounded(code, cell, light))
+        .or_else(|| diagonal(code, cell, light))
         .or_else(|| block(code, cell))
 }
 
@@ -283,6 +321,136 @@ impl Axis {
         }
         self.across == [Weight::Double; 2] && self.arms[1 - end] == Weight::None
     }
+}
+
+/// The dash count and the line a dashed character breaks up (0 light horizontal, 1 heavy
+/// horizontal, 2 light vertical, 3 heavy vertical): U+2504 to U+250B are four of three dashes
+/// then four of four, U+254C to U+254F four of two.
+fn dash_style(code: u32) -> Option<(u32, u32)> {
+    match code {
+        FIRST_DASH..=LAST_DASH => Some((3 + (code - FIRST_DASH) / 4, (code - FIRST_DASH) % 4)),
+        FIRST_DOUBLE_DASH..=LAST_DOUBLE_DASH => Some((2, code - FIRST_DOUBLE_DASH)),
+        _ => None,
+    }
+}
+
+fn dashed(code: u32, cell: CellPixels, light: u32) -> Option<BoxGlyph> {
+    let (count, style) = dash_style(code)?;
+    let thickness = [Weight::Light, Weight::Heavy][(style % 2) as usize].span(light);
+    let vertical = usize::from(style >= 2);
+    let (length, width) = [(cell.width, cell.height), (cell.height, cell.width)][vertical];
+    let offset = width.saturating_sub(thickness) / 2;
+    let mut glyph = BoxGlyph::new(1.0);
+    for dash in 0..count {
+        let (from, to) = dash_extent(length, count, dash);
+        let rect = BoxRect::corners(offset, from, offset + thickness, to);
+        glyph.push([rect.transposed(), rect][vertical]);
+    }
+    Some(glyph)
+}
+
+/// Where dash `index` of `count` runs along `length`: dashes and gaps of equal length with
+/// half a gap at each end, so a dashed line keeps its spacing from cell to cell.
+fn dash_extent(length: u32, count: u32, index: u32) -> (u32, u32) {
+    let at = |quarters: u32| (length * quarters + 2 * count) / (4 * count);
+    (at(4 * index + 1), at(4 * index + 3))
+}
+
+/// A rounded corner: a quarter circle on the light lines' centres, tangent to both, then
+/// straight light lines from its ends to the cell edges.
+fn rounded(code: u32, cell: CellPixels, light: u32) -> Option<BoxGlyph> {
+    let (side_x, side_y) = *ROUNDED.get((code.checked_sub(FIRST_ROUNDED)?) as usize)?;
+    let arc = Arc::new(cell, light, side_x, side_y);
+    let mut glyph = BoxGlyph::new(1.0);
+    let offset = |extent: u32| extent.saturating_sub(light) / 2;
+    let (column, row) = (offset(cell.width), offset(cell.height));
+    let (top, bottom) = arm_run(arc.centre.1, side_y, cell.height);
+    glyph.push(BoxRect::corners(column, top, column + light, bottom));
+    let (left, right) = arm_run(arc.centre.0, side_x, cell.width);
+    glyph.push(BoxRect::corners(left, row, right, row + light));
+    for segment in 0..ARC_SEGMENTS {
+        glyph.push_quad(arc.segment(segment, light as f32 / 2.0));
+    }
+    Some(glyph)
+}
+
+/// The whole pixels from `from` to the cell edge on `side` (1 the far edge at `extent`, -1
+/// zero), covering the pixel `from` falls in.
+fn arm_run(from: f32, side: f32, extent: u32) -> (u32, u32) {
+    [(0, from.ceil() as u32), (from.floor() as u32, extent)][usize::from(side > 0.0)]
+}
+
+/// The centre line of a rounded corner's quarter circle.
+struct Arc {
+    centre: (f32, f32),
+    radius: f32,
+    /// The arms' sides, as in `ROUNDED`.
+    sides: (f32, f32),
+}
+
+impl Arc {
+    /// The circle through the light lines' centres, as large as fits the cell on every side.
+    fn new(cell: CellPixels, light: u32, side_x: f32, side_y: f32) -> Self {
+        let line = |extent: u32| (extent.saturating_sub(light) / 2) as f32 + light as f32 / 2.0;
+        let (x, y) = (line(cell.width), line(cell.height));
+        let radius = x
+            .min(cell.width as f32 - x)
+            .min(y)
+            .min(cell.height as f32 - y);
+        Self {
+            centre: (x + side_x * radius, y + side_y * radius),
+            radius,
+            sides: (side_x, side_y),
+        }
+    }
+
+    /// The point at `angle` (0 on the vertical line, a quarter turn on the horizontal one) and
+    /// `radius` from the centre.
+    fn point(&self, angle: f32, radius: f32) -> (f32, f32) {
+        (
+            self.centre.0 - self.sides.0 * radius * angle.cos(),
+            self.centre.1 - self.sides.1 * radius * angle.sin(),
+        )
+    }
+
+    /// Segment `index` of the stroke, `half` a line width on each side of the centre line.
+    fn segment(&self, index: usize, half: f32) -> BoxQuad {
+        let step = std::f32::consts::FRAC_PI_2 / ARC_SEGMENTS as f32;
+        let (from, to) = (step * index as f32, step * (index + 1) as f32);
+        let (outer, inner) = (self.radius + half, (self.radius - half).max(0.0));
+        BoxQuad {
+            corners: [
+                self.point(from, outer),
+                self.point(to, outer),
+                self.point(to, inner),
+                self.point(from, inner),
+            ],
+        }
+    }
+}
+
+/// A diagonal from corner to corner, ╳ both, its stroke cut level with the top and bottom cell
+/// edges so the diagonal in the next row continues it.
+fn diagonal(code: u32, cell: CellPixels, light: u32) -> Option<BoxGlyph> {
+    let bits = (DIAGONAL_BASE + 1..=LAST_DIAGONAL)
+        .contains(&code)
+        .then(|| code - DIAGONAL_BASE)?;
+    let (width, height) = (cell.width as f32, cell.height as f32);
+    let half = light as f32 / 2.0 * width.hypot(height) / height;
+    let mut glyph = BoxGlyph::new(1.0);
+    // Where ╱ and ╲ cross the top and bottom edges.
+    let strokes = [(width, 0.0), (0.0, width)].into_iter().enumerate();
+    for (_, (top, bottom)) in strokes.filter(|(bit, _)| bits & (1 << bit) != 0) {
+        glyph.push_quad(BoxQuad {
+            corners: [
+                (top - half, 0.0),
+                (top + half, 0.0),
+                (bottom + half, height),
+                (bottom - half, height),
+            ],
+        });
+    }
+    Some(glyph)
 }
 
 fn block(code: u32, cell: CellPixels) -> Option<BoxGlyph> {

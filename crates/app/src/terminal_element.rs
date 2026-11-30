@@ -10,7 +10,7 @@ use gpui_kit::{
     App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
     Entity, FocusHandle, Font, FontStyle, FontWeight, Global, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Path, Pixels, Point, ShapedLine, SharedString,
     StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, WindowTextSystem, fill,
     font, outline, point, px, relative, size,
 };
@@ -20,7 +20,7 @@ use term_core::alacritty_terminal::term::{RenderableContent, TermMode};
 use term_core::alacritty_terminal::vte::ansi::{CursorShape, NamedColor, Rgb};
 use term_core::{Palette, TermDimensions, TerminalSearch};
 use unicode_width::UnicodeWidthChar;
-use workspace_model::box_drawing::{self, CellPixels};
+use workspace_model::box_drawing::{self, BoxQuad, CellPixels};
 use workspace_model::{Platform, installed_font_family};
 
 use crate::scrollbar::{ScrollMetrics, ScrollbarLayout, ScrollbarState};
@@ -120,7 +120,7 @@ struct CursorCell {
     shape: CursorShape,
 }
 
-/// A box-drawing or block character, painted as quads instead of a font glyph.
+/// A box-drawing or block character, drawn as quads and paths instead of a font glyph.
 struct BoxCell {
     span: CellSpan,
     character: char,
@@ -178,7 +178,7 @@ pub struct PrepaintState {
     background: Hsla,
     backgrounds: Vec<PaintQuad>,
     /// Box-drawing and block characters, above the backgrounds and below the cursor.
-    boxes: Vec<PaintQuad>,
+    boxes: BoxShapes,
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     cursor: Option<PaintQuad>,
     marked_text: Option<(PaintQuad, Point<Pixels>, ShapedLine)>,
@@ -275,7 +275,7 @@ impl Element for TerminalElement {
             .iter()
             .map(|rect| fill(grid.bounds(rect.span), to_hsla(rect.color)))
             .collect();
-        let boxes = box_quads(&snapshot.boxes, grid, window.scale_factor());
+        let boxes = box_shapes(&snapshot.boxes, grid, window.scale_factor());
         let (cursor, cursor_origin) = prepare_cursor(
             snapshot.cursor.as_ref(),
             grid,
@@ -381,9 +381,12 @@ impl Element for TerminalElement {
         for quad in prepaint
             .backgrounds
             .drain(..)
-            .chain(prepaint.boxes.drain(..))
+            .chain(prepaint.boxes.quads.drain(..))
         {
             window.paint_quad(quad);
+        }
+        for (path, color) in prepaint.boxes.paths.drain(..) {
+            window.paint_path(path, color);
         }
         let line_height = prepaint.geometry.line_height;
         for (origin, line) in &prepaint.lines {
@@ -650,20 +653,29 @@ fn shape_lines(
         .collect()
 }
 
-/// The quads of the box-drawing and block cells, their edges on whole device pixels so lines
-/// in neighbouring cells join exactly.
-fn box_quads(cells: &[BoxCell], grid: CellGrid, scale_factor: f32) -> Vec<PaintQuad> {
-    let line_height = box_drawing::device_pixel(f32::from(grid.line_height), scale_factor);
-    let light = box_drawing::light_thickness(line_height as u32);
-    let mut quads = Vec::with_capacity(cells.len());
-    for cell in cells {
-        push_box_quads(&mut quads, cell, grid, scale_factor, light);
-    }
-    quads
+/// The box-drawing and block cells: quads with edges on whole device pixels, so lines in
+/// neighbouring cells join exactly, and one antialiased path per arc or diagonal cell.
+#[derive(Default)]
+struct BoxShapes {
+    quads: Vec<PaintQuad>,
+    paths: Vec<(Path<Pixels>, Hsla)>,
 }
 
-fn push_box_quads(
-    quads: &mut Vec<PaintQuad>,
+fn box_shapes(cells: &[BoxCell], grid: CellGrid, scale_factor: f32) -> BoxShapes {
+    let line_height = box_drawing::device_pixel(f32::from(grid.line_height), scale_factor);
+    let light = box_drawing::light_thickness(line_height as u32);
+    let mut shapes = BoxShapes {
+        quads: Vec::with_capacity(cells.len()),
+        paths: Vec::new(),
+    };
+    for cell in cells {
+        push_box_shapes(&mut shapes, cell, grid, scale_factor, light);
+    }
+    shapes
+}
+
+fn push_box_shapes(
+    shapes: &mut BoxShapes,
     cell: &BoxCell,
     grid: CellGrid,
     scale_factor: f32,
@@ -681,11 +693,32 @@ fn push_box_quads(
         return;
     };
     let color = to_hsla(cell.color).opacity(glyph.opacity());
-    quads.extend(glyph.rects().iter().map(|rect| {
+    shapes.quads.extend(glyph.rects().iter().map(|rect| {
         let origin = point(logical(left + rect.x as f32), logical(top + rect.y as f32));
         let extent = size(logical(rect.width as f32), logical(rect.height as f32));
         fill(Bounds::new(origin, extent), color)
     }));
+    let place = |(x, y): (f32, f32)| point(logical(left + x), logical(top + y));
+    if let Some(path) = box_path(glyph.quads(), place) {
+        shapes.paths.push((path, color));
+    }
+}
+
+/// One path filling `quads`, two triangles each, or none without quads.
+fn box_path(
+    quads: &[BoxQuad],
+    place: impl Fn((f32, f32)) -> Point<Pixels>,
+) -> Option<Path<Pixels>> {
+    let first = quads.first()?;
+    let mut path = Path::new(place(first.corners[0]));
+    // Texture coordinates GPUI's `Path::line_to` gives the triangles of a solid fill.
+    let solid = (point(0., 1.), point(0., 1.), point(0., 1.));
+    for quad in quads {
+        let [a, b, c, d] = quad.corners.map(&place);
+        path.push_triangle((a, b, c), solid);
+        path.push_triangle((a, c, d), solid);
+    }
+    Some(path)
 }
 
 /// The cursor quad, and the top-left of the cursor cell (the grid origin without a cursor).

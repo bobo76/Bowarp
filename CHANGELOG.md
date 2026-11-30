@@ -5,9 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
-- Terminal: box-drawing lines (light, heavy and double, with their junctions) and block
-  elements are drawn to fill the cell, so frames and bars join without gaps between rows and
-  columns.
+- Terminal: box-drawing characters (light, heavy, double and dashed lines, their junctions,
+  rounded corners and diagonals) and block elements are drawn to fill the cell, so frames and
+  bars join without gaps between rows and columns.
 - Sidebar: tab names and folders use the row's whole width; the menu and close buttons show
   only while the pointer is over the row (the selected row too), fading over the end of the
   text, and stay while that tab's menu is open. Ctrl+Shift+W and the right-click menu still
