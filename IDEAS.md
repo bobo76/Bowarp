@@ -1,0 +1,40 @@
+# Agent Workspace - Ideas
+
+Not committed to; not in [FEATURES.md](FEATURES.md) until picked, then moved to
+[BACKLOG.md](BACKLOG.md).
+
+- Named workspaces (the single window's tabs are already restored): save and open named
+  workspaces, offer to relaunch their tabs; restored tabs clearly marked "not running".
+  - Entry point: "Save as new config" in the tab context menu
+    ([reference](docs/ui-reference/tab-context-menu.png); "Share session" there is not planned).
+  - Opening one replaces every current tab, after a confirmation. No confirmation when the
+    window has a single tab and it isn't busy (no command running, agent not Working or
+    Waiting): that tab is replaced right away.
+  - Each restored tab shows a "Not running" panel with a Start button (the open dialog also
+    has "Start all"). Agent tabs start a new session (no `--continue`); shells start as new.
+  - Saved: what `tabs.json` holds (kind, folder, names, groups, order, launch arguments),
+    plus each tab's file open in the viewer and the viewer and explorer widths. Not the
+    scrollback.
+- Git worktree and pull request on the sidebar row: a worktree marker when the tab's folder is
+  a linked worktree (`.git` is a file), with the main repository in the hover card; the open
+  PR's number and state for the branch, from `gh pr view --json` run off the UI thread and
+  cached per branch, skipped when `gh` is missing or not logged in.
+- Sticky command header: while scrolling back through a shell tab's output, the command that
+  produced the top visible line stays pinned above the terminal (from the OSC 133 marks);
+  clicking it scrolls to that command's prompt. Needs shell integration; not for agent tabs.
+- Secret redaction: text matching secret patterns (API keys such as `sk-...`, `ghp_...`,
+  AWS keys, `password=...`, plus user regexes from the settings file) is drawn masked in the
+  terminal and copied masked unless the copy is confirmed; hover or a toggle reveals it. Agents
+  often print `.env` contents. Display only, the program's output is unchanged.
+- Claude Code subagent transcript: clicking a subagent row under a tab opens a read-only pane
+  (like the file viewer) that tails
+  `~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl` with a file watcher and
+  shows its messages and tool calls. The JSONL format is undocumented: parse leniently and
+  fail gracefully. Claude Code only.
+    short-lived, non-relaunchable tabs).
+- Notifications and close warnings:
+  - Sound for agent events (Waiting, Ready for review): one bundled sound for both events
+    (`rodio`). "Notification sounds" switch on the Notifications page, off by default (today
+    is silent): off means no agent, long-command or bell sound, and no audio initialization;
+    the volume slider stays, disabled, for when it is on. Visual status is unaffected.
+    Parked: `rodio` needs the ALSA dev package (`libasound2-dev`) to build on Linux, also in CI.

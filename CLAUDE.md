@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Agent Workspace (repo "Bowarp") is a GPUI desktop terminal app for running Claude Code, Copilot CLI
 and shells side by side in tabs, with per-tab agent status. User-facing behavior and shortcuts are
-documented in README.md; the target spec is FEATURES.md; the backlog, next steps and pending
-manual checks are in BACKLOG.md; known limitations of built features are in
-docs/known-limitations.md.
+documented in README.md; the target spec is FEATURES.md; the backlog is BACKLOG.md, pending
+manual checks MANUAL-CHECKS.md and ideas not committed to IDEAS.md; known limitations of built
+features are in docs/known-limitations.md.
 
 ## Commands
 
@@ -111,9 +111,11 @@ Cargo workspace, `crates/*`:
   (works with the Visual Studio Build Tools, see docs/linux-build-on-windows.md) or Windows CI.
 - Bytes typed into the PTY (`TerminalView::type_text`) are raw; paths go through
   `file_tree::quote_path` / `cd_command`.
-- BACKLOG.md: remove items once fully done and verified; implemented-but-unchecked items go under
-  "Fixed, not tested yet". It holds work to do only: no status, test counts or verification
-  records; a new limitation of a built feature goes to docs/known-limitations.md. It may
+- BACKLOG.md holds work to do only: no rules (CLAUDE.md, PIPELINE-BACKLOG.md), specs
+  (FEATURES.md), decisions (docs/ux-decisions.md), status, test counts or verification records.
+  Remove an item once done and verified; one built but missing its manual check moves to
+  MANUAL-CHECKS.md with the checks still to do; a new limitation of a built feature goes to
+  docs/known-limitations.md; ideas not committed to go to IDEAS.md. It may
   contain the user's uncommitted edits — stage only your hunks.
 - CHANGELOG.md lists user-visible changes only, under "Unreleased" until release.
 - `pipeline/` (git-ignored) holds the multi-agent pipeline's logs, retros and the Xvfb UI test

@@ -147,6 +147,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
 - **Failed exit badge**: a filled danger-red badge with a `×` (a hollow ring at 12 px has no
   room for it), so it isn't told by color alone; light palettes use a darker red to reach 3:1; hover card "Exited (3)" or "Exited (no exit code)"; code 0 stays grey ("Exited"),
   at >= 3:1 against the sidebar in every theme. [pipeline]
+- **Shell tab names** (UX review #4, option A): a shell tab is named by its running command
+  (shell integration), else its folder's last component, since the program title
+  (`user@host: ~/path`) makes shells in different folders look the same; the title moves to
+  the hover card. A custom name always wins; agent tabs keep their titles. [user]
 
 ## Toasts
 

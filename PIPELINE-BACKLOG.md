@@ -1,7 +1,7 @@
 # Pipeline: next BACKLOG.md step → Rust review → verify & fix
 
 ## Context
-Each run takes the first item under "Next steps" in `BACKLOG.md` (or under "## Backlog" when there is no "Next steps") and runs three agents in turn: implement and commit; review with the Rust checklist and the FM IPL rules into `REVIEW.md`; verify the findings, fix what's worth it and commit. Each agent logs its begin and end and writes a retrospective on the pipeline. UX/UI questions go to a UX/UI agent, whose decisions are recorded in `docs/ux-decisions.md`. A run's commits (a plan decision, the step, the review fixes, the docs update) are squashed into one and pushed. Each run works on its own branch `backlog-<slug>`, stacked on the previous run's branch, and opens an auto-merging PR to `main`; the next run starts without waiting for CI and checks the previous run's CI once its own PR is open (see "Branches and PRs"). Runs follow one another until the list is empty (see "Loop").
+Each run takes the first item under "## Backlog" in `BACKLOG.md` and runs three agents in turn: implement and commit; review with the Rust checklist and the FM IPL rules into `REVIEW.md`; verify the findings, fix what's worth it and commit. Each agent logs its begin and end and writes a retrospective on the pipeline. UX/UI questions go to a UX/UI agent, whose decisions are recorded in `docs/ux-decisions.md`. A run's commits (a plan decision, the step, the review fixes, the docs update) are squashed into one and pushed. Each run works on its own branch `backlog-<slug>`, stacked on the previous run's branch, and opens an auto-merging PR to `main`; the next run starts without waiting for CI and checks the previous run's CI once its own PR is open (see "Branches and PRs"). Runs follow one another until the list is empty (see "Loop").
 
 Project rules (the check, where `cargo` is, BACKLOG/CHANGELOG conventions, UI-thread rules) are in `CLAUDE.md` and `crates/app/CLAUDE.md`, which every agent loads; this plan doesn't repeat them. Project facts (toolchain, library behaviour, test harness) are in project memory (see "Project memory").
 
@@ -29,7 +29,7 @@ Retros are about **the pipeline, not the step**: how to make the next run faster
 - **Where time and tokens went** (big files read in full, repeated builds, harness setup, exploring code that didn't matter).
 - **Waste** (redone work, context the prompt should have given, unneeded reads, failed commands).
 - **What to change**: concrete edits to this plan or the prompts, each with its expected saving.
-- **Step notes**: a few lines, only when they affect the pipeline. Product choices and untested items go in `BACKLOG.md` and the final report.
+- **Step notes**: a few lines, only when they affect the pipeline. Product choices go in `BACKLOG.md`, untested items in `MANUAL-CHECKS.md`, both also in the final report.
 
 ## Step 0 — me, before any agent
 1. **Resume check, first:** a `pipeline | begin` line with no matching `pipeline | end` means the last run was interrupted. Check out its branch `backlog-<slug>` and take the slug and base from that line (agent 1's commit may already have removed the step from `BACKLOG.md`). Find the last agent with a `begin` and no `end`, and check git log, the working tree and `pipeline/retros/<slug>/`:
@@ -75,7 +75,7 @@ Prompt contents:
 - Not doable or not checkable here: stop before committing, revert its own changes, give the reason (see "Loop").
 - Rules beyond `CLAUDE.md`: no `to_owned()` of text handed to a background task (move an `Arc` or cheap handle in); each new function one concern and ~15 lines (the FM IPL pass flags longer ones).
 - Verify: clippy before the full test run (a lint-forced refactor after it costs a rerun). A popup or overlay: also test a dialog opened by a shortcut over it (where the keyboard goes when it closes). A change that replaces or hides a widget that can hold the keyboard: test where the keyboard goes. With UI: the touched crate's tests first, drive the app with `pipeline/tools/` (never set up a display by hand; say up front what the harness can't drive), then the full suite once.
-- Docs: remove the step from `BACKLOG.md` and add the checks the harness couldn't drive under "Fixed, not tested yet"; new limitations go to `docs/known-limitations.md`; update `README.md` where it describes changed behaviour, and grep README, docs and code comments for stale wording.
+- Docs: remove the step from `BACKLOG.md` and add the checks the harness couldn't drive to `MANUAL-CHECKS.md`; new limitations go to `docs/known-limitations.md`; update `README.md` where it describes changed behaviour, and grep README, docs and code comments for stale wording.
 - Commit code and those docs with an imperative summary of the step; write `pipeline/retros/<slug>/1-implement.md`.
 
 ## Agent 2 — Rust + FM IPL review (general-purpose, opus, after agent 1)
@@ -118,7 +118,7 @@ Then I append `<agent> | usage | <tokens> tokens, <tool uses> tool uses, <durati
 ## After all agents
 - **Docs**, from the agents' reports, committed alone as "Update docs after <slug>" if anything changed:
   - `FEATURES.md`: add or reword the line for user-visible behaviour it doesn't describe (a spec, not a changelog: no step names, versions or paths; nothing for internal work).
-  - `BACKLOG.md`: remove what the run completed (items covered, or their done part; "Fixed, not tested yet" entries resolved); remove `docs/known-limitations.md` entries it lifted. Don't touch the rest.
+  - `BACKLOG.md`: remove what the run completed (items covered, or their done part); `MANUAL-CHECKS.md`: remove the entries it resolved; remove `docs/known-limitations.md` entries it lifted. Don't touch the rest.
   - `docs/ux-decisions.md`: the UX/UI agent's entries of this run.
 - **Squash and push** (`<base>..HEAD`):
   - Every commit there must belong to this run; another one (the user's) mid-run: stop and ask.
@@ -157,7 +157,7 @@ Branches are stacked: `backlog-<slug-2>` starts from `backlog-<slug-1>`, so ever
 ## Loop until BACKLOG.md is done
 After Verification and the memory step, start the next run from Step 0 without waiting for the user or the CI, until the list is empty. Then check the last PR's CI (see "Branches and PRs"; a red one is fixed on its own branch, which nothing is stacked on, and checked again), then append `all | pipeline | end | plan done, <runs> runs, <test count>` and give a final report: one line per run (slug, commit, test count, findings fixed/skipped, tokens, duration), the steps marked not doable with reasons, the suggestions applied or rejected during the loop, and the version bump (or why there was none). Each run still gives its own short report and memory update, so a later stop loses nothing.
 
-**Step not doable** (needs Windows, a real device, a decision the plan doesn't give), seen in Step 0 or reported by agent 1 (which reverts its own uncommitted changes): move the step to a "Not doable yet" section in `BACKLOG.md` (after "Next steps", created if missing) with a one-line reason, commit it alone "Mark <step> as not doable yet" (squashing in this run's split commit, if any), push it on `backlog-<slug>` and open its PR as in "Squash and push", append `pipeline | end | not doable: <reason>` and start the next run (stacked on it, as usual).
+**Step not doable** (needs Windows, a real device, a decision the plan doesn't give), seen in Step 0 or reported by agent 1 (which reverts its own uncommitted changes): move the step to a "## Not doable yet" section at the end of `BACKLOG.md` (created if missing) with a one-line reason, commit it alone "Mark <step> as not doable yet" (squashing in this run's split commit, if any), push it on `backlog-<slug>` and open its PR as in "Squash and push", append `pipeline | end | not doable: <reason>` and start the next run (stacked on it, as usual).
 
 The loop stops on anything else that stops a run: a red baseline, gate or CI, a failed Verification check, uncommitted changes Step 0 can't explain, or a design choice or UX/UI question that needs the user. I report why and which steps are left.
 
