@@ -4,6 +4,10 @@ How built features behave at their edges, decided on purpose or accepted for now
 to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 [docs/features.md](features.md). Remove an entry when the limitation is lifted.
 
+- The terminal is cached, so the sidebar's own frames (spinners, pulses, hover, typing in its
+  search) don't draw it again; but terminal output still redraws the whole window, sidebar
+  included: GPUI marks every view above a notified one as changed.
+
 - Below 100 % opacity, a hovered tab row's `⋮` / `×` buttons sit on an opaque patch of the
   row's color (with its fade), which shows against the see-through rest of the row: a patch
   as translucent as the row would let the name show through under the buttons.

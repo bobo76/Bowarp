@@ -4,6 +4,15 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- Cached terminal (Windows with a real GPU; Linux checked under Xvfb, where software
+  rendering hides the CPU saving): with a Claude Code or Copilot tab working (spinner) next to
+  a selected shell tab full of text, the perf readout's CPU drops against the previous release.
+  The selected terminal still updates at once for: output, typing, IME composition, a mouse
+  selection, Ctrl+hover link underline, the scroll bar's fade, Ctrl+Shift+F search, the history
+  popup, the right-click menu, the exit and clipboard banners, a font, size, opacity or theme
+  change in Settings, Alt+Tab away (hollow cursor) and back, and moving the window to a monitor
+  with another scaling.
+
 - Box-drawing lines (Windows; Linux checked under Xvfb at 100 % only): heavy and double frames
   (`┃` `║`, e.g. a TUI or `printf '┃\n┃\n║\n║\n'`) join between rows with no gap at
   100 %, 125 % and 150 % display scaling and at font sizes 8 and 32; junctions (`╋` `╬` `╟`

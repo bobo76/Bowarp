@@ -2790,7 +2790,14 @@ impl Render for WorkspaceView {
                             .h_full()
                             // Settings and the empty state stay opaque.
                             .when(active.is_none(), |area| area.bg(cx.theme().background))
-                            .children(active)
+                            // Cached: sidebar frames (spinners, hover) reuse the terminal's
+                            // last drawing. It draws again when it notifies, on a focus or
+                            // window change (a refresh) and when its bounds change.
+                            .children(
+                                active.map(|view| {
+                                    view.cached(StyleRefinement::default().size_full())
+                                }),
+                            )
                             .children(empty_state)
                             .when(self.settings.shows_page(), |area| {
                                 area.track_focus(self.settings.focus()).child(

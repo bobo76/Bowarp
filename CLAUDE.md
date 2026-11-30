@@ -76,7 +76,8 @@ Cargo workspace, `crates/*`:
   `remote_hosts.rs`.
 - **`app`** (package `agent-workspace`) — the GPUI UI (`gpui-kit`). `workspace_view.rs` is the
   root view (sidebar, tab cards, settings pane, file explorer/viewer, dividers); it embeds the
-  active `TerminalView` uncached, so any notify on it re-renders the terminal. `terminal_view.rs`
+  active `TerminalView` cached, so the terminal re-renders only when it notifies, on a refresh
+  (focus, window, theme, keymap) or when its bounds change. `terminal_view.rs`
   + `terminal_element.rs` render and drive one session; `launcher.rs` discovers shells/agents and
   gives each a stable id used by settings. `shell_integration.rs` writes the scripts
   in `crates/app/shell-integration/` to the config folder; they load the user's rc files and emit
