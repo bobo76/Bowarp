@@ -360,10 +360,10 @@ fn boxes(snapshot: &GridSnapshot) -> Vec<(usize, usize, char)> {
 
 #[test]
 fn box_drawing_cells_are_painted_as_quads_and_leave_a_blank_in_the_text() {
-    let painted = painted("a\u{2502}b\u{2504}\r\n\u{2593}");
+    let painted = painted("a\u{2502}b\u{25A0}\r\n\u{2593}");
     assert_eq!(boxes(&painted), [(0, 1, '│'), (1, 0, '▓')]);
     assert_eq!(painted.boxes[0].color, Palette::default().foreground);
-    assert_eq!(layout(&painted.batches)[..2], [(0, 3, "a b"), (3, 1, "┄")]);
+    assert_eq!(layout(&painted.batches)[..2], [(0, 3, "a b"), (3, 1, "■")]);
 }
 
 #[test]
@@ -440,8 +440,8 @@ fn quad_bounds(quads: &[PaintQuad]) -> Vec<(f32, f32, f32, f32)> {
 }
 
 #[test]
-fn box_quads_fill_the_cell_from_edge_to_edge_on_whole_pixels() {
-    let quads = box_quads(&[box_cell(1, 2, '│')], grid(17.), 1.0);
+fn box_shapes_fill_the_cell_from_edge_to_edge_on_whole_pixels() {
+    let quads = box_shapes(&[box_cell(1, 2, '│')], grid(17.), 1.0).quads;
     // The cell spans x 26.8-35.2, snapped to 27-35, and y 21-38.
     assert_eq!(
         quad_bounds(&quads),
@@ -457,7 +457,7 @@ fn horizontal_lines_in_consecutive_columns_join_at_fractional_cell_widths() {
         line_height: px(17.),
     };
     let cells: Vec<_> = (0..40).map(|column| box_cell(0, column, '─')).collect();
-    let quads = quad_bounds(&box_quads(&cells, grid, 1.25));
+    let quads = quad_bounds(&box_shapes(&cells, grid, 1.25).quads);
     let device = |logical: f32| box_drawing::device_pixel(logical, 1.25);
     for pair in quads.windows(2) {
         assert_eq!(device(pair[0].0 + pair[0].2), device(pair[1].0));
@@ -467,10 +467,56 @@ fn horizontal_lines_in_consecutive_columns_join_at_fractional_cell_widths() {
 #[test]
 fn vertical_lines_in_consecutive_rows_join_at_fractional_scales() {
     let cells = [box_cell(0, 3, '┃'), box_cell(1, 3, '┃')];
-    let quads = quad_bounds(&box_quads(&cells, grid(17.), 1.25));
+    let quads = quad_bounds(&box_shapes(&cells, grid(17.), 1.25).quads);
     let device = |logical: f32| box_drawing::device_pixel(logical, 1.25);
     let first_row_bottom = quads[1].1 + quads[1].3;
     assert_eq!(device(first_row_bottom), device(quads[2].1));
     assert_eq!(device(quads[1].0), device(quads[2].0));
     assert_eq!(device(quads[1].2), 2.);
+}
+
+#[test]
+fn dashes_in_consecutive_columns_keep_their_spacing_at_fractional_cell_widths() {
+    let grid = CellGrid {
+        origin: point(px(4.), px(4.)),
+        cell_width: px(7.8),
+        line_height: px(17.),
+    };
+    let cells: Vec<_> = (0..40).map(|column| box_cell(0, column, '┄')).collect();
+    let quads = quad_bounds(&box_shapes(&cells, grid, 1.25).quads);
+    let device = |logical: f32| box_drawing::device_pixel(logical, 1.25);
+    let gaps: Vec<f32> = quads
+        .windows(2)
+        .map(|pair| device(pair[1].0) - device(pair[0].0 + pair[0].2))
+        .collect();
+    let (shortest, longest) = gaps.iter().fold((f32::MAX, f32::MIN), |(low, high), gap| {
+        (low.min(*gap), high.max(*gap))
+    });
+    assert!(longest - shortest <= 1.0, "{gaps:?}");
+    assert_eq!(quads.len(), 120);
+}
+
+#[test]
+fn arcs_and_diagonals_are_painted_as_one_path_per_cell() {
+    let cells = [
+        box_cell(0, 0, '╭'),
+        box_cell(0, 1, '─'),
+        box_cell(1, 0, '╳'),
+    ];
+    let shapes = box_shapes(&cells, grid(17.), 1.25);
+    assert_eq!(shapes.paths.len(), 2);
+    let (corner, color) = &shapes.paths[0];
+    assert_eq!(*color, to_hsla(RED));
+    // The arc stays inside its cell (x 10-18.4, y 4-21), from the line's centre to the edge.
+    let bounds = corner.bounds;
+    assert!(
+        bounds.left() >= px(13.) && bounds.right() <= px(18.4),
+        "{bounds:?}"
+    );
+    assert!(
+        bounds.top() >= px(11.) && bounds.bottom() <= px(21.),
+        "{bounds:?}"
+    );
+    // ╭ adds a straight run on each arm; ─ one rect.
+    assert_eq!(shapes.quads.len(), 3);
 }
