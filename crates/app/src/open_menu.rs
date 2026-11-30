@@ -8,6 +8,8 @@ use gpui_kit::{Context, DismissEvent, Entity, Subscription, WeakEntity};
 #[derive(Default)]
 pub struct OpenMenu {
     menu: Option<WeakEntity<PopupMenu>>,
+    /// What the menu was opened for (a tab's id), if the owner said.
+    item: Option<u64>,
     _watches: Option<[Subscription; 2]>,
 }
 
@@ -18,6 +20,16 @@ impl OpenMenu {
     pub fn track<V: 'static>(
         owner: &WeakEntity<V>,
         slot: fn(&mut V) -> &mut OpenMenu,
+        cx: &mut Context<PopupMenu>,
+    ) {
+        Self::track_item(owner, slot, None, cx);
+    }
+
+    /// Like [`OpenMenu::track`], noting the menu as opened for `item` ([`OpenMenu::is_open_for`]).
+    pub fn track_item<V: 'static>(
+        owner: &WeakEntity<V>,
+        slot: fn(&mut V) -> &mut OpenMenu,
+        item: Option<u64>,
         cx: &mut Context<PopupMenu>,
     ) {
         let menu = cx.entity();
@@ -33,6 +45,7 @@ impl OpenMenu {
             let released = cx.observe_release(&menu, |_, _, cx| cx.notify());
             *slot(owner) = OpenMenu {
                 menu: Some(menu.downgrade()),
+                item,
                 _watches: Some([dismissed, released]),
             };
         });
@@ -44,6 +57,11 @@ impl OpenMenu {
         self.menu
             .as_ref()
             .is_some_and(|menu| menu.upgrade().is_some())
+    }
+
+    /// Whether the open menu was opened for `item`.
+    pub fn is_open_for(&self, item: u64) -> bool {
+        self.item == Some(item) && self.is_open()
     }
 
     fn is(&self, menu: &Entity<PopupMenu>) -> bool {

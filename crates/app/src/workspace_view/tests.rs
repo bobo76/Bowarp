@@ -623,6 +623,85 @@ fn panel_opacity_leaves_file_viewer_and_settings_opaque(cx: &mut gpui_kit::TestA
     }
 }
 
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn tab_row_buttons_show_only_on_hover_or_while_the_tab_menu_is_open(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("tab-row-buttons", cx);
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tab = h.cx.debug_bounds("sidebar-tab-0").unwrap();
+    let text = h.cx.debug_bounds("sidebar-tab-text-0").unwrap();
+    let buttons = h.cx.debug_bounds("sidebar-tab-buttons-0").unwrap();
+    let away = h.cx.debug_bounds("sidebar-header").unwrap().center();
+    assert_eq!(buttons.right(), tab.right());
+    assert_eq!(
+        text.right(),
+        tab.right() - px(8.),
+        "the name and detail lines reach under the buttons"
+    );
+    let shown = |h: &mut PanesHarness| buttons_painted(h, buttons);
+    assert!(
+        !shown(&mut h),
+        "the selected row shows no buttons until hovered"
+    );
+
+    h.cx.simulate_mouse_move(tab.center(), None, Default::default());
+    assert!(shown(&mut h), "hovered");
+
+    // The menu button: left of the close button and the row's right padding.
+    let menu_button = gpui_kit::point(buttons.right() - px(38.), buttons.center().y);
+    h.cx.simulate_click(menu_button, Default::default());
+    let menu_open = h.workspace.read_with(&h.cx, |workspace, _| {
+        workspace.menu.is_open_for(workspace.tabs[0].id)
+    });
+    assert!(menu_open, "the click opened the tab menu");
+    h.cx.simulate_mouse_move(away, None, Default::default());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h), "kept while the tab menu is open");
+
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h), "hidden once the menu closes");
+}
+
+fn buttons_painted(h: &mut PanesHarness, buttons: gpui_kit::Bounds<gpui_kit::Pixels>) -> bool {
+    h.cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let overlay = buttons.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .any(|quad| overlay.intersect(&quad.bounds) == quad.bounds)
+    })
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn tab_row_buttons_stay_hidden_while_the_tab_is_renamed(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("tab-row-buttons-rename", cx);
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tab = h.cx.debug_bounds("sidebar-tab-0").unwrap();
+    let buttons = h.cx.debug_bounds("sidebar-tab-buttons-0").unwrap();
+    h.cx.simulate_mouse_move(tab.center(), None, Default::default());
+    assert!(buttons_painted(&mut h, buttons), "hovered");
+
+    let id = h
+        .workspace
+        .read_with(&h.cx, |workspace, _| workspace.tabs[0].id);
+    h.cx.update(|window, cx| {
+        h.workspace.update(cx, |workspace, cx| {
+            workspace.start_rename(RenameTarget::Tab(id), RenameOrigin::Menu, window, cx);
+        });
+    });
+    h.cx.run_until_parked();
+    h.cx.simulate_mouse_move(tab.center(), None, Default::default());
+    assert!(
+        h.cx.debug_bounds("sidebar-tab-buttons-0").is_none(),
+        "the buttons are not added while the name editor is open"
+    );
+}
+
 fn assert_background_at(
     window: &Window,
     bounds: gpui_kit::Bounds<gpui_kit::Pixels>,

@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Sidebar: tab names and folders use the row's whole width; the menu and close buttons show
+  only while the pointer is over the row (the selected row too), fading over the end of the
+  text, and stay while that tab's menu is open. Ctrl+Shift+W and the right-click menu still
+  work on the selected tab.
+
 ## 0.4.10
 
 - Command palette: Ctrl+Shift+P opens a search over the app's actions, each with its

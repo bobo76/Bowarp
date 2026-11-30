@@ -401,6 +401,7 @@ impl WorkspaceView {
             subagents: self.subagent_chip(id, workspace.clone(), cx),
             selected,
             focused: selected && list_focused,
+            menu_open: self.menu.is_open_for(id),
             pinned: self.layout.is_pinned(id),
             color: self.tab_color(tab),
             name_editor,
@@ -736,7 +737,7 @@ impl WorkspaceView {
 
     pub(super) fn tab_menu_builder(workspace: WeakEntity<Self>, id: u64) -> MenuBuilder {
         Rc::new(move |menu: PopupMenu, window, cx| {
-            OpenMenu::track(&workspace, |workspace| &mut workspace.menu, cx);
+            OpenMenu::track_item(&workspace, |workspace| &mut workspace.menu, Some(id), cx);
             let Some(state) = workspace
                 .upgrade()
                 .and_then(|workspace| workspace.read(cx).tab_menu_state(id, cx))

@@ -11,14 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Give tab names the sidebar's whole width**, the menu and close buttons showing only while
-  the mouse is over the row (today they keep their space, hidden, and the selected row always
-  shows them). The buttons draw over the end of the name and detail lines (absolute, right
-  aligned) on a short gradient from transparent to the row's hover color, so the text fades
-  instead of reflowing under the pointer (`sidebar.rs` `tab_row`). Same for the selected
-  row: no buttons until hovered (Ctrl+Shift+W and the right-click menu still work). Check
-  the gradient in light and dark themes and with sidebar opacity; update any `debug_bounds`
-  check on the name's width or the buttons' position.
 - **Join box-drawing lines without gaps** (thick and double vertical lines `┃` `║` show small
   gaps between rows today). Draw box-drawing and block characters procedurally instead of
   from the font.

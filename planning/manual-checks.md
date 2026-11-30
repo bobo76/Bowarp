@@ -4,6 +4,14 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- Tab row buttons on hover (Windows, Linux): a long tab name and folder run under the `⋮` and
+  `×` area and end in "…" only at the row's edge; hovering any row, the selected one included,
+  shows the buttons over a short fade with no text moving. Check the fade in the dark and light
+  themes and at 50 % opacity (the buttons sit on an opaque patch of the row's hover color, with
+  blur on and off). Open a row's `⋮` menu and move onto the menu: the buttons stay; Esc or a
+  click outside hides them unless the pointer is back on the row. A tab running subagents keeps
+  its chip clickable while hovered. With the tab list focused (ring), the buttons still wait for
+  the pointer.
 - File explorer loading (Windows, Linux): expand a folder of 50,000 entries and a folder on a
   slow network share or a WSL path (`\\wsl.localhost\...` from Windows): after a moment a
   muted italic "Loading…" row shows under it until the entries come, and the window (terminal,

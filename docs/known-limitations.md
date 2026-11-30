@@ -4,6 +4,9 @@ How built features behave at their edges, decided on purpose or accepted for now
 to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 [docs/features.md](features.md). Remove an entry when the limitation is lifted.
 
+- Below 100 % opacity, a hovered tab row's `⋮` / `×` buttons sit on an opaque patch of the
+  row's color (with its fade), which shows against the see-through rest of the row: a patch
+  as translucent as the row would let the name show through under the buttons.
 - The command palette's rows are read when it opens: a tab renamed, needing attention or
   closed meanwhile, or a selection made in the terminal, shows as it was until it is opened
   again. Action rows show an action's first key only, as tooltips and menus do.
