@@ -1,0 +1,238 @@
+# Agent Workspace - Backlog
+
+Work to do, in order within each section. Each item starts with the to-do in bold, in terms a
+user would notice; the details after it are for whoever builds it. The target is
+[docs/features.md](../docs/features.md); built features waiting for a manual check are in
+[planning/manual-checks.md](manual-checks.md); ideas not committed to are in
+[planning/ideas.md](ideas.md); limitations of built features are in
+[docs/known-limitations.md](../docs/known-limitations.md).
+
+## Backlog
+
+### General
+
+- **Join box-drawing lines without gaps** (thick and double vertical lines `┃` `║` show small
+  gaps between rows today). Draw box-drawing and block characters procedurally instead of
+  from the font.
+- **Stop redrawing the terminal when only the sidebar changes** (less CPU while agents work).
+  Cache the active TerminalView (`.cached(...)`) so sidebar animation frames and other
+  WorkspaceView re-renders don't re-render the terminal; every input the view shows (focus,
+  resize, selection, session wakeup) must notify it; check with Xvfb.
+- **Add OpenAI Codex CLI as a third agent**, with the same status (Working / Waiting / Ready for
+  review) as Claude Code and Copilot CLI (the other agents are under "More agents" below).
+  Found on `PATH` with the id `codex`, an icon and a `+` menu entry, a launch arguments
+  setting, restored from `tabs.json`, and typed `codex` running in place in shell tabs.
+  Status from Codex's hooks or its `notify` program (turn complete only; look for newer hooks)
+  through `agentws-hook`, set per tab and never written into the user's
+  `~/.codex/config.toml`; OSC 9;4 progress or the title where events are missing, the gaps
+  listed in docs/known-limitations.md.
+- **Add a switch to turn agent status off for agent tabs.** "Agent status" (on), the parent of
+  "Agent status for agents typed at the prompt" (shown disabled under it). Off: new Claude Code
+  and Copilot tabs start without the generated `--settings` hooks and the plugin, and show
+  "Recent activity" like a shell, with no Working / Waiting / Ready for review, toasts or
+  attention requests. Applies to agents started afterwards; running ones keep theirs. The hook
+  listener may still start (other features need it) but tells no tab anything.
+- **Add a switch to turn off the marks on background tabs** that rang the bell or finished a long
+  command. "Bell and finished-command marks" (on): off means a bell, or a long command ending,
+  in a tab that isn't selected leaves no mark. Merge with the planned "Long-command completion
+  status" switch below, or keep that one under it; decide when building.
+
+### UX review items
+
+Small fixes from [reviews/ux-review.md](../reviews/ux-review.md) (#N are its item IDs), in order:
+
+- **Give shell tabs useful names** instead of all reading `user@host: ~/path` (#4,
+  docs/ux-decisions.md "Shell tab names"). With shell integration, name the tab by the running
+  command, else the folder's last component; the program title moves to the hover card. A
+  custom name always wins; agent tabs keep their titles.
+- **Show shortcut keys in menus and tooltips, and reword some labels** (#29, #28, #8).
+  "Close tab" shows Ctrl+Shift+W (`tab_menu.rs:124`); "Copy pane title" becomes "Copy title"
+  (`tab_menu.rs:102`); "Close explorer" tooltip shows its key (`file_explorer.rs:866`);
+  "Search tabs..." gets a tooltip with Ctrl+Shift+S; all through `shortcuts::with_shortcut` /
+  `menu_label_with_hint`. "Bowarp's history" becomes "the command history"
+  (`settings_page.rs:536`, `:572`); the inline suggestions description
+  (`settings_page.rs:561`) says the last session's command is accepted with Right or End only
+  (Tab doesn't take it); the Keyboard page's '"Copy" in settings.json.' line
+  (`keyboard.rs:92`) moves to a tooltip. The hover card's bare "+5" (`sidebar.rs:994`,
+  `:1113`) reads "+5 lines".
+- **Keep the Settings page's Font family field inside the page** (#25).
+  `SettingsView::sidebar_width(px(200.))` (`settings_page.rs`) and a max width on text
+  inputs.
+- **Keep the keyboard when the sidebar is hidden while typing in it.** Ctrl+Shift+B while
+  the search field or a tab name editor has the keyboard leaves focus on an element no longer
+  drawn (only the tab list itself hands the keyboard back, `toggle_sidebar` checks
+  `is_focused`): check the whole sidebar (`contains_focused` plus the search input's focus
+  handle) and focus the terminal.
+
+### Features
+
+- **Shorten long durations** ("1d 3h 12m" instead of hundreds of hours), on the sidebar and
+  hover card ("Running for", lap times such as "Working · 2m 14s"):
+  - Under a day: as today (seconds kept).
+  - A day or more: drop the seconds, add days ("1d 3h 12m").
+  - A month or more (30 days): add months, drop the hours and minutes ("2mo 5d").
+
+  One shared formatter in `workspace-model`, unit-tested at the boundaries (59 s, 1 d,
+  29 d 23 h, 30 d), used by the row, the hover card and the group hover card.
+- **Mark a background shell tab done (or failed) when a long command finishes**, like an
+  agent tab is. When a command that ran longer than a threshold (default 10 s, in the settings
+  file) ends while its tab isn't selected, the tab is marked done, or failed when the OSC 133
+  `D` exit code isn't 0, until it is viewed. Needs shell integration. Same notification and
+  sound as the agent notifications. Switch "Long-command completion status" (Notifications
+  page, on): off means no Done/failed marks or notifications; command tracking stays for
+  busy-close protection and the threshold setting is kept.
+- **Add find and replace to the file viewer's source view** (today only the rendered Markdown view
+  has Ctrl+F). The rendered Markdown view's Ctrl+F bar (`file_viewer/search.rs`) also in the
+  raw/source editor and rendered JSON (a switch between two views that search keeps the bar
+  and re-runs the query, docs/ux-decisions.md "File viewer search"); Ctrl+H adds a replace
+  field with Replace and Replace all in editable source mode. Replacements update the editor
+  buffer and mark it unsaved, using the existing Save and unsaved-edit confirmation flow;
+  read-only and rendered views only get search.
+- **Add Ctrl+Shift+X to close the file viewer.** From either the terminal or the viewer, using the
+  same unsaved-edit confirmation as its close button. Return focus to the terminal after
+  closing; do nothing when no viewer is open.
+- **Let Ctrl+scroll zoom a tab's text**, like Windows Terminal. Ctrl+wheel up / down over the
+  terminal makes the font bigger / smaller one point per notch (clamped, e.g. 6-48 pt), also
+  Ctrl+= / Ctrl+- and Ctrl+0 to reset. Build on the existing terminal font-size setting,
+  re-measuring cells and resizing the pty when zoom changes. The zoom is per tab: it changes
+  only the tab under the mouse (or the focused one, for the keys), and a new tab starts at the
+  settings size, which acts as the default zoom. Zooming never changes the setting and isn't
+  saved (Ctrl+0 and a restart go back to the settings size). Ctrl+wheel is never sent to the
+  program, even with mouse reporting on.
+- **Let the user choose a new tab's folder** (today it opens in the selected tab's folder).
+- **Enrich the group hover card**, listing each tab and counting running shell commands (today:
+  the tab count and the Working / Waiting / Ready for review counts):
+  - Running shell commands: "Working" counts only agent tabs (Claude Code / Copilot
+    `TabStatus::Working`), so a group whose shells run a long command shows "Working: 0".
+    `GroupSummary::running` is already counted (the collapsed header shows its chip) but
+    `sidebar::group_card` never prints it. Add a "Running: N" line (or rename the lines so
+    agent vs. shell is clear) and unit-test the summary for a mixed group.
+  - One line per tab with kind icon, name, status and lap time ("Working · 2m 14s",
+    "Running for 40s") and branch, in sidebar order; tabs that need attention (Waiting, Ready
+    for review or failed) first.
+  - Common folder or branch shown once in the header when every tab shares it.
+  - Clicking a line selects that tab (expanding the group). The card ticks the lap times while
+    it shows (`set_card_clock` for each working tab) and is built only while it shows; no
+    card during a drag. Empty groups keep their basic zero-count card.
+- **Let programs in the terminal read the clipboard, not just write it** (today they can only
+  copy to it). Answer OSC 52 clipboard reads (`ESC ] 52;c;? BEL`): refused today by
+  alacritty's default `Osc52::OnlyCopy`; writes are already stored.
+- **Keep sending a mouse drag to the program when it leaves the terminal** (e.g. selecting in
+  Claude Code past the edge). Report drags that leave the terminal area (GPUI only delivers
+  moves while hovered).
+- **Track the current folder of remote shells more reliably.** Working directory from OSC 7:
+  `alacritty_terminal` does not parse it, but the pty reader wrapper
+  (`term-core/src/prompt.rs`) could find it.
+- **Update libraries** (no visible change), each on its own: `gpui-kit` 0.7.3 -> 0.8.0 (likely
+  API changes in GPUI / `gpui-component`), `windows-registry` 0.6 -> 0.100 (its Rust 1.95
+  minimum is already the MSRV), `parking_lot` 0.13, `generic-array`.
+- **Stop PowerShell tabs from showing "Running" while a multi-line command is typed.** The
+  integration writes the `C` mark on Enter even when PSReadLine only adds a line to an
+  unfinished command (`if ($x) {`); write it only for accepted lines (needs a machine with
+  pwsh to check).
+- **Let the user pick each shell's icon in the new-tab menu**, and its tabs show it. The icon
+  for each launcher entry, picked from the bundled `LauncherIcon` set (Bash, PowerShell, Command
+  Prompt, Zsh, Fish, Ubuntu, ...) and saved in the settings file (settings page row); it shows
+  in the new-tab menu and on the sidebar row of every tab started from that entry (restored
+  tabs included). "Automatic" keeps the current detection (`shell_icon` / `distro_icon` in
+  `workspace-model/src/launcher_icon.rs`), e.g. for a wrapper script that `shell_icon` only
+  sees as `Shell`.
+- **Keep the prompt at the bottom of shell tabs**, with the history popup just above it and
+  each finished command separated by a thin line showing its folder and duration
+  ([reference](../docs/ui-reference/revers_command_line_order.png)). Today a new tab or `clear`
+  puts the prompt at the top and the popup then opens below it. Shell tabs with shell
+  integration only; the alternate screen (vim, less, an agent's TUI) and agent tabs draw as
+  today. Steps:
+  1. Bottom-anchored grid: while the rows below the cursor are empty, `terminal_element`
+     draws the screen shifted down by that many rows (blank space at the top), so the prompt
+     line is the last row. Selection, links, mouse reports, the IME box and the history popup
+     use the same offset (one `row_offset` in the geometry). No pty resize, so output and
+     `tput lines` are unchanged; scrollback and `display_offset` work as before. Unit-test the
+     offset (empty screen, full screen, cursor mid-screen after `tput cup`, alternate screen).
+  2. Docked HISTORY panel: always above the prompt (drop the below-the-prompt placement and
+     `MIN_ROWS_ABOVE`), full terminal width, newest row next to the prompt as now. It pushes
+     the rows above the prompt line up by its height instead of covering them, so the last
+     command's output stays readable right above it; closing it puts them back.
+  3. Command blocks: from the OSC 133 marks, record each finished command's prompt line (as
+     an absolute grid line, kept through scrolling and dropped when it leaves the scrollback),
+     folder and duration (`C` to `D`). Draw a thin separator above each prompt line and the
+     folder and duration ("~/.config/stock-watcher (0.02s)") right-aligned on it, dimmed; a
+     failed exit code tints the separator. A resize that reflows lines drops the blocks.
+     Switches (Terminal page, both on when built, independent): "Prompt at the bottom" (off:
+     today's top-anchored layout; with the history popup off, no docked panel is built) and
+     "Command separators and details" (off: no separators, folder or duration labels, and no
+     command-block metadata recorded).
+     Not planned from the screenshot: the separate input box with the folder chip (the prompt
+     is the shell's own, in the grid) and the panel's "Configure" button.
+- **Add more agents: OpenCode and Gemini CLI** (plus Antigravity's CLI if it ships as its own
+  program), each with status like Claude Code / Copilot CLI today (Codex is its own item
+  above). One agent per step, each tested; add them to docs/features.md when picked.
+  - Launcher: found on `PATH` (`launcher.rs`) with a stable id (`opencode`, `gemini`), an
+    icon in `LauncherIcon`, a `+` menu entry, a launch arguments setting, and restored from
+    `tabs.json`.
+  - Agent status: find each CLI's hook or event mechanism and map it to Working / Waiting /
+    Ready for review through `agentws-hook` and the `HookServer`, set per tab (like
+    Copilot's `--plugin-dir`), never written into the user's own config. To check against the
+    installed versions: OpenCode plugins (session idle, permission events), Gemini CLI hooks.
+    Where events are missing, fall back to OSC 9;4 progress or the title, like Copilot, and
+    list the gaps in docs/known-limitations.md.
+
+### Bugs
+
+- **Stop the idle window from using CPU after the tab search was used.** Once the "Search tabs..."
+  field has had the keyboard, the idle window keeps redrawing (about 22 CPU ticks/s in Xvfb,
+  even after going back to the terminal; a fresh start idles at 0-2). Find what keeps
+  notifying (cursor blink of the unfocused input?) and stop it.
+- **Show large Markdown files in the file viewer (a blank page today).** A 1.9 MB `.md` never shows
+  in the rendered view (one core busy in a debug build). Find where the time goes (parse,
+  layout) and render big files incrementally or fall back to the source view with a note.
+- **Find why a Claude Code tab sometimes reacts 2-3 s late, then catches up.** The next steps (a
+  Shift-selection test, the same conversation in Windows Terminal, a timing log) are in
+  [reviews/claude-tab-lag.md](../reviews/claude-tab-lag.md).
+
+### Remote sessions
+
+Tabs whose programs run on another machine through `agentws-server` over ssh; design and
+limitations in [docs/remote.md](../docs/remote.md). In order:
+
+- **Bring remote tabs back after a restart**, reattached to their still-running sessions.
+  `tabs.json` saves a remote tab's host and session id; on start, attach to it again (or
+  offer to start a new one when it is gone); a host's running sessions not shown in a tab are
+  listed to attach.
+- **Show Running, Working and Waiting on remote tabs like on local ones.** The server writes the
+  shell integration scripts and sets the mark token, forwards
+  `CommandStarted/Finished/Executed`, `AgentStarted/Finished` and progress as protocol
+  events; agents get their hook settings and the server's own `HookServer`, whose reports are
+  forwarded to the app.
+- **Show the git branch and a `~` folder on remote tabs** like local ones. The server reads the
+  branch (`workspace-model` git, in the folder from `/proc`) and sends it with
+  `FolderChanged`, and sends its home folder in the hello so the tab shows the folder
+  shortened to `~`. Protocol bump; the card, row and hover card show them like a local tab's.
+- **Make the file explorer work for remote tabs.** Until built, the explorer shows "Files on
+  <host> aren't available yet" instead of "No folder". Then a request/reply pair in the
+  protocol (answered off the UI thread) for folder listings and file reads, run by
+  `workspace-model` file tree on the server: first read-only (tree, git-ignored dimming,
+  viewer), then refresh on change (a watcher on the server), then create, rename and delete.
+- **Support a Windows machine as a remote host.** Build and test `agentws-server` there (named
+  pipe, detached start).
+- **Ship the remote server with the Linux release**, with install instructions. Ship
+  `agentws-server` in the Linux release and document installing it on the server (README); a
+  version check that names both versions when they differ.
+
+### Git
+
+On the Git page.
+
+- **Let the user discard part of a file's changes**, a hunk or the selected lines (today only
+  a whole file), from the diff's unstaged side, with a confirmation naming what is lost, like
+  discarding a file.
+- **Add fetch, pull and push to the Git page.** Authentication without a prompt
+  (`GIT_TERMINAL_PROMPT=0`; rely on credential helpers); pull, merge and rebase only with a
+  clean working tree (no staged, unstaged or untracked file), explaining the block, never
+  stashing or discarding; conflicts, remote tracking; refresh every tab in the repository
+  afterwards.
+- **Let the `+N` in a tab's hover card open the Git page on its repository.**
+- **Improve the diff**: syntax colors (the file viewer's tree-sitter highlighting could provide
+  them), the changed words highlighted inside changed lines, and a side-by-side view.
+- **Add smaller Git page actions**: stash, amend, line staging of untracked files (intent-to-add),
+  cancelling a long commit hook.

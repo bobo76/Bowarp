@@ -1,8 +1,9 @@
 # Agent Workspace
 
 A terminal workspace for running Claude Code, Copilot CLI and shell sessions side by side, with
-per-tab agent status. Feature spec: [FEATURES.md](FEATURES.md). Backlog: [BACKLOG.md](BACKLOG.md).
-Known limitations: [docs/known-limitations.md](docs/known-limitations.md).
+per-tab agent status. Feature spec: [docs/features.md](docs/features.md). Backlog:
+[planning/backlog.md](planning/backlog.md). Known limitations:
+[docs/known-limitations.md](docs/known-limitations.md).
 
 ## Install on Windows
 
@@ -463,6 +464,9 @@ shows), "Settings — Agent Workspace" or "Git — Agent Workspace" while those 
 "Agent Workspace" with no tab open. While N tabs need attention (the selected one included,
 Ready for review not counted) it starts with "(N) ", whatever the notifications switch says.
 
+A tab's name and folder take the row's whole width; its `⋮` and `×` buttons show over their end
+while the pointer is over the row (and while its menu is open), the selected row included; they
+are not shown while the tab is being renamed.
 Right-click a row or use its `⋮` button for the tab menu: "Mark as ready for review" (only on an
 Idle Claude Code or Copilot tab, also one running in place: puts back the green check, like an
 email's "mark as unread", until you next select the tab), duplicate (Ctrl+Shift+D), pin (pinned tabs stay at the top

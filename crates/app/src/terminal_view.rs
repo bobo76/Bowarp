@@ -377,6 +377,13 @@ impl TerminalView {
             ));
         }
         let events = SessionEvents::new(spec, cx);
+        #[cfg(test)]
+        if cx.has_global::<test_sessions::DetachedSessions>() {
+            let session = test_sessions::detached_session(id, spec.kind, events.callback.clone());
+            return Ok(Self::with_session(
+                session, events, spec, reporting, shell_key, cx,
+            ));
+        }
         let session = Session::spawn(
             id,
             &events.spec,
@@ -1784,3 +1791,38 @@ fn finished_unseen(before: AgentStatus, after: AgentStatus, visible: bool) -> bo
 
 #[cfg(test)]
 mod tests;
+
+/// Sessions with no program behind them, for tests that need a tab but not its program, so
+/// they never wait for a child to exit (ConPTY can take over 30 s to report it on a loaded
+/// Windows runner).
+#[cfg(test)]
+pub(crate) mod test_sessions {
+    use std::borrow::Cow;
+
+    use term_core::{EventCallback, Palette, RemoteLink, Session, SessionKind, TermDimensions};
+
+    /// While set, [`super::TerminalView::spawn`] starts a [`detached_session`] instead of
+    /// the program, for tests opening tabs through the workspace.
+    pub(crate) struct DetachedSessions;
+
+    impl gpui_kit::Global for DetachedSessions {}
+
+    /// What is typed is counted ([`Session::awaiting_echo`]) and dropped; no output or exit
+    /// ever arrives.
+    pub(crate) fn detached_session(id: u64, kind: SessionKind, callback: EventCallback) -> Session {
+        let size = TermDimensions::new(80, 24);
+        let link = Box::new(NoProgram);
+        Session::remote(id, kind, size, Palette::default(), callback, link).0
+    }
+
+    struct NoProgram;
+
+    impl RemoteLink for NoProgram {
+        fn write(&self, _: Cow<'static, [u8]>) {}
+        fn resize(&self, _: TermDimensions) {}
+        fn close(&self) {}
+        fn remote_id(&self) -> u64 {
+            0
+        }
+    }
+}

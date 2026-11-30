@@ -164,7 +164,7 @@ opened from it start;
 Reconnect for tabs whose connection was lost; each host's server state on the settings page
 (Check) and in its `+` submenu; Start and Stop (protocol 3).
 
-Next steps are in [BACKLOG.md](../BACKLOG.md) ("Remote sessions").
+Next steps are in [planning/backlog.md](../planning/backlog.md) ("Remote sessions").
 
 ## Limitations
 

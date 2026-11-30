@@ -12,8 +12,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Transformation, Window, div, percentage, pulsating_between,
-    px, rgb,
+    StatefulInteractiveElement, Styled, Transformation, Window, div, linear_color_stop,
+    linear_gradient, percentage, pulsating_between, px, rgb,
 };
 use workspace_model::{
     AgentId, Attention, FileChange, GroupId, LauncherIcon, SessionKind, TabColor, exit_failed,
@@ -31,6 +31,12 @@ use crate::workspace_view::{CloseTab, select_tab_action};
 pub const SIDEBAR_WIDTH: f32 = 240.;
 /// Tab rows are tall enough for the name, the detail line and a large session icon.
 const TAB_ROW_HEIGHT: f32 = 56.;
+/// The tab row's menu and close buttons (two xsmall icon buttons), drawn over the end of the
+/// name and detail lines while the row is hovered.
+/// Their right padding matches the row's, which the text column already ends inside.
+const TAB_BUTTONS_WIDTH: f32 = 40.;
+/// The fade from the text to the buttons' background.
+const TAB_BUTTONS_FADE: f32 = 24.;
 const GROUP_ROW_HEIGHT: f32 = 40.;
 const GROUP_CARD_WIDTH: f32 = 240.;
 const TAB_CARD_WIDTH: f32 = 280.;
@@ -269,6 +275,8 @@ pub struct TabRow {
     pub selected: bool,
     /// The selected row while the tab list has the keyboard: drawn with a focus ring.
     pub focused: bool,
+    /// The tab's menu is open: its buttons stay shown while the pointer is on the menu.
+    pub menu_open: bool,
     pub pinned: bool,
     /// The tab's own color, else its group's.
     pub color: Option<TabColor>,
@@ -766,7 +774,16 @@ fn single_line(text: SharedString) -> impl IntoElement {
 /// The first line: working spinner or attention triangle, name and pin, or the name editor
 /// while renaming.
 fn name_line(row: &mut TabRow, muted: Hsla, cx: &App) -> impl IntoElement {
-    let line = div().flex().items_center().gap_1().min_w_0().text_sm();
+    let line = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .text_sm()
+        // The subagent chip ends the line: keep it clear of the buttons so it stays clickable.
+        .when(row.subagents.is_some(), |line| {
+            line.pr(px(TAB_BUTTONS_FADE + TAB_BUTTONS_WIDTH))
+        });
     if let Some(editor) = row.name_editor.take() {
         return line.child(editor);
     }
@@ -812,6 +829,7 @@ pub fn tab_row(
     };
 
     let context_menu = menu.clone();
+    let renaming = row.name_editor.is_some();
 
     div()
         .id(("tab", row.index))
@@ -843,6 +861,7 @@ pub fn tab_row(
         .child(session_icon(&row, &row_background, cx))
         .child(
             div()
+                .debug_selector(move || format!("sidebar-tab-text-{}", row.index))
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -852,38 +871,104 @@ pub fn tab_row(
                     lines.child(detail_line(row.detail.take(), row.remote, muted))
                 }),
         )
-        .child(
-            // The menu and close buttons show on the selected row and on hover.
-            div()
-                .flex()
-                .items_center()
-                .when(!row.selected, |buttons| {
-                    buttons
-                        .invisible()
-                        .group_hover(group, |style| style.visible())
-                })
-                .child(
-                    Button::new(("tab-menu", row.index))
-                        .icon(IconName::EllipsisVertical)
-                        .ghost()
-                        .xsmall()
-                        .tooltip("Tab menu")
-                        .dropdown_menu(move |popup, window, cx| menu(popup, window, cx)),
-                )
-                .child(
-                    Button::new(("close-tab", row.index))
-                        .icon(IconName::Close)
-                        .ghost()
-                        .xsmall()
-                        .tooltip(shortcuts::with_shortcut("Close", &CloseTab, cx))
-                        .on_click(on_close),
-                ),
-        )
+        // Not over the name editor: they would cover the end of the name being typed.
+        .when(!renaming, |tab| {
+            tab.child(tab_buttons(&row, &row_background, on_close, menu, cx))
+        })
         .when(row.focused, |tab| {
             // Last, so it draws over the row's content; it takes no mouse events.
             tab.child(focus_ring(theme.ring))
         })
         .context_menu(move |popup, window, cx| context_menu(popup, window, cx))
+}
+
+/// The menu and close buttons, over the end of the row's text on a fade to the row's
+/// background. Shown while the row is hovered or its menu is open.
+fn tab_buttons(
+    row: &TabRow,
+    background: &RowBackground,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    menu: MenuBuilder,
+    cx: &App,
+) -> impl IntoElement {
+    let index = row.index;
+    div()
+        .debug_selector(move || format!("sidebar-tab-buttons-{index}"))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .flex()
+        .when(!row.menu_open, |overlay| {
+            overlay
+                .invisible()
+                .group_hover(background.row_group.clone(), |style| style.visible())
+        })
+        .child(buttons_fade(background))
+        .child(on_row_background(
+            menu_and_close(row.index, on_close, menu, cx),
+            background,
+        ))
+}
+
+fn menu_and_close(
+    index: usize,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    menu: MenuBuilder,
+    cx: &App,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .h_full()
+        .pr_2()
+        .child(
+            Button::new(("tab-menu", index))
+                .icon(IconName::EllipsisVertical)
+                .ghost()
+                .xsmall()
+                .tooltip("Tab menu")
+                .dropdown_menu(move |popup, window, cx| menu(popup, window, cx)),
+        )
+        .child(
+            Button::new(("close-tab", index))
+                .icon(IconName::Close)
+                .ghost()
+                .xsmall()
+                .tooltip(shortcuts::with_shortcut("Close", &CloseTab, cx))
+                .on_click(on_close),
+        )
+}
+
+/// The fade from transparent to the row's background, left of the buttons.
+fn buttons_fade(background: &RowBackground) -> impl IntoElement {
+    let fade = |color: Hsla| {
+        let cover = opaque(color);
+        linear_gradient(
+            90.,
+            linear_color_stop(cover.opacity(0.), 0.),
+            linear_color_stop(cover, 1.),
+        )
+    };
+    let hovered = fade(background.hovered);
+    div()
+        .w(px(TAB_BUTTONS_FADE))
+        .h_full()
+        .bg(fade(background.normal))
+        .group_hover(background.row_group.clone(), |style| style.bg(hovered))
+}
+
+/// `element` on the row's background, made opaque so the text under it doesn't show through
+/// when the sidebar is translucent.
+fn on_row_background(element: Div, background: &RowBackground) -> Div {
+    let hovered = opaque(background.hovered);
+    element
+        .bg(opaque(background.normal))
+        .group_hover(background.row_group.clone(), |style| style.bg(hovered))
+}
+
+fn opaque(color: Hsla) -> Hsla {
+    Hsla { a: 1., ..color }
 }
 
 /// The ring a row shows while the tab list has the keyboard on it.

@@ -29,7 +29,7 @@ directly to model APIs.
   the tab's shell, with a chip per shell plus "All" to switch (Alt + the chip's letter, or a
   click); deleting a command forgets it in the selected shell only ("All": in every shell).
 - Open URLs and file paths printed in the output with Ctrl+click; a `path:line` opens in
-  the file viewer at that line. www.google.ca
+  the file viewer at that line.
 - When an agent (Claude Code, Copilot CLI) quits normally (exit code 0), its tab goes on as a
   shell in the agent's folder; when it fails, the tab keeps its last screen to read the error.
 - Support split panes, adjustable pane sizes, and quick switching between sessions.
@@ -125,6 +125,8 @@ directly to model APIs.
   tree (no staged, unstaged, untracked or conflicted file; never stashing or discarding);
   asking first when a tab working there is busy or a file there has unsaved edits. Afterwards
   the tabs re-read their branch.
+- Run one action at a time (no two `git` racing for the index lock), with the repository's
+  hooks.
 - Change the working tree only to discard or switch branches: otherwise the page changes only
   the index and makes commits.
 
@@ -156,7 +158,7 @@ directly to model APIs.
 - Ask the OS for attention (taskbar flash, urgency hint) when a tab needs attention or is
   ready for review while the window is in the background, and name the selected tab and the
   number of tabs needing attention in the window title.
-- Support completion and attention notifications with user-configurable sound.
+- Support completion and attention notifications.
 - When reliable agent status is unavailable, label terminal output activity as
   "recent activity" rather than claiming the agent is thinking or working.
 - Do not treat a running process as proof that the agent is actively working,
@@ -172,10 +174,6 @@ directly to model APIs.
 
 - Reopen the window with its last size, position, file explorer and viewer widths, and tabs (programs,
   folders, names, colors, pins, groups, order, and selection), starting fresh sessions.
-- Save named workspaces with their groups, tab names, colors, icons, project
-  folders, launch commands, and pane layouts.
-- Restore saved organization and offer to relaunch sessions when reopening a
-  workspace.
 - Clearly distinguish restoring a layout from restoring a live process or an
   agent's conversation.
 - Keep preferences in a settings file that survives hand edits, other running windows and
