@@ -151,6 +151,11 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   (shell integration), else its folder's last component, since the program title
   (`user@host: ~/path`) makes shells in different folders look the same; the title moves to
   the hover card. A custom name always wins; agent tabs keep their titles. [user]
+- **Tab row buttons only on hover**, on every row including the selected one: the name and
+  detail lines take the row's whole width, and the menu and close buttons draw over their end
+  on a fade to the row's hover color. Shortcuts and the right-click menu cover the selected
+  tab. Rejected: reserving the buttons' space only while hovered (the text re-truncates under
+  the pointer as it crosses rows). [user, 2026-11-30]
 
 ## Toasts
 
