@@ -11,7 +11,7 @@ prompt. Failed tests or automated checks block release progression until resolve
 - [ ] Check build prerequisites before running validation: Cargo, rustfmt, Clippy and
       the platform's native build tools (MSVC C++ tools and `link.exe` on Windows).
       If native tools are missing, use an available Docker/WSL environment as described
-      in [Linux build on Windows](docs/linux-build-on-windows.md). Linux checks do not
+      in [Linux build on Windows](linux-build-on-windows.md). Linux checks do not
       verify Windows-only code or native UI behavior.
 - [ ] Increase the workspace version in `Cargo.toml` and refresh `Cargo.lock` using
       `scripts\bump-version.sh` from Git Bash or WSL. Use `patch` for each pushed
@@ -19,16 +19,16 @@ prompt. Failed tests or automated checks block release progression until resolve
       The script refuses uncommitted changes to `Cargo.toml`; resolve those deliberately
       before running it. Finish the version bump and lockfile refresh before starting
       validation; do not run them in parallel with Cargo checks.
-- [ ] Update [BACKLOG.md](BACKLOG.md): remove fully implemented and verified work and keep
-      outstanding work. Move implemented items awaiting native UI checks to
-      [MANUAL-CHECKS.md](MANUAL-CHECKS.md), retaining their manual checks. Publishing does
-      not count as verification. New limitations of built features go to
-      [docs/known-limitations.md](docs/known-limitations.md).
-- [ ] Update [FEATURES.md](FEATURES.md) if the intended behavior or scope changed.
+- [ ] Update [planning/backlog.md](../planning/backlog.md): remove fully implemented and
+      verified work and keep outstanding work. Move implemented items awaiting native UI
+      checks to [planning/manual-checks.md](../planning/manual-checks.md), retaining their
+      manual checks. Publishing does not count as verification. New limitations of built
+      features go to [docs/known-limitations.md](known-limitations.md).
+- [ ] Update [docs/features.md](features.md) if the intended behavior or scope changed.
       It describes the target experience, not a list of completed work.
-- [ ] Update [CHANGELOG.md](CHANGELOG.md): move the released entries from Unreleased
+- [ ] Update [CHANGELOG.md](../CHANGELOG.md): move the released entries from Unreleased
       into a heading matching the new version, keeping an Unreleased section for future work.
-- [ ] Update [README.md](README.md), including its release-notes link and any changed
+- [ ] Update [README.md](../README.md), including its release-notes link and any changed
       user-facing behavior or installation instructions.
 
 ## Verify
@@ -52,7 +52,7 @@ cargo build --release --workspace --locked
       checks, native Windows checks, UI checks and packaged-app checks. Keep blocked or
       unrun checks explicitly pending.
 - [ ] Complete the relevant Windows and Linux UI checks. Record unverified behavior in
-      `MANUAL-CHECKS.md` rather than marking it done.
+      `planning/manual-checks.md` rather than marking it done.
 - [ ] Review the final diff, including version consistency and documentation accuracy.
 - [ ] Stop before committing or pushing if tests or automated checks failed. A missing
       local prerequisite is a verification blocker, not a passing check; use a supported

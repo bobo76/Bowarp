@@ -1,12 +1,12 @@
 # Agent Workspace - Ideas
 
-Not committed to; not in [FEATURES.md](FEATURES.md) until picked, then moved to
-[BACKLOG.md](BACKLOG.md).
+Not committed to; not in [docs/features.md](../docs/features.md) until picked, then moved to
+[planning/backlog.md](backlog.md).
 
 - Named workspaces (the single window's tabs are already restored): save and open named
   workspaces, offer to relaunch their tabs; restored tabs clearly marked "not running".
   - Entry point: "Save as new config" in the tab context menu
-    ([reference](docs/ui-reference/tab-context-menu.png); "Share session" there is not planned).
+    ([reference](../docs/ui-reference/tab-context-menu.png); "Share session" there is not planned).
   - Opening one replaces every current tab, after a confirmation. No confirmation when the
     window has a single tab and it isn't busy (no command running, agent not Working or
     Waiting): that tab is replaced right away.
@@ -31,10 +31,18 @@ Not committed to; not in [FEATURES.md](FEATURES.md) until picked, then moved to
   `~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl` with a file watcher and
   shows its messages and tool calls. The JSONL format is undocumented: parse leniently and
   fail gracefully. Claude Code only.
-    short-lived, non-relaunchable tabs).
 - Notifications and close warnings:
   - Sound for agent events (Waiting, Ready for review): one bundled sound for both events
     (`rodio`). "Notification sounds" switch on the Notifications page, off by default (today
     is silent): off means no agent, long-command or bell sound, and no audio initialization;
     the volume slider stays, disabled, for when it is on. Visual status is unaffected.
     Parked: `rodio` needs the ALSA dev package (`libasound2-dev`) to build on Linux, also in CI.
+- File explorer drag and drop: drag a file or folder onto another folder (or a root) to move
+  it there, with the drop target highlighted while hovered; a name clash asks before
+  replacing, and a folder can't be dropped into itself or its children. Dropping onto the
+  terminal types the quoted path (`file_tree::quote_path`) instead. Files dropped from the
+  system file manager onto a folder are copied there. The tree and an open viewer follow the
+  moved file; moves run in the background like Delete.
+- "Hold Shift to select text" hint: in a tab whose program takes the mouse (Claude Code), a
+  plain drag selects nothing. On the first such drag per run, an info toast "Hold Shift to
+  select text" (ux-review #19). One flag.

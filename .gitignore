@@ -1,7 +1,8 @@
 target/
-pipeline/
+# Pipeline run files; only the plan is tracked.
+pipeline/*
+!pipeline/PIPELINE.md
 # zsh writes its completion cache next to the startup files it reads.
 crates/app/shell-integration/zsh/.zcompdump*
 docs/retros/
-REVIEW.md
 .idea/

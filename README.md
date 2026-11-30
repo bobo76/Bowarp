@@ -1,8 +1,9 @@
 # Agent Workspace
 
 A terminal workspace for running Claude Code, Copilot CLI and shell sessions side by side, with
-per-tab agent status. Feature spec: [FEATURES.md](FEATURES.md). Backlog: [BACKLOG.md](BACKLOG.md).
-Known limitations: [docs/known-limitations.md](docs/known-limitations.md).
+per-tab agent status. Feature spec: [docs/features.md](docs/features.md). Backlog:
+[planning/backlog.md](planning/backlog.md). Known limitations:
+[docs/known-limitations.md](docs/known-limitations.md).
 
 ## Install on Windows
 

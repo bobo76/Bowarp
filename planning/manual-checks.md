@@ -2,7 +2,7 @@
 
 Built features waiting for a manual check (Windows included), listing the checks still to do,
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
-[BACKLOG.md](BACKLOG.md).
+[planning/backlog.md](backlog.md).
 
 - File explorer loading (Windows, Linux): expand a folder of 50,000 entries and a folder on a
   slow network share or a WSL path (`\\wsl.localhost\...` from Windows): after a moment a

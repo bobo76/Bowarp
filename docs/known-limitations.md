@@ -1,8 +1,8 @@
 # Known limitations
 
 How built features behave at their edges, decided on purpose or accepted for now. Work still
-to do is in [BACKLOG.md](../BACKLOG.md); the target spec is [FEATURES.md](../FEATURES.md). Remove an
-entry when the limitation is lifted.
+to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
+[docs/features.md](features.md). Remove an entry when the limitation is lifted.
 
 - The command palette's rows are read when it opens: a tab renamed, needing attention or
   closed meanwhile, or a selection made in the terminal, shows as it was until it is opened

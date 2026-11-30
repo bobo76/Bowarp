@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Agent Workspace (repo "Bowarp") is a GPUI desktop terminal app for running Claude Code, Copilot CLI
 and shells side by side in tabs, with per-tab agent status. User-facing behavior and shortcuts are
-documented in README.md; the target spec is FEATURES.md; the backlog is BACKLOG.md, pending
-manual checks MANUAL-CHECKS.md and ideas not committed to IDEAS.md; known limitations of built
-features are in docs/known-limitations.md.
+documented in README.md; the target spec is docs/features.md; the backlog is
+planning/backlog.md, pending manual checks planning/manual-checks.md and ideas not committed to
+planning/ideas.md; known limitations of built features are in docs/known-limitations.md.
 
 ## Commands
 
@@ -17,8 +17,6 @@ cargo build                                    # build the whole workspace (need
 cargo run -p agent-workspace -- [shell|claude|copilot] [project-dir]
 cargo test                                     # all tests
 cargo test --release --workspace --locked      # what CI runs on branches (debug tests only on main)
-cargo test -p workspace-model settings::       # one crate, tests matching a path filter
-cargo test -p term-core --test session         # one integration test file
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings   # CI runs this with --locked
 cargo deny check                               # licenses/advisories, configured by deny.toml
@@ -33,10 +31,7 @@ skips the build, test and lint jobs, so it merges in about a minute.
 "The check" before committing: `cargo fmt --check && cargo build && cargo test && cargo clippy --all-targets -- -D warnings`.
 rustfmt does not wrap comments; keep lines ≤ 100 chars by hand.
 
-Version bumps: `scripts/bump-version.sh [patch|minor|major]` (refuses a dirty `Cargo.toml`). Pushed
-features collect under CHANGELOG.md "Unreleased"; one patch bump closes each pipeline launch (minor
-when a milestone is finished; see PIPELINE-BACKLOG.md). Merging to main and the `v<version>` tag
-follow the release checklist, RELEASE.md (also update BACKLOG.md, README.md).
+Version bumps and releases: docs/release.md; pipeline launches: pipeline/PIPELINE.md.
 
 ## Constraints
 
@@ -61,11 +56,8 @@ Cargo workspace, `crates/*`:
 
 - **`term-core`** — no UI. A pty-backed child process feeding an alacritty `Term`. The renderer
   locks the term to read the grid and is notified by a coalesced `SessionEvent::Wakeup` (acked via
-  `Session::ack_wakeup`). `prompt.rs` wraps the pty (`MarkedPty`) to parse OSC 133 shell marks;
-  `search` implements terminal search; `launch.rs` builds launch specs.
-- **`workspace-model`** — no UI. All pure logic with unit tests: tab layout (pins, groups, order),
-  attention/next-tab, sidebar search, git branch/diff, OSC 133 and OSC 9;4 parsing, command
-  history, links in output, file tree/viewer decoding, pane widths, window/tabs persistence state,
+  `Session::ack_wakeup`). `prompt.rs` wraps the pty (`MarkedPty`) to parse OSC 133 shell marks.
+- **`workspace-model`** — no UI. All pure logic with unit tests, including the
   settings file (`settings.rs`: every field is `lenient`-deserialized to its type's Default, so
   non-zero defaults need a newtype). **New non-UI logic belongs here, not in `app`.**
 - **`agent-status`** — turns agent events into `AgentStatus`. Claude Code is launched with
@@ -86,8 +78,7 @@ Cargo workspace, `crates/*`:
   root view (sidebar, tab cards, settings pane, file explorer/viewer, dividers); it embeds the
   active `TerminalView` uncached, so any notify on it re-renders the terminal. `terminal_view.rs`
   + `terminal_element.rs` render and drive one session; `launcher.rs` discovers shells/agents and
-  gives each a stable id (`bash`, `zsh`, `fish`, `pwsh`, `powershell`, `cmd`, `git-bash`,
-  `wsl:<distro>`, `claude`, `copilot`) used by settings. `shell_integration.rs` writes the scripts
+  gives each a stable id used by settings. `shell_integration.rs` writes the scripts
   in `crates/app/shell-integration/` to the config folder; they load the user's rc files and emit
   OSC 133 marks carrying a per-session `AGENTWS_MARK_TOKEN`. `settings_file.rs` is the app-side
   settings global (`settings(cx)`, `update(cx, f)` — once per gesture); `settings_page.rs` builds
@@ -111,12 +102,13 @@ Cargo workspace, `crates/*`:
   (works with the Visual Studio Build Tools, see docs/linux-build-on-windows.md) or Windows CI.
 - Bytes typed into the PTY (`TerminalView::type_text`) are raw; paths go through
   `file_tree::quote_path` / `cd_command`.
-- BACKLOG.md holds work to do only: no rules (CLAUDE.md, PIPELINE-BACKLOG.md), specs
-  (FEATURES.md), decisions (docs/ux-decisions.md), status, test counts or verification records.
+- planning/backlog.md holds work to do only: no rules (CLAUDE.md, pipeline/PIPELINE.md), specs
+  (docs/features.md), decisions (docs/ux-decisions.md), status, test counts or verification records.
   Remove an item once done and verified; one built but missing its manual check moves to
-  MANUAL-CHECKS.md with the checks still to do; a new limitation of a built feature goes to
-  docs/known-limitations.md; ideas not committed to go to IDEAS.md. It may
+  planning/manual-checks.md with the checks still to do; a new limitation of a built feature goes to
+  docs/known-limitations.md; ideas not committed to go to planning/ideas.md. It may
   contain the user's uncommitted edits — stage only your hunks.
 - CHANGELOG.md lists user-visible changes only, under "Unreleased" until release.
-- `pipeline/` (git-ignored) holds the multi-agent pipeline's logs, retros and the Xvfb UI test
-  harness (`pipeline/tools/`); the pipeline itself is described in PIPELINE-BACKLOG.md.
+- `pipeline/` holds the multi-agent pipeline: its plan, `pipeline/PIPELINE.md` (the only tracked
+  file there), and its git-ignored logs, retros, `REVIEW.md` and Xvfb UI test harness
+  (`pipeline/tools/`).
