@@ -1080,17 +1080,9 @@ fn duplicate_shortcut_does_not_send_eof_to_the_original_terminal(
         crate::terminal_element::init(cx);
         crate::terminal_view::init(cx);
         init(cx);
+        cx.set_global(crate::terminal_view::test_sessions::DetachedSessions);
     });
-    #[cfg(windows)]
-    let (program, args) = ("cmd", vec!["/C", "exit 0"]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-c", "exit 0"]);
-    let spec = LaunchSpec::new(
-        SessionKind::Shell,
-        Some(program.into()),
-        args.into_iter().map(String::from).collect(),
-        None,
-    );
+    let spec = LaunchSpec::new(SessionKind::Shell, Some("sh".into()), Vec::new(), None);
     let captured = Rc::new(RefCell::new(None));
     let capture = captured.clone();
     let window = cx.add_window(move |window, cx| {
@@ -1107,9 +1099,6 @@ fn duplicate_shortcut_does_not_send_eof_to_the_original_terminal(
         });
         workspace.update(cx, |workspace, cx| {
             workspace.open_tab(spec, window, cx).unwrap();
-            // Drain startup output so any later input remains observable through
-            // awaiting_echo, independently of the child process's response.
-            wait_for_exit(&workspace.tabs[0].view.read(cx).session);
         });
         *capture.borrow_mut() = Some(workspace.clone());
         Root::new(workspace, window, cx)
@@ -1119,8 +1108,6 @@ fn duplicate_shortcut_does_not_send_eof_to_the_original_terminal(
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let original = workspace.read_with(&cx, |workspace, _| workspace.tabs[0].view.clone());
-    // Dispatch synchronously so the new child's output drains before GPUI's
-    // deterministic executor starts polling its event receiver.
     cx.update(|window, cx| {
         window.dispatch_keystroke(gpui_kit::Keystroke::parse("ctrl-shift-d").unwrap(), cx);
     });
@@ -1137,7 +1124,6 @@ fn duplicate_shortcut_does_not_send_eof_to_the_original_terminal(
             !original.read(cx).session.awaiting_echo(),
             "the duplicate shortcut must not send Ctrl+D to the original terminal"
         );
-        wait_for_exit(&workspace.tabs[1].view.read(cx).session);
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));

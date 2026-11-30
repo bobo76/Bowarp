@@ -1,15 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, mpsc as sync_mpsc};
-use std::time::Duration;
+use std::sync::Arc;
 
 use futures::channel::mpsc;
 use gpui_kit::component::Root;
 use gpui_kit::{AppContext, Focusable, TestAppContext, VisualTestContext};
-use term_core::{LaunchSpec, Palette, Session, SessionEvent, SessionKind, TermDimensions};
+use term_core::{LaunchSpec, SessionKind};
 use workspace_model::TabMeta;
 
 use super::*;
+use crate::terminal_view::test_sessions::detached_session;
 use crate::terminal_view::{TabChanged, TerminalView};
 
 #[gpui::test]
@@ -19,32 +19,8 @@ fn settings_toggle_focuses_then_closes_and_restores_the_terminal(cx: &mut TestAp
         settings_file::init_in_memory(cx);
         crate::terminal_element::init(cx);
     });
-    #[cfg(windows)]
-    let (program, args) = ("cmd", vec!["/C", "exit 0"]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-c", "exit 0"]);
-    let spec = LaunchSpec::new(
-        SessionKind::Shell,
-        Some(program.into()),
-        args.into_iter().map(String::from).collect(),
-        None,
-    );
-    let (exited, exits) = sync_mpsc::channel();
-    let session = Session::spawn(
-        1,
-        &spec,
-        TermDimensions::new(80, 24),
-        Palette::default(),
-        Arc::new(move |event| {
-            if matches!(event, SessionEvent::Exited(_)) {
-                exited.send(()).unwrap();
-            }
-        }),
-    )
-    .unwrap();
-    exits
-        .recv_timeout(Duration::from_secs(30))
-        .expect("test child did not exit");
+    let spec = LaunchSpec::new(SessionKind::Shell, Some("sh".into()), Vec::new(), None);
+    let session = detached_session(1, SessionKind::Shell, Arc::new(|_| {}));
     let captured = Rc::new(RefCell::new(None));
     let capture = captured.clone();
     let window = cx.add_window(move |window, cx| {
