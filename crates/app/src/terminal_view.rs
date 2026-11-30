@@ -313,6 +313,9 @@ pub struct TerminalView {
     /// For links to `~/` paths.
     home: Option<PathBuf>,
     _session_events: Task<()>,
+    /// How many times the view was rendered, for the tests of its caching.
+    #[cfg(test)]
+    renders: usize,
 }
 
 /// A remote session being started, or why it could not be (see
@@ -458,20 +461,20 @@ impl TerminalView {
         })
         .detach();
         // Turning a history or last-command switch off closes the popup and drops suggestions
-        // at once; other terminal colors repaint the terminal.
+        // at once. The workspace shows this view cached, so it draws again only when notified:
+        // any settings change notifies, as the font, its size, the opacity and the colors are
+        // all read from the settings while drawing.
         cx.observe_global::<AppSettings>(|view, cx| {
             let palette = settings_file::terminal_palette(cx);
             if palette != view.session.palette() {
                 view.session.set_palette(palette);
-                cx.notify();
             }
             view.apply_git_status(settings_file::git_status(cx), cx);
             let features = settings_file::workspace_features(cx);
-            if features == view.workspace_features {
-                return;
+            if features != view.workspace_features {
+                view.workspace_features = features;
+                view.refresh_history(cx);
             }
-            view.workspace_features = features;
-            view.refresh_history(cx);
             cx.notify();
         })
         .detach();
@@ -540,6 +543,8 @@ impl TerminalView {
             link_hover: LinkHover::default(),
             home: std::env::home_dir(),
             _session_events: session_events,
+            #[cfg(test)]
+            renders: 0,
         };
         view.refresh_location(cx);
         view
@@ -570,6 +575,11 @@ impl TerminalView {
     #[cfg(test)]
     pub(crate) fn revive_for_test(&mut self) {
         self.process = ProcessState::Running;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn renders(&self) -> usize {
+        self.renders
     }
 
     pub fn id(&self) -> u64 {
@@ -1579,6 +1589,10 @@ impl Drop for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let background = self.session.palette().background;
         // Below 100 % opacity the grid alone paints the translucent background: painted here
         // too, it would be twice as opaque.

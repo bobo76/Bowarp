@@ -18,9 +18,13 @@ follow them yet is listed in `reviews/performance-review.md` (Problems 6 and 7).
 
 ## Redraw only when needed
 
-- Every `cx.notify()` redraws the whole window, terminal included. Only the file viewer and the
-  perf readout are cached views: each is redrawn when it (or an entity it shows) notifies or
-  its size changes, so everything it draws must come from its own state.
+- Every `cx.notify()` redraws the window and every view above the notifier. The terminal, the
+  file viewer and the perf readout are cached views: each is redrawn only when it (or a view
+  it renders as a child) notifies, its size changes or the window refreshes (focus, window
+  activation, theme, keymap). Everything it draws must come from its own state; a global it
+  reads needs an `observe_global` that notifies it (`TerminalView::new` for the settings), and a
+  plain entity it reads (not rendered as a view) does not redraw it when that entity notifies.
+  A change to what the terminal shows without its `cx.notify()` leaves it stale.
 - A new panel that changes on its own (like the explorer or the git page) should be its own
   entity shown as a cached view, drawing only from its own state, so its updates don't
   rebuild the terminal and terminal frames don't rebuild it.

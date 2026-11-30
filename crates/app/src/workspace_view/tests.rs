@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use workspace_model::RemoteHosts;
 
+mod terminal_cache;
+
 /// Let the PTY reader finish before GPUI's deterministic executor polls the event receiver; a
 /// later wake from that thread fails the test.
 pub(super) fn wait_for_exit(session: &term_core::Session) {

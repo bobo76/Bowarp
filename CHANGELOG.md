@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Performance: sidebar animations, hover and typing in the tab search no longer redraw the
+  terminal, so agents working in the background cost less CPU.
 - Terminal: box-drawing characters (light, heavy, double and dashed lines, their junctions,
   rounded corners and diagonals) and block elements are drawn to fill the cell, so frames and
   bars join without gaps between rows and columns.

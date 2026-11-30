@@ -11,10 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Stop redrawing the terminal when only the sidebar changes** (less CPU while agents work).
-  Cache the active TerminalView (`.cached(...)`) so sidebar animation frames and other
-  WorkspaceView re-renders don't re-render the terminal; every input the view shows (focus,
-  resize, selection, session wakeup) must notify it; check with Xvfb.
 - **Add OpenAI Codex CLI as a third agent**, with the same status (Working / Waiting / Ready for
   review) as Claude Code and Copilot CLI (the other agents are under "More agents" below).
   Found on `PATH` with the id `codex`, an icon and a `+` menu entry, a launch arguments
