@@ -221,6 +221,10 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   each font's first family name), even when the font would load under it. A font
   change shows in a tab's terminal when it is next drawn, so background tabs (and their pty
   size) catch up when selected. The slider covers 8-32 points; the file takes 6-72.
+- Box-drawing characters: straight lines, their junctions and block elements (U+2500-U+259F)
+  are drawn by the app, so they ignore the font's design and bold; dashed lines, rounded
+  corners and diagonals still come from the font. One carrying a combining mark is drawn from
+  the font.
 - Default shell (Terminal page): only the shells found at startup are offered (one installed
   while the app runs shows up at the next start). The choice is saved by its launcher id
   (`zsh`, `git-bash`, `wsl:Ubuntu`); the file also takes a menu name (`Zsh`). One that isn't

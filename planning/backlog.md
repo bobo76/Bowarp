@@ -11,9 +11,10 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Join box-drawing lines without gaps** (thick and double vertical lines `┃` `║` show small
-  gaps between rows today). Draw box-drawing and block characters procedurally instead of
-  from the font.
+- **Join box-drawing lines without gaps**: dashed lines (U+2504-U+250B, U+254C-U+254F),
+  rounded corners (U+256D-U+2570) and diagonals (U+2571-U+2573) still come from the font;
+  draw them procedurally like the straight lines (`workspace_model::box_drawing`, painted by
+  `box_quads` in `terminal_element.rs`).
 - **Stop redrawing the terminal when only the sidebar changes** (less CPU while agents work).
   Cache the active TerminalView (`.cached(...)`) so sidebar animation frames and other
   WorkspaceView re-renders don't re-render the terminal; every input the view shows (focus,
