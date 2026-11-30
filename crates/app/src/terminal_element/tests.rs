@@ -337,3 +337,140 @@ fn ghost_text_is_cut_by_cell_width() {
     assert_eq!(fit_columns("\u{4f60}\u{597d}x", 5), "\u{4f60}\u{597d}x");
     assert_eq!(fit_columns("ab", 0), "");
 }
+
+fn painted(text: &str) -> GridSnapshot {
+    let mut term = Term::new(Config::default(), &TermDimensions::new(30, 3), VoidListener);
+    Processor::<StdSyncHandler>::new().advance(&mut term, text.as_bytes());
+    snapshot(
+        term.renderable_content(),
+        &Palette::default(),
+        CursorDisplay::Focused,
+        &TerminalSearch::default(),
+    )
+}
+
+/// `(line, column, character)` of each box cell.
+fn boxes(snapshot: &GridSnapshot) -> Vec<(usize, usize, char)> {
+    snapshot
+        .boxes
+        .iter()
+        .map(|cell| (cell.span.line, cell.span.column, cell.character))
+        .collect()
+}
+
+#[test]
+fn box_drawing_cells_are_painted_as_quads_and_leave_a_blank_in_the_text() {
+    let painted = painted("a\u{2502}b\u{2504}\r\n\u{2593}");
+    assert_eq!(boxes(&painted), [(0, 1, '│'), (1, 0, '▓')]);
+    assert_eq!(painted.boxes[0].color, Palette::default().foreground);
+    assert_eq!(layout(&painted.batches)[..2], [(0, 3, "a b"), (3, 1, "┄")]);
+}
+
+#[test]
+fn a_box_cell_keeps_its_underline() {
+    let painted = painted("\x1b[4m\u{2500}\x1b[0m");
+    assert_eq!(boxes(&painted), [(0, 0, '─')]);
+    assert_eq!(layout(&painted.batches), [(0, 1, " ")]);
+    assert!(painted.batches[0].style.flags.contains(Flags::UNDERLINE));
+}
+
+#[test]
+fn a_box_cell_with_a_combining_mark_stays_text() {
+    let painted = painted("\u{2500}\u{301}");
+    assert!(painted.boxes.is_empty());
+    assert_eq!(painted.batches[0].text, "\u{2500}\u{301}");
+}
+
+#[test]
+fn a_box_cell_under_the_block_cursor_takes_the_cursor_text_color() {
+    let painted = painted("\u{2502}\x1b[D");
+    assert_eq!(painted.boxes[0].color, painted.background);
+}
+
+#[test]
+fn a_selected_box_cell_takes_the_selected_text_color() {
+    let mut term = Term::new(Config::default(), &TermDimensions::new(30, 3), VoidListener);
+    Processor::<StdSyncHandler>::new().advance(&mut term, "a\u{2502}".as_bytes());
+    let mut selection = Selection::new(
+        SelectionType::Simple,
+        GridPoint::new(0.into(), Column(0)),
+        Side::Left,
+    );
+    selection.update(GridPoint::new(0.into(), Column(1)), Side::Right);
+    term.selection = Some(selection);
+    let painted = snapshot(
+        term.renderable_content(),
+        &Palette::default(),
+        CursorDisplay::Unfocused,
+        &TerminalSearch::default(),
+    );
+    assert_eq!(painted.boxes[0].color, painted.batches[0].style.foreground);
+}
+
+fn grid(line_height: f32) -> CellGrid {
+    CellGrid {
+        origin: point(px(10.), px(4.)),
+        cell_width: px(8.4),
+        line_height: px(line_height),
+    }
+}
+
+fn box_cell(line: usize, column: usize, character: char) -> BoxCell {
+    BoxCell {
+        span: CellSpan::new(line, column, 1),
+        character,
+        color: RED,
+    }
+}
+
+/// `(x, y, width, height)` of each quad, in logical pixels.
+fn quad_bounds(quads: &[PaintQuad]) -> Vec<(f32, f32, f32, f32)> {
+    quads
+        .iter()
+        .map(|quad| {
+            let bounds = quad.bounds;
+            (
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn box_quads_fill_the_cell_from_edge_to_edge_on_whole_pixels() {
+    let quads = box_quads(&[box_cell(1, 2, '│')], grid(17.), 1.0);
+    // The cell spans x 26.8-35.2, snapped to 27-35, and y 21-38.
+    assert_eq!(
+        quad_bounds(&quads),
+        [(30., 21., 1., 8.), (30., 29., 1., 9.)]
+    );
+}
+
+#[test]
+fn horizontal_lines_in_consecutive_columns_join_at_fractional_cell_widths() {
+    let grid = CellGrid {
+        origin: point(px(4.), px(4.)),
+        cell_width: px(7.8),
+        line_height: px(17.),
+    };
+    let cells: Vec<_> = (0..40).map(|column| box_cell(0, column, '─')).collect();
+    let quads = quad_bounds(&box_quads(&cells, grid, 1.25));
+    let device = |logical: f32| box_drawing::device_pixel(logical, 1.25);
+    for pair in quads.windows(2) {
+        assert_eq!(device(pair[0].0 + pair[0].2), device(pair[1].0));
+    }
+}
+
+#[test]
+fn vertical_lines_in_consecutive_rows_join_at_fractional_scales() {
+    let cells = [box_cell(0, 3, '┃'), box_cell(1, 3, '┃')];
+    let quads = quad_bounds(&box_quads(&cells, grid(17.), 1.25));
+    let device = |logical: f32| box_drawing::device_pixel(logical, 1.25);
+    let first_row_bottom = quads[1].1 + quads[1].3;
+    assert_eq!(device(first_row_bottom), device(quads[2].1));
+    assert_eq!(device(quads[1].0), device(quads[2].0));
+    assert_eq!(device(quads[1].2), 2.);
+}

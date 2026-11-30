@@ -9,7 +9,8 @@
 //! output, the progress reports (OSC 9;4) in a program's output, how a running command is
 //! labeled and badged, which tabs closing would interrupt, which clipboard writes wait for the
 //! user, how far the mouse wheel scrolls, the performance readout's figures,
-//! the About dialog's version line, the user's settings file and keyboard shortcuts, the
+//! the About dialog's version line, how box-drawing and block characters are drawn, the
+//! user's settings file and keyboard shortcuts, the
 //! command palette's matching, and the window background's opacity and blur. No UI
 //! dependency.
 
@@ -19,6 +20,7 @@
 mod about;
 pub mod agents;
 mod attention;
+pub mod box_drawing;
 mod clipboard_guard;
 mod close_warning;
 mod command_palette;

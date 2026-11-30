@@ -20,6 +20,7 @@ use term_core::alacritty_terminal::term::{RenderableContent, TermMode};
 use term_core::alacritty_terminal::vte::ansi::{CursorShape, NamedColor, Rgb};
 use term_core::{Palette, TermDimensions, TerminalSearch};
 use unicode_width::UnicodeWidthChar;
+use workspace_model::box_drawing::{self, CellPixels};
 use workspace_model::{Platform, installed_font_family};
 
 use crate::scrollbar::{ScrollMetrics, ScrollbarLayout, ScrollbarState};
@@ -119,12 +120,20 @@ struct CursorCell {
     shape: CursorShape,
 }
 
+/// A box-drawing or block character, painted as quads instead of a font glyph.
+struct BoxCell {
+    span: CellSpan,
+    character: char,
+    color: Rgb,
+}
+
 /// Plain copy of everything needed to paint one frame.
 struct GridSnapshot {
     background: Rgb,
     cursor_color: Rgb,
     batches: Vec<TextBatch>,
     backgrounds: BackgroundRects,
+    boxes: Vec<BoxCell>,
     cursor: Option<CursorCell>,
 }
 
@@ -141,11 +150,35 @@ impl GridSnapshot {
         }
         colors
     }
+
+    /// Keeps a box-drawing or block character to paint as quads and returns the blank that
+    /// takes its place in the text, keeping its underline or strikeout. Other characters come
+    /// back as they are.
+    fn take_box(
+        &mut self,
+        span: CellSpan,
+        character: char,
+        zero_width: Option<&[char]>,
+        color: Rgb,
+    ) -> char {
+        let drawn = zero_width.is_none() && box_drawing::is_drawn(character);
+        if drawn {
+            self.boxes.push(BoxCell {
+                span,
+                character,
+                color,
+            });
+            return ' ';
+        }
+        character
+    }
 }
 
 pub struct PrepaintState {
     background: Hsla,
     backgrounds: Vec<PaintQuad>,
+    /// Box-drawing and block characters, above the backgrounds and below the cursor.
+    boxes: Vec<PaintQuad>,
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     cursor: Option<PaintQuad>,
     marked_text: Option<(PaintQuad, Point<Pixels>, ShapedLine)>,
@@ -242,6 +275,7 @@ impl Element for TerminalElement {
             .iter()
             .map(|rect| fill(grid.bounds(rect.span), to_hsla(rect.color)))
             .collect();
+        let boxes = box_quads(&snapshot.boxes, grid, window.scale_factor());
         let (cursor, cursor_origin) = prepare_cursor(
             snapshot.cursor.as_ref(),
             grid,
@@ -308,6 +342,7 @@ impl Element for TerminalElement {
             // with their own background, the selection and the cursor (all opaque).
             background: to_hsla(snapshot.background).opacity(window_background::terminal_alpha(cx)),
             backgrounds,
+            boxes,
             lines: shape_lines(snapshot.batches, grid, &shaper),
             cursor,
             marked_text,
@@ -343,7 +378,11 @@ impl Element for TerminalElement {
         );
 
         window.paint_quad(fill(bounds, prepaint.background));
-        for quad in prepaint.backgrounds.drain(..) {
+        for quad in prepaint
+            .backgrounds
+            .drain(..)
+            .chain(prepaint.boxes.drain(..))
+        {
             window.paint_quad(quad);
         }
         let line_height = prepaint.geometry.line_height;
@@ -538,9 +577,11 @@ impl CellGrid {
     }
 
     fn bounds(&self, span: CellSpan) -> Bounds<Pixels> {
-        Bounds::new(
+        // Both corners come from `origin`, so neighbours share the expression for their common
+        // edge and snap to the same device pixel.
+        Bounds::from_corners(
             self.origin(span.line, span.column),
-            size(self.cell_width * span.cells as f32, self.line_height),
+            self.origin(span.line + 1, span.column + span.cells),
         )
     }
 }
@@ -607,6 +648,44 @@ fn shape_lines(
             (origin, shaper.shape(batch.text, batch.style))
         })
         .collect()
+}
+
+/// The quads of the box-drawing and block cells, their edges on whole device pixels so lines
+/// in neighbouring cells join exactly.
+fn box_quads(cells: &[BoxCell], grid: CellGrid, scale_factor: f32) -> Vec<PaintQuad> {
+    let line_height = box_drawing::device_pixel(f32::from(grid.line_height), scale_factor);
+    let light = box_drawing::light_thickness(line_height as u32);
+    let mut quads = Vec::with_capacity(cells.len());
+    for cell in cells {
+        push_box_quads(&mut quads, cell, grid, scale_factor, light);
+    }
+    quads
+}
+
+fn push_box_quads(
+    quads: &mut Vec<PaintQuad>,
+    cell: &BoxCell,
+    grid: CellGrid,
+    scale_factor: f32,
+    light: u32,
+) {
+    let device = |logical: Pixels| box_drawing::device_pixel(f32::from(logical), scale_factor);
+    let logical = |device: f32| px(device / scale_factor);
+    let bounds = grid.bounds(cell.span);
+    let (left, top) = (device(bounds.left()), device(bounds.top()));
+    let cell_size = CellPixels {
+        width: (device(bounds.right()) - left) as u32,
+        height: (device(bounds.bottom()) - top) as u32,
+    };
+    let Some(glyph) = box_drawing::glyph(cell.character, cell_size, light) else {
+        return;
+    };
+    let color = to_hsla(cell.color).opacity(glyph.opacity());
+    quads.extend(glyph.rects().iter().map(|rect| {
+        let origin = point(logical(left + rect.x as f32), logical(top + rect.y as f32));
+        let extent = size(logical(rect.width as f32), logical(rect.height as f32));
+        fill(Bounds::new(origin, extent), color)
+    }));
 }
 
 /// The cursor quad, and the top-left of the cursor cell (the grid origin without a cursor).
@@ -729,6 +808,7 @@ fn snapshot(
         cursor_color,
         batches: Vec::new(),
         backgrounds: BackgroundRects::default(),
+        boxes: Vec::new(),
         cursor: None,
     };
 
@@ -781,7 +861,14 @@ fn snapshot(
         }
 
         let style = cell_style(cell.flags, foreground);
-        push_cell(&mut snapshot.batches, span, cell.c, cell.zerowidth(), style);
+        let character = snapshot.take_box(span, cell.c, cell.zerowidth(), foreground);
+        push_cell(
+            &mut snapshot.batches,
+            span,
+            character,
+            cell.zerowidth(),
+            style,
+        );
     }
     snapshot
 }

@@ -4,6 +4,12 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- Box-drawing lines (Windows; Linux checked under Xvfb at 100 % only): heavy and double frames
+  (`┃` `║`, e.g. a TUI or `printf '┃\n┃\n║\n║\n'`) join between rows with no gap at
+  100 %, 125 % and 150 % display scaling and at font sizes 8 and 32; junctions (`╋` `╬` `╟`
+  `╤`) meet their lines; shades `░▒▓` show the foreground at partial opacity over the theme
+  background at 50 % window opacity; a selection, a search match and the focused block cursor
+  on a box character recolor it like text.
 - Tab row buttons on hover (Windows, Linux): a long tab name and folder run under the `⋮` and
   `×` area and end in "…" only at the row's edge; hovering any row, the selected one included,
   shows the buttons over a short fade with no text moving. Check the fade in the dark and light
