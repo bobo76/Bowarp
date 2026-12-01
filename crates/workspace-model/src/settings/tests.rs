@@ -1049,6 +1049,23 @@ fn file_panes_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
 
 #[test]
 fn git_page_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
+#[test]
+fn restart_running_commands_defaults_off_and_round_trips() {
+    assert!(!Settings::default().restart_running_commands.is_on());
+    assert_eq!(
+        Settings::from_json(r#"{"restart_running_commands": "yes"}"#).unwrap(),
+        Settings::default()
+    );
+    let on = Settings {
+        restart_running_commands: FeatureSwitch::new(true),
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["restart_running_commands"], Value::Bool(true));
+    assert_eq!(Settings::from_json(&json).unwrap(), on);
+}
+
     assert!(Settings::default().git_page.is_on());
     let off = Settings {
         git_page: FeatureSwitch::new(false),

@@ -442,6 +442,10 @@ Earlier features (0.2.17-0.2.19), Windows and Linux unless noted:
   survive leaving the field, Enter, closing/reopening Settings and restart; clearing and
   resetting work, new tabs use the saved arguments, and Font family keeps its edits too.
 
+- Restart running commands (on): start `npm run dev` (or `sleep 999`) in a Bash, a Git Bash
+  and a PowerShell tab, a finished command in another, close and reopen: only the running ones
+  run again, once at their prompt, in their folder; typing during startup cancels; off: nothing
+  runs. Windows: WSL bash.
 File viewer off the UI thread, cached (reviews/performance-review.md):
 
 - Open a text file, an image and a Markdown file from the explorer and by Ctrl+click on

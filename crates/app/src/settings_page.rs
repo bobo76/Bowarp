@@ -526,6 +526,25 @@ fn workspace_groups() -> Vec<SettingGroup> {
                 ]),
             )
             .keywords(["last command", "suggestion", "session", "history"]),
+            bound_row(
+                "Restart running commands",
+                "Save the command each shell tab is still running when the window closes \
+             (a dev server, a watcher) and run it again in that tab once its shell shows its \
+             prompt at the next start. Only shells that report their command line (Bash, \
+             Zsh, Fish, PowerShell); typing before the prompt cancels it. Off: nothing is \
+             saved or run.",
+                SettingsField::new(
+                    |settings| settings.restart_running_commands.is_on(),
+                    |settings, value| settings.restart_running_commands = FeatureSwitch::new(value),
+                ),
+                dependent_switch_control_all(vec![(
+                    "Restore previous tabs",
+                    Rc::new(|settings: &Settings| settings.restore_tabs.is_on()),
+                )]),
+            )
+            .keywords([
+                "restart", "rerun", "running", "command", "session", "startup",
+            ]),
         ]),
         SettingGroup::new().title("Files").item(
             switch_row(

@@ -198,6 +198,14 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 - Tab names, pins, order, groups, colors, opened and closed tabs are saved as they change;
   each tab's folder and conversation only with the next such change, a last command or the
   window closing, so a crash can bring a tab back in an earlier folder.
+- Restart running commands: the command is typed as if by the user, from the start of its
+  line, in the tab's last folder: anything the command depended on (an environment variable
+  set earlier, a virtualenv, `cd` inside a compound command) is not replayed, and a command
+  that changed the folder before the window closed reruns where the shell then was. It reruns
+  whatever was running, including commands not safe to repeat (a half-finished deploy) and a
+  `claude` typed at the prompt (a new conversation). A crash keeps the running command of the
+  latest save: one ending with the crash can rerun. A remote tab is not restored, so neither is
+  its command.
 - Restore previous tabs off: `tabs.json` is kept unread and unwritten (the one exception:
   "Clear saved session commands" and forgetting a command remove just the matching
   `last_command` values from it, on the tabs writer thread), so the next

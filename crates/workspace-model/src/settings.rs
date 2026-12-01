@@ -104,6 +104,10 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub remember_last_command: FeatureSwitch<true>,
     /// The file explorer and file viewer panes and everything that scans, watches or loads
+    /// Save the command each shell tab was still running when the window closed and run it
+    /// again once the restored tab's shell shows its prompt; needs `restore_tabs`.
+    #[serde(deserialize_with = "lenient")]
+    pub restart_running_commands: FeatureSwitch<false>,
     /// files for them. Off hides both, closes the open files and sends file links to the
     /// system's handler; the pane widths below are kept. See [`crate::FilePaneFeatures`].
     #[serde(deserialize_with = "lenient")]

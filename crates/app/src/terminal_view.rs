@@ -5,6 +5,7 @@ mod link_hover;
 mod paste;
 mod pointer;
 mod remote;
+mod rerun;
 mod restart;
 mod resume;
 mod search;
@@ -55,6 +56,7 @@ use self::link_hover::LinkHover;
 use self::pointer::PointerState;
 use self::remote::Disconnect;
 pub use self::remote::RemoteAction;
+pub use self::rerun::RunningCommandChanged;
 pub use self::restart::RestartTab;
 pub use self::resume::{ResumeConversation, ResumeFailed};
 use crate::file_viewer::FilePlace;
@@ -158,6 +160,8 @@ enum ProcessState {
 struct RunningCommand {
     /// The command line as the hover card shows it, when the shell reported it.
     label: Option<String>,
+    /// The whole command line, when the shell reported it.
+    command: Option<String>,
     started: Instant,
     /// Tells the sidebar once the command has run for [`RUNNING_AFTER`]; dropped with the
     /// command, so one that finishes sooner never shows.
@@ -302,6 +306,9 @@ pub struct TerminalView {
     cd_file: Option<PathBuf>,
     /// Writing `cd_file` before sending the hidden cd keys.
     cd_task: Option<Task<()>>,
+    /// Waits for the shell's first prompt to run the restored tab's command again
+    /// (`rerun.rs`); dropped when the user types first.
+    restart_task: Option<Task<()>>,
     /// Held while `cd_file` is written or removed; true once it was removed (the view is
     /// gone), so a write that had not started yet doesn't leave the file behind.
     cd_removed: Arc<Mutex<bool>>,
@@ -536,6 +543,7 @@ impl TerminalView {
                 .get(shell_integration::CD_FILE_ENV)
                 .map(PathBuf::from),
             cd_task: None,
+            restart_task: None,
             cd_removed: Arc::default(),
             pointer: PointerState::default(),
             context_menu: TerminalMenu::default(),
@@ -1037,7 +1045,9 @@ impl TerminalView {
                 self.record_executed(command, cx);
             }
             SessionEvent::CommandFinished(exit) => {
+                let had = self.restartable_command().is_some();
                 self.running_command = None;
+                self.report_running_change(had, cx);
                 let tab = self.tab_at_end();
                 if let Some(outcome) = self.in_place.end(RunEnd::CommandFinished(exit), tab) {
                     self.finish_in_place(outcome, cx);
@@ -1121,9 +1131,15 @@ impl TerminalView {
     }
 
     fn on_command_started(&mut self, command: Option<String>, cx: &mut Context<Self>) {
-        let label = command.and_then(|command| command_label(&command, COMMAND_LABEL_CHARS));
+        self.restart_task = None;
+        let had = self.restartable_command().is_some();
+        let label = command
+            .as_deref()
+            .and_then(|command| command_label(command, COMMAND_LABEL_CHARS));
         if let Some(running) = self.running_command.as_mut() {
             running.label = label;
+            running.command = command;
+            self.report_running_change(had, cx);
             if self.agent.is_none() {
                 cx.emit(TabChanged);
             }
@@ -1131,9 +1147,11 @@ impl TerminalView {
         }
         self.running_command = Some(RunningCommand {
             label,
+            command,
             started: Instant::now(),
             _reveal: self.reveal_running(cx),
         });
+        self.report_running_change(had, cx);
         cx.emit(TabChanged);
     }
 
@@ -1214,7 +1232,10 @@ impl TerminalView {
     fn on_exited(&mut self, code: Option<i32>, cx: &mut Context<Self>) {
         self.notify_exit(code, cx);
         self.process = ProcessState::Exited(code);
+        let had = self.restartable_command().is_some();
         self.running_command = None;
+        self.restart_task = None;
+        self.report_running_change(had, cx);
         // Nobody is left to ask on behalf of.
         self.clipboard.deny();
         if let Some(agent) = self.agent.as_mut() {
@@ -1290,6 +1311,7 @@ impl TerminalView {
     /// Send user input to the program, snapping the view back to the live screen.
     fn send_input(&mut self, bytes: Cow<'static, [u8]>, cx: &mut Context<Self>) {
         self.last_command.dismiss();
+        self.restart_task = None;
         self.session.scroll_display(Scroll::Bottom);
         self.session.clear_selection();
         self.session.write(bytes);
@@ -1555,6 +1577,7 @@ impl EventEmitter<OpenFileRequest> for TerminalView {}
 impl EventEmitter<LastCommandChanged> for TerminalView {}
 impl EventEmitter<RemoteAction> for TerminalView {}
 impl EventEmitter<ResumeConversation> for TerminalView {}
+impl EventEmitter<RunningCommandChanged> for TerminalView {}
 impl EventEmitter<ResumeFailed> for TerminalView {}
 impl EventEmitter<RestartTab> for TerminalView {}
 impl EventEmitter<StatusSeen> for TerminalView {}

@@ -2203,6 +2203,99 @@ fn a_restored_agent_tab_offers_to_resume_its_conversation(cx: &mut gpui_kit::Tes
     wait(&mut h, &restored);
     h.cx.update(|_, cx| {
         let view = restored.read(cx);
+/// "Restart running commands" on: a shell tab's running command is saved as it starts and
+/// cleared as it ends; off, none is saved.
+#[cfg(unix)]
+#[gpui::test]
+fn running_commands_are_saved_only_while_restarting_them_is_on(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::VisualTestContext;
+    use gpui_kit::component::Root;
+    use std::cell::RefCell;
+    use std::sync::mpsc;
+    use term_core::SessionEvent;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        settings_file::init_in_memory(cx);
+        crate::terminal_element::init(cx);
+        crate::terminal_view::init(cx);
+        crate::history::init_in_memory(cx);
+        init(cx);
+    });
+    let (saved, snapshots) = mpsc::channel();
+    let writer = Rc::new(tabs_file::TabsWriter::for_test(move |state| {
+        saved.send(state).unwrap();
+    }));
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let window = cx.add_window(move |window, cx| {
+        let (_, messages) = futures::channel::mpsc::unbounded();
+        let workspace =
+            cx.new(|cx| WorkspaceView::new(Rc::from([]), None, messages, writer, window, cx));
+        workspace.update(cx, |workspace, cx| {
+            let mut spec = LaunchSpec::new(
+                SessionKind::Shell,
+                Some("/bin/sh".into()),
+                vec!["-c".into(), "exit 0".into()],
+                None,
+            );
+            spec.mark_token = Some("test".into());
+            workspace.open_tab(spec, window, cx).unwrap();
+            wait_for_exit(&workspace.tabs[0].view.read(cx).session);
+        });
+        *capture.borrow_mut() = Some(workspace.clone());
+        Root::new(workspace, window, cx)
+    });
+    let workspace = captured.borrow().clone().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let next = || snapshots.recv_timeout(Duration::from_secs(10)).unwrap();
+    let running = |state: TabsState| state.layout.tabs()[0].running_command.clone();
+    assert_eq!(running(next()), None, "the tab opened");
+    let send = |cx: &mut VisualTestContext, event: SessionEvent| {
+        cx.update(|_, cx| {
+            let view = workspace.read(cx).tabs[0].view.clone();
+            view.update(cx, |view, cx| view.dispatch_test_event(event, cx));
+        });
+        cx.run_until_parked();
+    };
+
+    cx.update(|_, cx| {
+        settings_file::preview(cx, |settings| {
+            settings.restart_running_commands = workspace_model::FeatureSwitch::new(true);
+        });
+    });
+    send(
+        &mut cx,
+        SessionEvent::CommandStarted(Some("npm run dev".into())),
+    );
+    assert_eq!(running(next()).as_deref(), Some("npm run dev"));
+    send(&mut cx, SessionEvent::CommandFinished(Some(0)));
+    assert_eq!(running(next()), None);
+    send(
+        &mut cx,
+        SessionEvent::CommandStarted(Some(" private".into())),
+    );
+    send(&mut cx, SessionEvent::CommandFinished(Some(0)));
+    assert!(
+        snapshots.try_recv().is_err(),
+        "a command history wouldn't record isn't saved"
+    );
+
+    cx.update(|_, cx| {
+        settings_file::preview(cx, |settings| {
+            settings.restart_running_commands = workspace_model::FeatureSwitch::new(false);
+        });
+    });
+    send(
+        &mut cx,
+        SessionEvent::CommandStarted(Some("npm run dev".into())),
+    );
+    assert!(snapshots.try_recv().is_err(), "no save for a command start");
+    cx.update(|_, cx| workspace.read(cx).save_tabs(cx));
+    assert_eq!(running(next()), None);
+}
+
         assert_eq!(view.resume_offer_for_test(), Some("1b04-cf"));
         assert_eq!(
             view.conversation(),
@@ -2223,6 +2316,7 @@ fn a_restored_agent_tab_offers_to_resume_its_conversation(cx: &mut gpui_kit::Tes
     h.cx.update(|_, cx| {
         let view = resumed.read(cx);
         assert_eq!(view.resume_offer_for_test(), None);
+        running_command: None,
         assert_eq!(view.conversation(), Some("1b04-cf"));
     });
 

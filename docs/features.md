@@ -187,6 +187,8 @@ directly to model APIs.
 - Let the user switch command history, the history popup and inline suggestions on or off,
   and clear the stored history and the saved session commands, with a confirmation.
 - Let the user turn off restoring the previous tabs at start and remembering the last shell
+- Let the user opt in to running again, in each restored shell tab, the command it was still
+  running when the window closed, once its shell is at its prompt.
   command; the stored tab snapshot is kept untouched while restoring is off, except that
   clearing saved commands still removes them from it.
 - Let the user turn off the file explorer and viewer: both panes and their entry points

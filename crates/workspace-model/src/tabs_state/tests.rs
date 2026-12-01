@@ -12,6 +12,7 @@ fn tab(kind: SavedKind, folder: &str) -> SavedTab {
         args: Vec::new(),
         folder: Some(folder.into()),
         last_command: None,
+        running_command: None,
         conversation: None,
         meta: TabMeta::default(),
     }
@@ -81,6 +82,36 @@ fn scrub_one_removes_every_tab_holding_exactly_that_command() {
     assert!(state.scrub_last_commands(Some("cargo test")));
     assert_eq!(commands(&state), [None, Some("make"), None, Some("ls -la")]);
     assert!(!state.scrub_last_commands(Some("cargo")));
+}
+
+fn running(state: &TabsState) -> Vec<Option<&str>> {
+    state
+        .layout
+        .tabs()
+        .into_iter()
+        .map(|tab| tab.running_command.as_deref())
+        .collect()
+}
+
+fn with_running_commands() -> TabsState {
+    let mut state = with_commands();
+    state.layout.pinned[0].running_command = Some("npm run dev".into());
+    if let SavedItem::Group(group) = &mut state.layout.items[1] {
+        group.tabs[1].running_command = Some("cargo test".into());
+    }
+    state
+}
+
+#[test]
+fn scrub_removes_running_commands_like_last_commands() {
+    let mut one = with_running_commands();
+    assert!(one.scrub_last_commands(Some("cargo test")));
+    assert_eq!(running(&one), [Some("npm run dev"), None, None, None]);
+    assert_eq!(commands(&one), [None, Some("make"), None, Some("ls -la")]);
+
+    let mut all = with_running_commands();
+    assert!(all.scrub_last_commands(None));
+    assert_eq!(all, sample());
 }
 
 #[test]
@@ -237,6 +268,19 @@ fn last_command_round_trip() {
     let mut state = sample();
     state.layout.pinned[0].last_command = Some("cargo test".into());
     assert_eq!(TabsState::from_json(&state.to_json()), Some(state));
+}
+
+#[test]
+fn running_command_round_trip() {
+    let mut state = sample();
+    state.layout.pinned[0].running_command = Some("npm run dev".into());
+    let json = state.to_json();
+    assert!(
+        json.contains(r#""running_command": "npm run dev""#),
+        "{json}"
+    );
+    assert_eq!(TabsState::from_json(&json), Some(state));
+    assert!(!sample().to_json().contains("running_command"));
 }
 
 #[cfg(unix)]

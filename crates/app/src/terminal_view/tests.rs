@@ -1663,3 +1663,89 @@ fn chorded_presses_report_every_release(cx: &mut gpui_kit::TestAppContext) {
         "{typed:?}"
     );
 }
+
+/// A shell with integration that shows one prompt, then writes the line it reads to `out`.
+#[cfg(unix)]
+fn prompting_shell(
+    cx: &mut gpui_kit::TestAppContext,
+    out: &std::path::Path,
+) -> Entity<TerminalView> {
+    let mut spec = LaunchSpec::new(
+        SessionKind::Shell,
+        Some("/bin/sh".into()),
+        vec![
+            "-c".into(),
+            concat!(
+                r"printf '\033]133;A;aw=tok\007$ \033]133;B;aw=tok\007'; ",
+                r#"read line; printf '%s' "$line" > "$0"; sleep 5"#,
+            )
+            .into(),
+            out.to_string_lossy().into_owned(),
+        ],
+        None,
+    );
+    spec.mark_token = Some("tok".into());
+    let session = Session::spawn(
+        7,
+        &spec,
+        TermDimensions::new(80, 24),
+        Palette::default(),
+        Arc::new(|_| {}),
+    )
+    .unwrap();
+    cx.new(|cx| TerminalView::from_test_session(session, &spec, cx))
+}
+
+/// A restored shell tab types its saved command once the prompt shows, and only once.
+#[cfg(unix)]
+#[gpui::test]
+fn a_restored_running_command_runs_at_the_first_prompt(cx: &mut gpui_kit::TestAppContext) {
+    use std::time::Instant;
+
+    cx.executor().allow_parking();
+    let dir = std::env::temp_dir().join(format!("agentws-rerun-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("line");
+    let view = prompting_shell(cx, &out);
+    view.update(cx, |view, cx| {
+        view.restart_command("npm run dev".into(), cx)
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while view.read_with(cx, |view, _| view.restart_pending()) {
+        assert!(Instant::now() < deadline, "the prompt never came");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    while std::fs::read_to_string(&out).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < deadline, "the command was not typed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "npm run dev");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Typing or a command starting before the prompt drops the restart; a command line a
+/// history wouldn't record (a leading space) is never restarted.
+#[cfg(unix)]
+#[gpui::test]
+fn typing_or_a_command_first_drops_the_restart(cx: &mut gpui_kit::TestAppContext) {
+    let out = std::env::temp_dir().join("agentws-rerun-unused");
+    let view = prompting_shell(cx, &out);
+    view.update(cx, |view, cx| {
+        view.restart_command(" secret".into(), cx);
+        assert!(!view.restart_pending(), "not recordable");
+        view.restart_command("make".into(), cx);
+        assert!(view.restart_pending());
+        view.type_text("x".into(), cx);
+        assert!(!view.restart_pending(), "typed first");
+        view.restart_command("make".into(), cx);
+        view.dispatch_test_event(SessionEvent::CommandStarted(Some("ls".into())), cx);
+        assert!(!view.restart_pending(), "a command started first");
+        assert_eq!(view.restartable_command(), Some("ls"));
+        view.dispatch_test_event(SessionEvent::CommandStarted(Some(" ls".into())), cx);
+        assert_eq!(view.restartable_command(), None, "not recordable");
+        view.dispatch_test_event(SessionEvent::CommandFinished(Some(0)), cx);
+        assert_eq!(view.restartable_command(), None);
+    });
+}

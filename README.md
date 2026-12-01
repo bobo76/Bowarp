@@ -842,8 +842,9 @@ Missing or wrong-typed booleans each default to true. Changes apply live.
 
 ### Workspace switches
 
-Settings → Workspace has three switches, all on by default (`restore_tabs`,
-`remember_last_command`, `file_panes`; missing or non-boolean means on). The Git page's
+Settings → Workspace has three switches on by default (`restore_tabs`,
+`remember_last_command`, `file_panes`; missing or non-boolean means on) and **Restart running
+commands** (`restart_running_commands`), off by default. The Git page's
 switch (`git_page`, also on) heads Settings → Git, followed by **Git status in tabs and
 explorer** (`git_status`, also on).
 
@@ -857,6 +858,15 @@ explorer** (`git_status`, also on).
   history and Restore previous tabs (shown disabled with a caption naming the first one that is
   off, value kept), and showing the suggestion also needs Inline suggestions. Applies live.
   Folder tracking, agent status and busy-close warnings are unaffected.
+- **Restart running commands** on: the command each shell tab is still running when the window
+  closes (a dev server, a watcher) is saved with the tabs, and at the next start the restored
+  tab types it and presses Enter as soon as its shell shows an empty prompt. Typing in the tab
+  first, or the shell starting another command, cancels it; with no prompt within 30 s it is
+  dropped. Only shells whose integration reports the command line (Bash, Zsh, Fish,
+  PowerShell; not cmd), and only commands Command history would record (no leading space, a
+  single line). Agent tabs aren't affected (Claude Code keeps its Resume bar). It needs
+  Restore previous tabs (shown disabled otherwise, value kept). Off: no running command is saved
+  or run; "Clear saved session commands" removes saved ones too.
 - **File explorer and viewer** off (applies live): both panes are hidden, the title bar button
   goes and Ctrl+Shift+| does nothing, no folder is scanned or watched and no file loaded, and
   every open file is closed. When a file has unsaved edits, the viewer's Save/Discard/Cancel
