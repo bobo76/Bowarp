@@ -10,9 +10,8 @@ use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui_kit::component::{ActiveTheme, IconName, Selectable, Sizable};
 use gpui_kit::{
-    AnyElement, AppContext, Bounds, Context, Entity, Focusable, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Pixels, ScrollHandle, Styled, Subscription, Task,
-    Window, div, point, px,
+    AnyElement, AppContext, Context, Entity, Focusable, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Styled, Subscription, Task, Window, div, px,
 };
 use workspace_model::layout::Direction;
 use workspace_model::text_search::{self, SearchOptions};
@@ -507,16 +506,4 @@ impl FileViewer {
 /// `text` when it is a non-empty selection within one line.
 fn one_line(text: String) -> Option<String> {
     (!text.is_empty() && !text.contains('\n')).then_some(text)
-}
-
-/// Scroll the page's container (`scroll`) so `line`, in window coordinates, shows a third of
-/// the way down: the page lays out every block, so the container scrolls, not the page.
-pub(super) fn scroll_line_into_view(scroll: &ScrollHandle, line: Bounds<Pixels>) {
-    let viewport = scroll.bounds();
-    let offset = scroll.offset();
-    let target = viewport.top() + viewport.size.height / 3.;
-    let y = (offset.y - (line.top() - target))
-        .max(-scroll.max_offset().y)
-        .min(px(0.));
-    scroll.set_offset(point(offset.x, y));
 }

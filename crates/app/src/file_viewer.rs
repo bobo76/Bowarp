@@ -20,9 +20,8 @@ use gpui_kit::component::{ActiveTheme, IconName, Selectable, Sizable, WindowExt}
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, DevicePixels, Entity, EventEmitter,
     Focusable, ImgResourceLoader, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ObjectFit, ParentElement, Render, RenderImage, Resource, SMOOTH_SVG_SCALE_FACTOR, ScrollHandle,
-    SharedString, Size, StatefulInteractiveElement, Styled, StyledImage, Subscription, Task,
-    WeakEntity, Window, div, img, px,
+    ObjectFit, ParentElement, Render, RenderImage, Resource, SMOOTH_SVG_SCALE_FACTOR, SharedString,
+    Size, Styled, StyledImage, Subscription, Task, WeakEntity, Window, div, img, px,
 };
 use image::{ImageError, ImageReader};
 use notify::{Event, EventKind};
@@ -74,10 +73,10 @@ enum Rendered {
     Svg(Result<Arc<RenderImage>, ()>),
 }
 
-/// The Markdown page: its state (text, highlights) and the container scrolling it.
+/// The Markdown page: its state (text, highlights). The page scrolls itself and lays out only
+/// the blocks in view: a long file laid out whole made every frame of the window slow.
 struct MarkdownPage {
     state: Entity<TextViewState>,
-    scroll: ScrollHandle,
     /// Tells the search when the page's text changes.
     _changes: Subscription,
 }
@@ -964,25 +963,23 @@ impl FileViewer {
             .and_then(|path| path.parent())
             .map(|folder| display_path(folder, self.home.as_deref()));
         let viewer = cx.entity().downgrade();
-        let scroll = page.scroll.clone();
         div()
             .id("viewer-markdown")
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&page.scroll)
-            .px_5()
-            .py_4()
+            .flex()
+            .flex_col()
+            .pl_5()
+            .pt_4()
             .children(folder.map(|folder| div().mb_3().text_xs().text_color(muted).child(folder)))
             .child(
-                TextView::new(&page.state)
-                    .selectable(true)
-                    .on_link_click(move |url, event, window, cx| {
-                        on_link_click(&viewer, url, event, window, cx);
-                    })
-                    .on_reveal(move |line, window, _| {
-                        search::scroll_line_into_view(&scroll, line);
-                        window.refresh();
-                    }),
+                div().flex_1().min_h_0().child(
+                    TextView::new(&page.state)
+                        .scrollable(true)
+                        .selectable(true)
+                        .on_link_click(move |url, event, window, cx| {
+                            on_link_click(&viewer, url, event, window, cx);
+                        }),
+                ),
             )
             .into_any_element()
     }
@@ -1249,7 +1246,6 @@ fn markdown_page(
     let changes = cx.observe(&state, |viewer, _, cx| viewer.on_page_changed(cx));
     MarkdownPage {
         state,
-        scroll: ScrollHandle::new(),
         _changes: changes,
     }
 }
