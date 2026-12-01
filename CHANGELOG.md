@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- File viewer: long Markdown files open faster and scroll smoothly, and typing in a terminal
+  no longer lags while one is shown: the page lays out only the part in view. The folder line
+  above the page stays in place instead of scrolling away with it.
+
 ## 0.4.11
 
 - Performance: sidebar animations, hover and typing in the tab search no longer redraw the
