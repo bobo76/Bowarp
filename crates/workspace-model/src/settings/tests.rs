@@ -721,6 +721,32 @@ fn file_explorer_width_is_read_clamped_and_defaults() {
 }
 
 #[test]
+fn git_diff_highlight_is_read_leniently_and_defaults_to_words() {
+    assert_eq!(Settings::default().git_diff_highlight, DiffHighlight::Words);
+    for (text, highlight) in [
+        (
+            r#"{"git_diff_highlight": "characters"}"#,
+            DiffHighlight::Characters,
+        ),
+        (r#"{"git_diff_highlight": "words"}"#, DiffHighlight::Words),
+        (r#"{"git_diff_highlight": "lines"}"#, DiffHighlight::Words),
+        (r#"{"git_diff_highlight": 3}"#, DiffHighlight::Words),
+    ] {
+        let settings = Settings::from_json(text).unwrap();
+        assert_eq!(settings.git_diff_highlight, highlight, "{text}");
+    }
+    let settings = Settings {
+        git_diff_highlight: DiffHighlight::Characters,
+        ..Settings::default()
+    };
+    let json = settings.to_json().unwrap();
+    assert!(
+        json.contains(r#""git_diff_highlight": "characters""#),
+        "{json}"
+    );
+}
+
+#[test]
 fn git_list_width_is_read_clamped_and_defaults() {
     assert_eq!(Settings::default().git_list_width, GitListWidth::default());
     for (text, width) in [
@@ -1024,6 +1050,23 @@ fn workspace_switches_default_on_round_trip_and_fall_back_when_mistyped() {
 }
 
 #[test]
+fn restart_running_commands_defaults_off_and_round_trips() {
+    assert!(!Settings::default().restart_running_commands.is_on());
+    assert_eq!(
+        Settings::from_json(r#"{"restart_running_commands": "yes"}"#).unwrap(),
+        Settings::default()
+    );
+    let on = Settings {
+        restart_running_commands: FeatureSwitch::new(true),
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["restart_running_commands"], Value::Bool(true));
+    assert_eq!(Settings::from_json(&json).unwrap(), on);
+}
+
+#[test]
 fn file_panes_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
     assert!(Settings::default().file_panes.is_on());
     let off = Settings {
@@ -1049,23 +1092,6 @@ fn file_panes_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
 
 #[test]
 fn git_page_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
-#[test]
-fn restart_running_commands_defaults_off_and_round_trips() {
-    assert!(!Settings::default().restart_running_commands.is_on());
-    assert_eq!(
-        Settings::from_json(r#"{"restart_running_commands": "yes"}"#).unwrap(),
-        Settings::default()
-    );
-    let on = Settings {
-        restart_running_commands: FeatureSwitch::new(true),
-        ..Settings::default()
-    };
-    let json = on.to_json().unwrap();
-    let value: Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(value["restart_running_commands"], Value::Bool(true));
-    assert_eq!(Settings::from_json(&json).unwrap(), on);
-}
-
     assert!(Settings::default().git_page.is_on());
     let off = Settings {
         git_page: FeatureSwitch::new(false),

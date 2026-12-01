@@ -341,6 +341,11 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   with no change yet, shows on Refresh or the next watched change.
 - Git page sizes: at most 10,000 changed files are listed, and a diff over 8 MB isn't shown
   (the file can still be staged whole). The diff has no syntax highlighting.
+- Git page changed-text highlight: removed and added lines are paired in order within a block,
+  so a line moved or inserted in the middle of the block pairs with the wrong partner (and
+  usually gets no highlight, being unlike it). When a pair's differing middle is too long to
+  compare (over 250,000 token pairs, or past a budget for the whole diff), all of the middle
+  shows as changed.
 - Git page commits: staging, discarding and committing are never stopped (git killed
   halfway would leave `.git/index.lock` behind) and can't be cancelled: a hook that never
   ends keeps the page busy until it does. Signing that needs a passphrase prompt (GPG, SSH)

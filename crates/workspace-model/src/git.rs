@@ -9,6 +9,7 @@ mod patch;
 mod runner;
 mod selection;
 mod status;
+mod word_diff;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -34,6 +35,7 @@ pub use self::selection::{LineSelection, line_index};
 pub use self::status::{
     Change, DiffSide, FileStatus, Head, MAX_STATUS_FILES, RepoStatus, StatusRow, read_status,
 };
+pub use self::word_diff::{ChangedText, DiffHighlight};
 use crate::file_tree::DirEntry;
 
 /// Length of the abbreviated commit id shown for a detached HEAD.

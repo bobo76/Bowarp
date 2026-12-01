@@ -1,20 +1,23 @@
 //! The right of the Git page: the selected file's diff. A header bar (path, side, counts),
 //! then its hunks in a virtualized list: each hunk's header, then its lines with old and new
 //! line numbers, in the terminal's monospace font, added lines tinted green and removed ones
-//! red (colors set on the settings page). Long lines scroll sideways. Hunk buttons, selected
+//! red, their changed words or characters brighter (colors set on the settings page). Long
+//! lines scroll sideways. Hunk buttons, selected
 //! lines and the selection bar are drawn here; what they do is in [`super::line_staging`].
 
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, App, Context, HighlightStyle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     ListHorizontalSizingBehavior, MouseButton, ParentElement, Pixels, SharedString, Styled,
-    UniformListScrollHandle, Window, div, font, point, px, uniform_list,
+    StyledText, UniformListScrollHandle, Window, div, font, point, px, uniform_list,
 };
 use workspace_model::git::{
-    self, DiffLine, DiffRow, DiffSide, FileDiff, LineKind, LineRef, TextDiff,
+    self, ChangedText, DiffHighlight, DiffLine, DiffRow, DiffSide, FileDiff, LineKind, LineRef,
+    TextDiff,
 };
 use workspace_model::pane_width::MIN_GIT_DIFF_WIDTH;
 
@@ -30,7 +33,7 @@ const BYTES_PER_MB: usize = 1 << 20;
 /// A diff row's height, from the font size.
 const LINE_HEIGHT_FACTOR: f32 = 1.4;
 /// A tab shows as this many spaces.
-const TAB_WIDTH: usize = 4;
+pub(super) const TAB_WIDTH: usize = 4;
 /// A character's width, from the font size, when the font gives none.
 const FALLBACK_CHAR_WIDTH_FACTOR: f32 = 0.6;
 /// Characters of padding in each line-number gutter.
@@ -57,6 +60,9 @@ pub(super) struct ShownDiff {
     /// Lines can be staged one by one: the file can, and its diff shows lines.
     by_line: bool,
     result: Result<FileDiff, String>,
+    /// The changed parts of its changed lines, as read with `highlight`.
+    changed_text: ChangedText,
+    highlight: DiffHighlight,
     /// The rows of a text diff (else empty).
     rows: Vec<DiffRow>,
     /// The added and removed lines of a text diff, in order.
@@ -86,6 +92,8 @@ impl ShownDiff {
             orig_path: read.orig_path,
             by_line: read.by_line && !changed.is_empty(),
             result: read.result,
+            changed_text: read.changed_text,
+            highlight: read.highlight,
             rows,
             changed,
             widest_row,
@@ -104,6 +112,11 @@ impl ShownDiff {
             Ok(FileDiff::Text(diff)) => Some(diff),
             _ => None,
         }
+    }
+
+    /// How finely its changed text was worked out.
+    pub(super) fn highlight(&self) -> DiffHighlight {
+        self.highlight
     }
 
     pub(super) fn side(&self) -> DiffSide {
@@ -168,6 +181,11 @@ impl ShownDiff {
     pub(super) fn result(&self) -> &Result<FileDiff, String> {
         &self.result
     }
+
+    #[cfg(test)]
+    pub(super) fn changed_text(&self) -> &ChangedText {
+        &self.changed_text
+    }
 }
 
 /// How a diff's rows look: their sizes in the current font, and the colors set.
@@ -185,6 +203,8 @@ struct Colors {
     text: Option<Hsla>,
     added: Hsla,
     removed: Hsla,
+    added_text: Hsla,
+    removed_text: Hsla,
 }
 
 impl Colors {
@@ -195,6 +215,8 @@ impl Colors {
             text: colors.text().map(to_hsla),
             added: to_hsla(colors.added()),
             removed: to_hsla(colors.removed()),
+            added_text: to_hsla(colors.added_text()),
+            removed_text: to_hsla(colors.removed_text()),
         }
     }
 }
@@ -483,6 +505,9 @@ impl GitPage {
             .items_center()
             .min_w_full()
             .h(metrics.line_height)
+            // The text's own line box fills the row, so a changed part's background is as
+            // tall as the line's.
+            .line_height(metrics.line_height)
             .font_family(metrics.family.clone())
             .text_size(metrics.font_size)
             .whitespace_nowrap();
@@ -517,7 +542,9 @@ impl GitPage {
                     selected: self.lines.contains(line_ref),
                     cursor: focused && self.lines.cursor() == Some(line_ref),
                 };
-                let element = render_line(base, line, diff.number_digits, look, metrics, cx);
+                let changed = diff.changed_text.ranges(line_ref);
+                let element =
+                    render_line(base, line, changed, diff.number_digits, look, metrics, cx);
                 if !diff.stages_by_line() {
                     return element.into_any_element();
                 }
@@ -537,9 +564,11 @@ impl GitPage {
     }
 }
 
+/// `line`'s row; `changed`: the parts of its text highlighted as changed.
 fn render_line(
     base: gpui_kit::Div,
     line: &DiffLine,
+    changed: &[Range<usize>],
     digits: usize,
     look: LineLook,
     metrics: &Metrics,
@@ -547,7 +576,7 @@ fn render_line(
 ) -> gpui_kit::Div {
     let theme = cx.theme();
     let tint = |color: Hsla| {
-        Some(if look.selected {
+        if look.selected {
             Hsla {
                 l: (color.l + SELECTED_BG_LIGHTEN).min(1.),
                 a: (color.a * SELECTED_BG_OPACITY_FACTOR).min(1.),
@@ -555,12 +584,17 @@ fn render_line(
             }
         } else {
             color
-        })
+        }
     };
-    let (prefix, background) = match line.kind {
-        LineKind::Context => (" ", None),
-        LineKind::Added => ("+", tint(metrics.colors.added)),
-        LineKind::Removed => ("-", tint(metrics.colors.removed)),
+    let colors = &metrics.colors;
+    let (prefix, background, changed_background) = match line.kind {
+        LineKind::Context => (" ", None, None),
+        LineKind::Added => ("+", Some(tint(colors.added)), Some(tint(colors.added_text))),
+        LineKind::Removed => (
+            "-",
+            Some(tint(colors.removed)),
+            Some(tint(colors.removed_text)),
+        ),
     };
     let bar = if look.cursor {
         theme.foreground
@@ -592,8 +626,21 @@ fn render_line(
         .child(
             div()
                 .flex_none()
-                .child(line.display_text(TAB_WIDTH).into_owned()),
+                .child(line_text(line, changed, changed_background)),
         )
+}
+
+/// `line`'s text, its `changed` parts on `background`.
+fn line_text(line: &DiffLine, changed: &[Range<usize>], background: Option<Hsla>) -> StyledText {
+    let text = StyledText::new(line.display_text(TAB_WIDTH).into_owned());
+    let Some(background) = background.filter(|_| !changed.is_empty()) else {
+        return text;
+    };
+    let style = HighlightStyle {
+        background_color: Some(background),
+        ..HighlightStyle::default()
+    };
+    text.with_highlights(changed.iter().map(|range| (range.clone(), style)))
 }
 
 fn centered(message: impl Into<SharedString>, cx: &App) -> AnyElement {
