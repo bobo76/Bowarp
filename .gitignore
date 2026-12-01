@@ -6,3 +6,5 @@ pipeline/*
 crates/app/shell-integration/zsh/.zcompdump*
 docs/retros/
 .idea/
+# Local screenshots and scratch files.
+/tests/

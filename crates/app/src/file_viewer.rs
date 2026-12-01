@@ -21,7 +21,7 @@ use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, DevicePixels, Entity, EventEmitter,
     Focusable, ImgResourceLoader, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     ObjectFit, ParentElement, Render, RenderImage, Resource, SMOOTH_SVG_SCALE_FACTOR, SharedString,
-    Size, Styled, StyledImage, Subscription, Task, WeakEntity, Window, div, img, px,
+    Size, Styled, StyledImage, Subscription, SvgRenderer, Task, WeakEntity, Window, div, img, px,
 };
 use image::{ImageError, ImageReader};
 use notify::{Event, EventKind};
@@ -112,6 +112,9 @@ pub struct FileViewer {
     /// The read of the file shown running off the UI thread: replacing or dropping it cancels
     /// it.
     reading: Option<Task<()>>,
+    /// The rendered view being made off the UI thread (pretty JSON, a drawn SVG): replacing or
+    /// dropping it cancels it, so a stale view never replaces a newer one.
+    rendering: Option<Task<()>>,
     /// Where to put the cursor once the file being read is shown.
     place: FilePlace,
     /// The last save started. The next one waits for it, so two saves never write at once.
@@ -182,6 +185,7 @@ impl FileViewer {
             watcher: FolderWatcher::new(window, cx),
             watched_folder: None,
             reading: None,
+            rendering: None,
             place: FilePlace::default(),
             saving: None,
             home: std::env::home_dir(),
@@ -247,6 +251,7 @@ impl FileViewer {
             viewer.path = None;
             viewer.content = None;
             viewer.reading = None;
+            viewer.rendering = None;
             viewer.watch(None);
             cx.emit(ViewerEvent::Closed);
             cx.notify();
@@ -391,6 +396,7 @@ impl FileViewer {
         self.hide_search(cx);
         self.forget_image(window, cx);
         self.content = Some(Content::Loading);
+        self.rendering = None;
         self.place = place;
         self.watch(path.parent());
         self.path = Some(path);
@@ -428,7 +434,7 @@ impl FileViewer {
         } else {
             Mode::Raw
         };
-        let mut file = OpenFile {
+        OpenFile {
             kind,
             mode,
             saved: text,
@@ -436,11 +442,7 @@ impl FileViewer {
             rendered: None,
             dirty: false,
             _edits: edits,
-        };
-        if mode == Mode::Rendered {
-            file.rendered = render_text(kind, &file.saved, None, window, cx);
         }
-        file
     }
 
     fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
@@ -460,8 +462,8 @@ impl FileViewer {
         }
         if mode == Mode::Rendered {
             // Show the edits made in the raw view.
-            let text = file.editor.read(cx).value();
-            refresh_rendered(file, &text, window, cx);
+            let text = file.editor.read(cx).value().to_string();
+            self.start_render(text, window, cx);
         }
         cx.notify();
     }
@@ -554,7 +556,7 @@ impl FileViewer {
                     // Edits typed while the file was written are still unsaved.
                     file.dirty = file.editor.read(cx).value().as_str() != save.text;
                     file.saved = save.text;
-                    refresh_edited_rendered(file, window, cx);
+                    self.refresh_edited_rendered(window, cx);
                     cx.notify();
                 }
                 cx.emit(ViewerEvent::Saved(save.path));
@@ -680,19 +682,86 @@ impl FileViewer {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(file) = self.open_file_mut() else {
-            let file = self.open_text(&entry_name(path), text, window, cx);
+            let file = self.open_text(&entry_name(path), text.clone(), window, cx);
+            let rendered = file.mode == Mode::Rendered;
             self.content = Some(Content::Open(file));
+            if rendered {
+                self.start_render(text, window, cx);
+            }
             return true;
         };
         if file.dirty || file.saved == text {
             return false;
         }
         set_value_keeping_scroll(&file.editor, text.clone(), window, cx);
+        file.saved = text.clone();
         if file.mode == Mode::Rendered {
-            refresh_rendered(file, &text, window, cx);
+            self.start_render(text, window, cx);
         }
-        file.saved = text;
         true
+    }
+
+    /// Make the rendered view of `text`, replacing (cancelling) one still being made. The
+    /// Markdown page is shown at once: it parses itself off the UI thread. Pretty JSON and a
+    /// drawn SVG are made off the UI thread, where a large file would freeze the window; the
+    /// view shown until then stays.
+    fn start_render(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kind) = self.open_file().map(|file| file.kind) else {
+            return;
+        };
+        if kind == ViewKind::Markdown {
+            self.rendering = None;
+            self.show_rendered(Prepared::Markdown(text), window, cx);
+            return;
+        }
+        let svg = cx.svg_renderer();
+        self.rendering = Some(cx.spawn_in(window, async move |this, cx| {
+            let prepared = cx
+                .background_spawn(async move { prepare(kind, text, &svg) })
+                .await;
+            let _ = this.update_in(cx, |viewer, window, cx| {
+                viewer.show_rendered(prepared, window, cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Show the rendered view made of `prepared`. The raw editor holds the keyboard in the
+    /// rendered view only while it shows invalid JSON; the pretty view that replaces it takes
+    /// the keyboard over.
+    fn show_rendered(&mut self, prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.open_file_mut() else {
+            return;
+        };
+        let previous = match file.rendered.take() {
+            Some(Rendered::Svg(Ok(image))) => {
+                cx.drop_image(image, Some(window));
+                None
+            }
+            previous => previous,
+        };
+        let editor_focused = file.editor.read(cx).focus_handle(cx).is_focused(window);
+        file.rendered = rendered_view(prepared, previous, window, cx);
+        if file.mode == Mode::Rendered
+            && editor_focused
+            && let Some(Rendered::Json(pretty)) = &file.rendered
+        {
+            pretty.update(cx, |pretty, cx| pretty.focus(window, cx));
+        }
+    }
+
+    /// Render the editor's text again if the rendered view shows the editor, as the invalid
+    /// JSON view does: the text may have been fixed there. Other rendered views can't be
+    /// edited, and switching to them from the raw view renders them again.
+    fn refresh_edited_rendered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.open_file() else {
+            return;
+        };
+        if file.mode != Mode::Rendered || !matches!(file.rendered, Some(Rendered::InvalidJson(_))) {
+            return;
+        }
+        let text = file.editor.read(cx).value().to_string();
+        self.start_render(text, window, cx);
     }
 
     /// Drop the decoded image of the file shown from GPUI's cache, so the memory goes and a
@@ -923,7 +992,9 @@ impl FileViewer {
         };
         let raw_editor = || editable_code_editor(&file.editor).into_any_element();
         match (file.mode, &file.rendered) {
-            (Mode::Raw, _) | (Mode::Rendered, None) => raw_editor(),
+            (Mode::Raw, _) => raw_editor(),
+            // Being made off the UI thread.
+            (Mode::Rendered, None) => div().into_any_element(),
             (Mode::Rendered, Some(Rendered::Json(pretty))) => {
                 readonly_code_editor(pretty).into_any_element()
             }
@@ -1160,38 +1231,6 @@ fn readonly_code_editor(state: &Entity<EditorState>) -> Editor {
     editable_code_editor(state).readonly(true)
 }
 
-fn refresh_rendered(
-    file: &mut OpenFile,
-    text: &str,
-    window: &mut Window,
-    cx: &mut Context<FileViewer>,
-) {
-    let previous = match file.rendered.take() {
-        Some(Rendered::Svg(Ok(image))) => {
-            cx.drop_image(image, Some(window));
-            None
-        }
-        previous => previous,
-    };
-    file.rendered = render_text(file.kind, text, previous, window, cx);
-}
-
-/// Render the editor's text again if the rendered view shows the editor, as the invalid JSON
-/// view does: the text may have been fixed there. Other rendered views can't be edited, and
-/// switching to them from the raw view renders them again. The editor held the keyboard
-/// when the text was typed there; the pretty view that replaces it takes it over.
-fn refresh_edited_rendered(file: &mut OpenFile, window: &mut Window, cx: &mut Context<FileViewer>) {
-    if file.mode != Mode::Rendered || !matches!(file.rendered, Some(Rendered::InvalidJson(_))) {
-        return;
-    }
-    let text = file.editor.read(cx).value();
-    let editor_focused = file.editor.read(cx).focus_handle(cx).is_focused(window);
-    refresh_rendered(file, &text, window, cx);
-    if editor_focused && let Some(Rendered::Json(pretty)) = &file.rendered {
-        pretty.update(cx, |pretty, cx| pretty.focus(window, cx));
-    }
-}
-
 /// Show `text` in `editor` where its view was: `set_value` scrolls back to the top. The
 /// offset is applied after the next layout, clamped to the new text's length.
 fn set_value_keeping_scroll(
@@ -1207,27 +1246,47 @@ fn set_value_keeping_scroll(
     });
 }
 
-/// The rendered view of `text`, reusing the editor of `previous` for JSON.
-fn render_text(
-    kind: ViewKind,
-    text: &str,
+/// The slow part of a rendered view, made off the UI thread.
+enum Prepared {
+    /// The Markdown page parses its text itself, off the UI thread.
+    Markdown(String),
+    /// The pretty-printed text, or why it is not valid JSON.
+    Json(Result<String, JsonError>),
+    /// An SVG drawn from the text at its own size, or `Err` when it does not parse.
+    Svg(Result<Arc<RenderImage>, ()>),
+    /// No rendered view.
+    None,
+}
+
+/// Prepare the rendered view of `text`, a file of `kind`: pretty-print JSON, draw an SVG.
+fn prepare(kind: ViewKind, text: String, svg: &SvgRenderer) -> Prepared {
+    match kind {
+        ViewKind::Markdown => Prepared::Markdown(text),
+        // GPUI draws SVGs at twice their size for smoothness (its `img` paints them so); this
+        // draws one at its own size, the size the header shows.
+        ViewKind::Svg => Prepared::Svg(
+            svg.render_single_frame(text.as_bytes(), 1. / SMOOTH_SVG_SCALE_FACTOR)
+                .map_err(|err| log::debug!("file viewer: SVG not drawn: {err}")),
+        ),
+        ViewKind::Json => Prepared::Json(file_view::pretty_json(&text)),
+        ViewKind::Source | ViewKind::Image => Prepared::None,
+    }
+}
+
+/// The rendered view made of `prepared`, reusing the page or the editor of `previous` (they
+/// keep their scroll position).
+fn rendered_view(
+    prepared: Prepared,
     previous: Option<Rendered>,
     window: &mut Window,
     cx: &mut Context<FileViewer>,
 ) -> Option<Rendered> {
-    match kind {
-        ViewKind::Markdown => Some(Rendered::Markdown(markdown_page(text, previous, cx))),
-        ViewKind::Svg => {
-            // GPUI draws SVGs at twice their size for smoothness (its `img` paints them so); this
-            // draws one at its own size, the size the header shows.
-            let image = cx
-                .svg_renderer()
-                .render_single_frame(text.as_bytes(), 1. / SMOOTH_SVG_SCALE_FACTOR)
-                .map_err(|err| log::debug!("file viewer: SVG not drawn: {err}"));
-            Some(Rendered::Svg(image))
-        }
-        ViewKind::Json => Some(render_json(text, previous, window, cx)),
-        ViewKind::Source | ViewKind::Image => None,
+    match prepared {
+        Prepared::Markdown(text) => Some(Rendered::Markdown(markdown_page(&text, previous, cx))),
+        Prepared::Json(Ok(pretty)) => Some(json_view(pretty, previous, window, cx)),
+        Prepared::Json(Err(err)) => Some(Rendered::InvalidJson(err)),
+        Prepared::Svg(image) => Some(Rendered::Svg(image)),
+        Prepared::None => None,
     }
 }
 
@@ -1250,16 +1309,12 @@ fn markdown_page(
     }
 }
 
-fn render_json(
-    text: &str,
+fn json_view(
+    pretty: String,
     previous: Option<Rendered>,
     window: &mut Window,
     cx: &mut Context<FileViewer>,
 ) -> Rendered {
-    let pretty = match file_view::pretty_json(text) {
-        Ok(pretty) => pretty,
-        Err(err) => return Rendered::InvalidJson(err),
-    };
     if let Some(Rendered::Json(editor)) = previous {
         set_value_keeping_scroll(&editor, pretty, window, cx);
         return Rendered::Json(editor);

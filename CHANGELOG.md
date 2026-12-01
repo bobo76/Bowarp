@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+## 0.4.13
+
+- File viewer: large JSON and SVG files no longer freeze the window while they open or reload:
+  the JSON is pretty-printed and the SVG drawn in the background.
+
 ## 0.4.12
 
 - File viewer: long Markdown files open faster and scroll smoothly, and typing in a terminal
