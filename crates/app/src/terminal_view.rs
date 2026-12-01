@@ -56,6 +56,7 @@ use self::link_hover::LinkHover;
 use self::pointer::PointerState;
 use self::remote::Disconnect;
 pub use self::remote::RemoteAction;
+use self::rerun::PendingRestart;
 pub use self::rerun::RunningCommandChanged;
 pub use self::restart::RestartTab;
 pub use self::resume::{ResumeConversation, ResumeFailed};
@@ -306,9 +307,9 @@ pub struct TerminalView {
     cd_file: Option<PathBuf>,
     /// Writing `cd_file` before sending the hidden cd keys.
     cd_task: Option<Task<()>>,
-    /// Waits for the shell's first prompt to run the restored tab's command again
+    /// The restored tab's command, waiting for the shell's first prompt to run again
     /// (`rerun.rs`); dropped when the user types first.
-    restart_task: Option<Task<()>>,
+    pending_restart: Option<PendingRestart>,
     /// Held while `cd_file` is written or removed; true once it was removed (the view is
     /// gone), so a write that had not started yet doesn't leave the file behind.
     cd_removed: Arc<Mutex<bool>>,
@@ -543,7 +544,7 @@ impl TerminalView {
                 .get(shell_integration::CD_FILE_ENV)
                 .map(PathBuf::from),
             cd_task: None,
-            restart_task: None,
+            pending_restart: None,
             cd_removed: Arc::default(),
             pointer: PointerState::default(),
             context_menu: TerminalMenu::default(),
@@ -1131,8 +1132,8 @@ impl TerminalView {
     }
 
     fn on_command_started(&mut self, command: Option<String>, cx: &mut Context<Self>) {
-        self.restart_task = None;
         let had = self.restartable_command().is_some();
+        self.pending_restart = None;
         let label = command
             .as_deref()
             .and_then(|command| command_label(command, COMMAND_LABEL_CHARS));
@@ -1234,7 +1235,7 @@ impl TerminalView {
         self.process = ProcessState::Exited(code);
         let had = self.restartable_command().is_some();
         self.running_command = None;
-        self.restart_task = None;
+        self.pending_restart = None;
         self.report_running_change(had, cx);
         // Nobody is left to ask on behalf of.
         self.clipboard.deny();
@@ -1311,7 +1312,7 @@ impl TerminalView {
     /// Send user input to the program, snapping the view back to the live screen.
     fn send_input(&mut self, bytes: Cow<'static, [u8]>, cx: &mut Context<Self>) {
         self.last_command.dismiss();
-        self.restart_task = None;
+        self.cancel_restart(cx);
         self.session.scroll_display(Scroll::Bottom);
         self.session.clear_selection();
         self.session.write(bytes);

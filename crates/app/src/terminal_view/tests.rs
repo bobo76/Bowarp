@@ -1737,8 +1737,14 @@ fn typing_or_a_command_first_drops_the_restart(cx: &mut gpui_kit::TestAppContext
         assert!(!view.restart_pending(), "not recordable");
         view.restart_command("make".into(), cx);
         assert!(view.restart_pending());
+        assert_eq!(
+            view.restartable_command(),
+            Some("make"),
+            "a save before the prompt keeps it"
+        );
         view.type_text("x".into(), cx);
         assert!(!view.restart_pending(), "typed first");
+        assert_eq!(view.restartable_command(), None);
         view.restart_command("make".into(), cx);
         view.dispatch_test_event(SessionEvent::CommandStarted(Some("ls".into())), cx);
         assert!(!view.restart_pending(), "a command started first");

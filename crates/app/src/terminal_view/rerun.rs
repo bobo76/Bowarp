@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 use workspace_model::is_recordable;
 
 use super::TerminalView;
@@ -20,12 +20,23 @@ const PROMPT_POLLS: u32 = 300;
 /// so a crash doesn't rerun a command that had finished.
 pub struct RunningCommandChanged;
 
+/// A restored tab's command waiting for the shell's first prompt.
+pub(super) struct PendingRestart {
+    command: String,
+    _task: Task<()>,
+}
+
 impl TerminalView {
-    /// The command this shell tab runs now, when it can be run again after a restart: a shell
-    /// whose integration reports the command line, and a command history would record.
+    /// The command this shell tab runs now, or waits to run again, when it can be run again
+    /// after a restart: a shell whose integration reports the command line, and a command
+    /// history would record. A restored command still waiting for its prompt counts, so a save
+    /// before the prompt keeps it.
     pub fn restartable_command(&self) -> Option<&str> {
         if !self.supports_last_command() {
             return None;
+        }
+        if let Some(pending) = &self.pending_restart {
+            return Some(&pending.command);
         }
         self.running_command
             .as_ref()?
@@ -41,25 +52,42 @@ impl TerminalView {
         if !self.supports_last_command() || !is_recordable(&command) {
             return;
         }
-        self.restart_task = Some(cx.spawn(async move |this, cx| {
+        let line = format!("{command}\r");
+        let task = cx.spawn(async move |this, cx| {
             for _ in 0..PROMPT_POLLS {
                 let Ok(ready) = this.read_with(cx, |view, _| view.at_empty_prompt()) else {
                     return;
                 };
                 if ready {
-                    let _ = this.update(cx, |view, cx| view.type_text(format!("{command}\r"), cx));
+                    let _ = this.update(cx, |view, cx| {
+                        // Taken first, so typing it doesn't count as the user cancelling it.
+                        view.pending_restart = None;
+                        view.type_text(line, cx);
+                    });
                     return;
                 }
                 cx.background_executor().timer(PROMPT_POLL).await;
             }
             log::warn!("no shell prompt to restart a command at: dropped");
-        }));
+            let _ = this.update(cx, |view, cx| view.cancel_restart(cx));
+        });
+        self.pending_restart = Some(PendingRestart {
+            command,
+            _task: task,
+        });
+    }
+
+    /// Drop the restored command still waiting for its prompt, and save the tabs without it.
+    pub(super) fn cancel_restart(&mut self, cx: &mut Context<Self>) {
+        if self.pending_restart.take().is_some() {
+            self.report_running_change(true, cx);
+        }
     }
 
     /// Whether a command restart waits for the shell's prompt.
     #[cfg(all(test, unix))]
     pub(crate) fn restart_pending(&self) -> bool {
-        self.restart_task.is_some()
+        self.pending_restart.is_some()
     }
 
     fn at_empty_prompt(&self) -> bool {
