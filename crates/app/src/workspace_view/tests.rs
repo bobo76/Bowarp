@@ -1406,6 +1406,60 @@ fn new_tabs_open_below_the_selected_tab(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui::test]
+fn closed_tabs_release_their_terminal_view(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("closed-tab-released", cx);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let spec = workspace.tabs[0].spec.clone();
+            workspace.open_tab(spec, window, cx).unwrap();
+            wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
+        })
+    });
+    h.cx.run_until_parked();
+    let views: Vec<_> = workspace.read_with(&h.cx, |workspace, _| {
+        workspace
+            .tabs
+            .iter()
+            .map(|tab| tab.view.downgrade())
+            .collect()
+    });
+    assert_eq!(views.len(), 2);
+    // Each view has been drawn, so a frame's elements, listeners or cache had the chance to
+    // hold it.
+    for index in [1, 0] {
+        h.cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.activate(index, window, cx));
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    // A closed tab that is not the last: another tab is drawn in its place.
+    let close_first = |h: &mut PanesHarness| {
+        h.cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.close_tab(0, window, cx));
+        });
+        h.cx.run_until_parked();
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.cx.run_until_parked();
+    };
+    close_first(&mut h);
+    assert!(
+        views[0].upgrade().is_none(),
+        "a closed tab's terminal view (and its session) must be dropped"
+    );
+    assert!(views[1].upgrade().is_some());
+
+    // The last tab: the empty state is drawn in its place.
+    close_first(&mut h);
+    assert!(workspace.read_with(&h.cx, |workspace, _| workspace.tabs.is_empty()));
+    assert!(
+        views[1].upgrade().is_none(),
+        "the last closed tab's terminal view (and its session) must be dropped"
+    );
+}
+
+#[gpui::test]
 fn busy_tabs_are_asked_about_before_closing(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::WindowExt;
     use term_core::SessionEvent;
@@ -2149,60 +2203,6 @@ fn settings_page_stays_after_the_last_tab_and_closing_it_shows_the_empty_state(
     });
 }
 
-/// A restored Claude Code tab offers its conversation; Resume restarts the agent with the
-/// resume flag, and a resume the agent fails at once (here `exit 1`, like a conversation it no
-/// longer has) starts it again on a new one. `sh` stands in for the agent.
-#[cfg(unix)]
-#[gpui::test]
-fn a_restored_agent_tab_offers_to_resume_its_conversation(cx: &mut gpui_kit::TestAppContext) {
-    use workspace_model::agents::CLAUDE;
-    use workspace_model::{SavedItem, SavedKind, SavedLayout, SavedTab};
-
-    // The agents restarted below exit on their own: their PTY threads wake UI tasks at any
-    // time, which the test scheduler otherwise reports as non-deterministic.
-    cx.executor().allow_parking();
-    let mut h = PanesHarness::new("resume", cx);
-    let workspace = h.workspace.clone();
-    let saved = SavedTab {
-        kind: SavedKind::Agent(CLAUDE),
-        program: Some("/bin/sh".into()),
-        args: vec!["-c".into(), "exit 1".into()],
-        folder: Some(h.folder.clone()),
-        last_command: None,
-        conversation: Some("1b04-cf".into()),
-        meta: TabMeta::default(),
-    };
-    h.cx.update(|window, cx| {
-        workspace.update(cx, |workspace, cx| {
-            let layout = SavedLayout {
-                pinned: Vec::new(),
-                items: vec![SavedItem::Tab(saved)],
-            };
-            let state = TabsState {
-                layout,
-                selected: None,
-            };
-            assert!(workspace.restore(state, window, cx));
-        })
-    });
-    let agent_view = |h: &mut PanesHarness| {
-        h.workspace.read_with(&h.cx, |workspace, _| {
-            let tab = workspace
-                .tabs
-                .iter()
-                .find(|tab| tab.spec.kind == SessionKind::Agent(CLAUDE))
-                .unwrap();
-            (tab.view.clone(), tab.spec.args.clone())
-        })
-    };
-    let wait = |h: &mut PanesHarness, view: &Entity<TerminalView>| {
-        h.cx.update(|_, cx| wait_for_exit(&view.read(cx).session));
-        h.cx.run_until_parked();
-    };
-    let (restored, _) = agent_view(&mut h);
-    wait(&mut h, &restored);
-    h.cx.update(|_, cx| {
-        let view = restored.read(cx);
 /// "Restart running commands" on: a shell tab's running command is saved as it starts and
 /// cleared as it ends; off, none is saved.
 #[cfg(unix)]
@@ -2296,6 +2296,61 @@ fn running_commands_are_saved_only_while_restarting_them_is_on(cx: &mut gpui_kit
     assert_eq!(running(next()), None);
 }
 
+/// A restored Claude Code tab offers its conversation; Resume restarts the agent with the
+/// resume flag, and a resume the agent fails at once (here `exit 1`, like a conversation it no
+/// longer has) starts it again on a new one. `sh` stands in for the agent.
+#[cfg(unix)]
+#[gpui::test]
+fn a_restored_agent_tab_offers_to_resume_its_conversation(cx: &mut gpui_kit::TestAppContext) {
+    use workspace_model::agents::CLAUDE;
+    use workspace_model::{SavedItem, SavedKind, SavedLayout, SavedTab};
+
+    // The agents restarted below exit on their own: their PTY threads wake UI tasks at any
+    // time, which the test scheduler otherwise reports as non-deterministic.
+    cx.executor().allow_parking();
+    let mut h = PanesHarness::new("resume", cx);
+    let workspace = h.workspace.clone();
+    let saved = SavedTab {
+        kind: SavedKind::Agent(CLAUDE),
+        program: Some("/bin/sh".into()),
+        args: vec!["-c".into(), "exit 1".into()],
+        folder: Some(h.folder.clone()),
+        last_command: None,
+        running_command: None,
+        conversation: Some("1b04-cf".into()),
+        meta: TabMeta::default(),
+    };
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let layout = SavedLayout {
+                pinned: Vec::new(),
+                items: vec![SavedItem::Tab(saved)],
+            };
+            let state = TabsState {
+                layout,
+                selected: None,
+            };
+            assert!(workspace.restore(state, window, cx));
+        })
+    });
+    let agent_view = |h: &mut PanesHarness| {
+        h.workspace.read_with(&h.cx, |workspace, _| {
+            let tab = workspace
+                .tabs
+                .iter()
+                .find(|tab| tab.spec.kind == SessionKind::Agent(CLAUDE))
+                .unwrap();
+            (tab.view.clone(), tab.spec.args.clone())
+        })
+    };
+    let wait = |h: &mut PanesHarness, view: &Entity<TerminalView>| {
+        h.cx.update(|_, cx| wait_for_exit(&view.read(cx).session));
+        h.cx.run_until_parked();
+    };
+    let (restored, _) = agent_view(&mut h);
+    wait(&mut h, &restored);
+    h.cx.update(|_, cx| {
+        let view = restored.read(cx);
         assert_eq!(view.resume_offer_for_test(), Some("1b04-cf"));
         assert_eq!(
             view.conversation(),
@@ -2316,7 +2371,6 @@ fn running_commands_are_saved_only_while_restarting_them_is_on(cx: &mut gpui_kit
     h.cx.update(|_, cx| {
         let view = resumed.read(cx);
         assert_eq!(view.resume_offer_for_test(), None);
-        running_command: None,
         assert_eq!(view.conversation(), Some("1b04-cf"));
     });
 
