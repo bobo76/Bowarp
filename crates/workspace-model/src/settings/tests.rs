@@ -541,6 +541,48 @@ fn failed_save_is_kept_until_one_succeeds() {
 }
 
 #[test]
+fn change_whose_save_failed_survives_a_reload_of_the_readable_file() {
+    let root = TempDir::new();
+    let path = root.0.join("settings.json");
+    fs::write(&path, "{}").unwrap();
+    let mut file = SettingsFile::load(path.clone());
+    let set_read_only = |read_only: bool| {
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(read_only);
+        fs::set_permissions(&path, permissions).unwrap();
+        // Unix renames over a read-only file: deny writing to its folder instead.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if read_only { 0o555 } else { 0o755 };
+            fs::set_permissions(&root.0, fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    set_read_only(true);
+    let saved = file.update(|settings| {
+        settings.extra.insert("a".into(), Value::from(1));
+    });
+    if saved.is_ok() {
+        // Running as root (or a file system without permissions): the save can't fail.
+        set_read_only(false);
+        return;
+    }
+
+    file.reload();
+    let unchanged = file.update(|_| {});
+
+    assert_eq!(file.settings(), &with_extra("a", Value::from(1)));
+    assert!(unchanged.is_err());
+    set_read_only(false);
+    assert!(file.update(|_| {}).unwrap());
+    assert_eq!(file.save_error(), None);
+    assert_eq!(
+        SettingsLoad::read(&path),
+        SettingsLoad::Loaded(Box::new(with_extra("a", Value::from(1))))
+    );
+}
+
+#[test]
 fn font_settings_default_to_the_built_in_font() {
     let settings = Settings::default();
     assert_eq!(settings.font_family(), None);

@@ -216,8 +216,6 @@ pub struct GitPage {
     searched: bool,
     shown: bool,
     watcher: FolderWatcher,
-    /// The folders watched (none while hidden).
-    watched: HashSet<PathBuf>,
     /// The folders to watch while the page shows, from the last status read.
     to_watch: HashSet<PathBuf>,
     scroll: UniformListScrollHandle,
@@ -299,7 +297,6 @@ impl GitPage {
             searched: false,
             shown: false,
             watcher: FolderWatcher::new(window, cx),
-            watched: HashSet::new(),
             to_watch: HashSet::new(),
             scroll: UniformListScrollHandle::new(),
             diff: None,
@@ -344,7 +341,7 @@ impl GitPage {
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.shown = false;
         self.close_branch_picker(cx);
-        self.sync_watches();
+        self.sync_watches(cx);
         // A drag of the list's edge still going (the page hid by key) ends here: the release
         // would reach no page listener.
         self.end_list_drag(cx);
@@ -455,7 +452,7 @@ impl GitPage {
         self.to_watch = read.watch;
         self.rebuild_rows();
         self.reselect_near(old_row);
-        self.sync_watches();
+        self.sync_watches(cx);
         self.sync_placeholder(window, cx);
         // The header that holds the picker shows no branch without a status.
         if self.picker_open && self.status().is_none() {
@@ -614,21 +611,13 @@ impl GitPage {
     }
 
     /// Watch what tells of a status change while the page shows, nothing while hidden.
-    fn sync_watches(&mut self) {
+    fn sync_watches(&self, cx: &App) {
         let wanted = if self.shown {
             self.to_watch.clone()
         } else {
             HashSet::new()
         };
-        for folder in self.watched.difference(&wanted) {
-            self.watcher.unwatch(folder);
-        }
-        for folder in wanted.difference(&self.watched) {
-            if let Err(err) = self.watcher.watch(folder) {
-                log::debug!("git page: not watching {}: {err}", folder.display());
-            }
-        }
-        self.watched = wanted;
+        self.watcher.watch_only(wanted, cx);
     }
 
     fn select(&mut self, file: (DiffSide, String), window: &mut Window, cx: &mut Context<Self>) {

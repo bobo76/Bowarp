@@ -46,6 +46,8 @@ fn parses_branch_and_detached_heads() {
         Some(GitHead::Detached("d608fd1".into()))
     );
     assert_eq!(GitHead::parse("garbage"), None);
+    // A reftable repository's placeholder: the real HEAD is in the reftable.
+    assert_eq!(GitHead::parse("ref: refs/heads/.invalid\n"), None);
     assert_eq!(GitHead::parse(""), None);
 }
 

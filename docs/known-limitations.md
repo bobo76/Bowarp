@@ -61,7 +61,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   redraws them.
 - Remote daemon on a Windows server: `agentws-server proxy` doesn't check which user owns the
   named pipe it connects to (Linux does). Another user can't open our pipe read/write, but
-  could create the machine-wide name first while no daemon of ours runs.
+  could create the machine-wide name first while no daemon of ours runs. The name is made
+  from `USERNAME`, which a local and a domain account can share: the second one's `proxy`
+  then can't reach its own daemon.
 - Claude Code runs no hook on an interrupt (checked with 2.1.332: Esc or Ctrl+C mid-thinking,
   mid-tool or on a permission prompt fires nothing, and no `idle_prompt` follows within
   90 s), so the app reads the key itself: a bare Esc or Ctrl+C sent to a Working or Waiting

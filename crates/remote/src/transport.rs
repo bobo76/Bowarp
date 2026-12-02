@@ -21,6 +21,9 @@ pub const SOCKET_ENV: &str = "AGENTWS_SERVER_SOCKET";
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_CHECK: Duration = Duration::from_millis(500);
 const STOP_GRACE: Duration = Duration::from_millis(200);
+/// How long the daemon waits after a failed accept (out of file descriptors, say) before the
+/// next one, which would otherwise fail at once and spin.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// The daemon's socket name for this user.
 pub fn socket_name() -> String {
@@ -36,6 +39,7 @@ fn user_tag() -> String {
     unsafe { libc::geteuid() }.to_string()
 }
 
+/// Not unique: a local and a domain account can share a name (docs/known-limitations.md).
 #[cfg(not(unix))]
 fn user_tag() -> String {
     std::env::var("USERNAME").unwrap_or_default()
@@ -57,6 +61,7 @@ pub fn serve(name: &str, idle_exit: Option<Duration>) -> io::Result<()> {
                     Ok(stream) => stream,
                     Err(err) => {
                         log::warn!("connection failed: {err}");
+                        thread::sleep(ACCEPT_RETRY);
                         continue;
                     }
                 };
@@ -109,9 +114,10 @@ fn from_same_user(_stream: &Stream) -> bool {
     true
 }
 
-/// Connect to the daemon on `name`. Fails when the socket is held by another user: on Linux
+/// Connect to the daemon on `name`. On Linux, fails when the socket is held by another user:
 /// the name is in the abstract namespace, so anyone can bind it once our daemon has exited,
-/// and would then receive our sessions' environment and keystrokes.
+/// and would then receive our sessions' environment and keystrokes. Windows doesn't check the
+/// pipe's owner (docs/known-limitations.md).
 pub fn connect(name: &str) -> io::Result<Stream> {
     let stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
     if !from_same_user(&stream) {

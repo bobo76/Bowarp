@@ -42,7 +42,8 @@ mod window_background;
 mod window_bounds;
 mod workspace_view;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use agent_status::{AGENT_ENV, PIPE_ENV, SESSION_ENV};
@@ -59,7 +60,7 @@ use crate::workspace_view::{TabOwnership, WorkspaceView};
 /// Usage: `agent-workspace [--remote <host>] [shell|claude|copilot] [project-dir]`. `None`
 /// without arguments; bad arguments are printed and returned as the error the window shows.
 fn launch_spec_from_args() -> Result<Option<LaunchSpec>, StartError> {
-    parse_launch_args(std::env::args().skip(1), || std::env::current_dir().ok()).map_err(
+    parse_launch_args(std::env::args_os().skip(1), || std::env::current_dir().ok()).map_err(
         |message| {
             eprintln!("agent-workspace: {message}\n{}", usage());
             StartError::InvalidArguments {
@@ -71,22 +72,24 @@ fn launch_spec_from_args() -> Result<Option<LaunchSpec>, StartError> {
 }
 
 /// The launch the arguments (without the program name) ask for; `current_dir` is the folder
-/// when none is given. `--remote <host>` runs it on that ssh host (docs/remote.md), a shell
-/// by default, in the given folder there or the server's home folder.
+/// when none is given, and the one a relative folder is taken from (it is saved with the tab,
+/// so it must not depend on where the app starts next). `--remote <host>` runs it on that
+/// ssh host (docs/remote.md), a shell by default, in the given folder there or the server's
+/// home folder. The folder may be any OS path; the host and kind must be Unicode.
 fn parse_launch_args(
-    args: impl IntoIterator<Item = String>,
+    args: impl IntoIterator<Item = OsString>,
     current_dir: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<Option<LaunchSpec>, String> {
     let mut args = args.into_iter().peekable();
     let host = if args.next_if(|arg| arg == "--remote").is_some() {
-        match args.next() {
+        match args.next().map(unicode_arg).transpose()? {
             Some(host) if !host.trim().is_empty() => Some(host),
             _ => return Err("--remote needs a host".into()),
         }
     } else {
         None
     };
-    let kind = match args.next() {
+    let kind = match args.next().map(unicode_arg).transpose()? {
         Some(kind) => kind,
         None if host.is_some() => "shell".into(),
         None => return Ok(None),
@@ -95,7 +98,17 @@ fn parse_launch_args(
     let folder = if host.is_some() {
         folder
     } else {
-        folder.or_else(current_dir)
+        match folder {
+            // `\project` on Windows is relative too (to the current drive) but has a root.
+            Some(folder) if folder.is_relative() && !folder.has_root() => {
+                Some(match current_dir() {
+                    Some(current) => current.join(without_dot_components(&folder)),
+                    None => folder,
+                })
+            }
+            Some(folder) => Some(folder),
+            None => current_dir(),
+        }
     };
     let mut launch = if kind == "shell" {
         LaunchSpec::shell(folder)
@@ -116,6 +129,18 @@ fn scrub_inherited_agent_env() {
         // SAFETY: called first in `main`, before any other thread exists.
         unsafe { std::env::remove_var(name) };
     }
+}
+
+fn unicode_arg(arg: OsString) -> Result<String, String> {
+    arg.into_string()
+        .map_err(|arg| format!("argument {arg:?} is not valid text"))
+}
+
+/// `path` without its `.` components (`./src` is `src`), which a saved tab would keep.
+fn without_dot_components(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|component| *component != Component::CurDir)
+        .collect()
 }
 
 fn usage() -> String {
@@ -356,9 +381,58 @@ mod tests {
     use workspace_model::agents::{CLAUDE, COPILOT};
 
     fn parse(args: &[&str]) -> Result<Option<LaunchSpec>, String> {
-        parse_launch_args(args.iter().map(|arg| arg.to_string()), || {
+        parse_launch_args(args.iter().map(OsString::from), || {
             Some(PathBuf::from("/cwd"))
         })
+    }
+
+    /// A name that isn't valid Unicode: an old-encoding byte on Unix, an unpaired surrogate on
+    /// Windows.
+    fn not_unicode(prefix: &str) -> OsString {
+        #[cfg(unix)]
+        let suffix = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![0xff])
+        };
+        #[cfg(windows)]
+        let suffix = {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        };
+        let mut name = OsString::from(prefix);
+        name.push(suffix);
+        name
+    }
+
+    #[test]
+    fn a_folder_that_is_not_unicode_is_kept_and_a_kind_is_refused() {
+        let folder = not_unicode("/project-");
+        let launch = parse_launch_args([OsString::from("shell"), folder.clone()], || None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(launch.cwd, Some(PathBuf::from(folder)));
+        assert!(parse_launch_args([not_unicode("shell")], || None).is_err());
+        assert!(
+            parse_launch_args([OsString::from("--remote"), not_unicode("box")], || None).is_err()
+        );
+    }
+
+    #[test]
+    fn a_relative_folder_is_taken_from_the_current_one() {
+        let cwd = PathBuf::from("/cwd");
+        let dot = parse(&["claude", "."]).unwrap().unwrap();
+        assert_eq!(dot.cwd, Some(cwd.clone()));
+        let nested = parse(&["shell", "./src/app"]).unwrap().unwrap();
+        assert_eq!(nested.cwd, Some(cwd.join("src").join("app")));
+        // Left as it is when there is no current folder, and on a remote host.
+        let unknown = parse_launch_args(["shell", "src"].map(OsString::from), || None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unknown.cwd, Some(PathBuf::from("src")));
+        let remote = parse(&["--remote", "box", "shell", "src"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(remote.cwd, Some(PathBuf::from("src")));
     }
 
     #[test]

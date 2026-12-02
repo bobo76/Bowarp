@@ -1606,10 +1606,16 @@ fn a_press_on_something_over_the_scroll_bar_does_not_scroll(cx: &mut gpui_kit::T
     assert_ne!(offset(&mut cx), 0, "the press reached the scroll bar");
 }
 
-#[gpui::test]
-fn chorded_presses_report_every_release(cx: &mut gpui_kit::TestAppContext) {
+/// A view whose program asked for mouse reports with `modes`, and what it was sent.
+fn mouse_reporting_view(
+    cx: &mut gpui_kit::TestAppContext,
+    modes: &[u8],
+) -> (
+    Entity<TerminalView>,
+    Arc<std::sync::Mutex<Vec<u8>>>,
+    gpui_kit::VisualTestContext,
+) {
     use gpui_kit::component::Root;
-    use gpui_kit::{Modifiers, MouseButton, point, px};
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -1630,12 +1636,20 @@ fn chorded_presses_report_every_release(cx: &mut gpui_kit::TestAppContext) {
     let root = view.clone();
     let window = cx.add_window(move |window, cx| Root::new(root, window, cx));
     let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    // Button presses and releases, in SGR form.
-    feed.output(b"\x1b[?1000h\x1b[?1006h");
+    feed.output(modes);
     view.update(&mut cx, |view, cx| {
         view.on_session_event(SessionEvent::Wakeup, cx)
     });
     cx.run_until_parked();
+    (view, typed, cx)
+}
+
+#[gpui::test]
+fn chorded_presses_report_every_release(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+
+    // Button presses and releases, in SGR form.
+    let (_view, typed, mut cx) = mouse_reporting_view(cx, b"\x1b[?1000h\x1b[?1006h");
     let at = point(px(20.), px(20.));
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -1754,4 +1768,26 @@ fn typing_or_a_command_first_drops_the_restart(cx: &mut gpui_kit::TestAppContext
         view.dispatch_test_event(SessionEvent::CommandFinished(Some(0)), cx);
         assert_eq!(view.restartable_command(), None);
     });
+}
+
+#[gpui::test]
+fn hiding_the_tab_releases_the_reported_buttons(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+
+    // Drags reported (button-event tracking), in SGR form.
+    let (view, typed, mut cx) = mouse_reporting_view(cx, b"\x1b[?1002h\x1b[?1006h");
+    let take = || String::from_utf8(std::mem::take(&mut *typed.lock().unwrap())).unwrap();
+    let at = point(px(20.), px(20.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(take().ends_with('M'), "the press is reported");
+
+    // Switched away by key with the button held: its release reaches another view.
+    view.update(&mut cx, |view, _| view.hide());
+    assert!(take().ends_with('m'), "the release is reported on hide");
+    view.update(&mut cx, |view, cx| view.show(cx));
+    cx.simulate_mouse_move(point(px(60.), px(40.)), None, Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(take(), "", "no drag is reported once back");
 }

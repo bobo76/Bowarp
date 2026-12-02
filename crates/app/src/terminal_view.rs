@@ -807,6 +807,7 @@ impl TerminalView {
         self.history_popup = None;
         self.link_hover = LinkHover::default();
         self.close_context_menu();
+        self.release_pointer();
         // A wakeup sent before the next paint would never be acknowledged by `prepaint`.
         self.session.ack_wakeup();
     }

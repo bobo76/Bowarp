@@ -355,10 +355,10 @@ fn actions_run_their_subcommand_and_are_busy_until_done() {
 #[test]
 fn a_listed_session_reads_as_its_kind_number_and_title() {
     assert_eq!(
-        session_summary("4\tshell\trunning\t~/src"),
+        session_summary("4\tshell\trunning\t1\tlaptop\t~/src"),
         "shell 4: ~/src"
     );
-    assert_eq!(session_summary("7\tclaude\texited (1)\t"), "claude 7");
+    assert_eq!(session_summary("7\tclaude\texited (1)\t0\t-\t"), "claude 7");
     assert_eq!(session_summary("7\tclaude\trunning"), "claude 7");
     assert_eq!(session_summary("odd line"), "odd line");
 }

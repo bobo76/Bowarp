@@ -75,9 +75,19 @@ struct Inner {
 
 type AttachReply = mpsc::Sender<Result<RemoteSession, String>>;
 
+/// What a [`Pending::Attach`] asked for: what to do with a session whose reply came too late.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AttachKind {
+    /// Started for this request: nothing else knows it, so a late one is closed.
+    Spawn,
+    /// Already running: a late one is only detached.
+    Attach,
+}
+
 enum Pending {
     Attach {
         view: LocalView,
+        kind: AttachKind,
         reply: AttachReply,
     },
     List {
@@ -322,7 +332,7 @@ impl Client {
         size: TermDimensions,
         view: LocalView,
     ) -> io::Result<RemoteSession> {
-        self.attach_with(view, |request| ClientMessage::Spawn {
+        self.attach_with(view, AttachKind::Spawn, |request| ClientMessage::Spawn {
             request,
             spec,
             size,
@@ -336,7 +346,7 @@ impl Client {
         size: TermDimensions,
         view: LocalView,
     ) -> io::Result<RemoteSession> {
-        self.attach_with(view, |request| ClientMessage::Attach {
+        self.attach_with(view, AttachKind::Attach, |request| ClientMessage::Attach {
             request,
             session,
             size,
@@ -360,11 +370,12 @@ impl Client {
     fn attach_with(
         &self,
         view: LocalView,
+        kind: AttachKind,
         message: impl FnOnce(u32) -> ClientMessage,
     ) -> io::Result<RemoteSession> {
         let (reply, answer) = mpsc::channel();
         self.inner
-            .request(Pending::Attach { view, reply }, message)?;
+            .request(Pending::Attach { view, kind, reply }, message)?;
         wait(&answer)
     }
 }
@@ -475,12 +486,12 @@ impl Inner {
                 info,
                 snapshot,
             } => {
-                let Some(Pending::Attach { view, reply }) =
+                let Some(Pending::Attach { view, kind, reply }) =
                     self.pending.lock().unwrap().remove(&request)
                 else {
                     return;
                 };
-                self.attached(view, reply, info, &snapshot);
+                self.attached(view, reply, kind, info, &snapshot);
             }
             ServerMessage::Sessions { request, sessions } => {
                 if let Some(Pending::List { reply }) = self.pending.lock().unwrap().remove(&request)
@@ -526,6 +537,7 @@ impl Inner {
         self: &Arc<Self>,
         view: LocalView,
         reply: AttachReply,
+        asked: AttachKind,
         info: SessionInfo,
         snapshot: &[u8],
     ) {
@@ -554,10 +566,16 @@ impl Inner {
         let id = info.id;
         if let Err(mpsc::SendError(Ok(unwanted))) = reply.send(Ok(RemoteSession { session, info }))
         {
-            // Nobody waits for it any more (timed out): detach instead of ending it.
+            // Nobody waits for it any more (timed out). Its feed is removed first, so dropping
+            // the session sends nothing; then a session started for this request is ended (no
+            // tab would ever show it), one that ran before is only detached.
             self.feeds.lock().unwrap().remove(&id);
             drop(unwanted);
-            let _ = self.send(ClientMessage::Detach { session: id });
+            let message = match asked {
+                AttachKind::Spawn => ClientMessage::Close { session: id },
+                AttachKind::Attach => ClientMessage::Detach { session: id },
+            };
+            let _ = self.send(message);
         }
     }
 

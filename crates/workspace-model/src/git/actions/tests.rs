@@ -440,6 +440,20 @@ fn discards_in_a_new_repository() {
 }
 
 #[test]
+fn discard_all_deletes_untracked_files_when_nothing_is_staged() {
+    let Some(repo) = init_repo() else {
+        return;
+    };
+    fs::write(repo.0.join("new.txt"), "new\n").unwrap();
+    let status = read_status(&repo.0).unwrap();
+    let files: Vec<&FileStatus> = status.files.iter().collect();
+
+    discard_all(&repo.0, &files).unwrap();
+
+    assert!(!repo.0.join("new.txt").exists());
+}
+
+#[test]
 fn discards_every_unstaged_change_but_ignored_files() {
     let Some(repo) = committed_repo() else {
         return;

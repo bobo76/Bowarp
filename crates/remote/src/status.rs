@@ -208,14 +208,15 @@ fn stderr_or(stderr: String, fallback: &str) -> String {
     }
 }
 
-/// A session as `list` prints it (`id`, kind, state, title, tab-separated) in words:
-/// "shell 4: ~/src", or the line as it is when it isn't one.
+/// A session as `list` prints it (`id`, kind, state, clients, machines, title,
+/// tab-separated) in words: "shell 4: ~/src", or the line as it is when it isn't one.
 pub fn session_summary(line: &str) -> String {
     let mut fields = line.split('\t');
     let (Some(id), Some(kind)) = (fields.next(), fields.next()) else {
         return line.to_owned();
     };
-    let title = fields.nth(1).map(str::trim).unwrap_or("");
+    // After state, clients and machines.
+    let title = fields.nth(3).map(str::trim).unwrap_or("");
     match title {
         "" => format!("{kind} {id}"),
         title => format!("{kind} {id}: {title}"),
