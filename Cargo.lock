@@ -161,6 +161,7 @@ dependencies = [
  "libc",
  "log",
  "term-core",
+ "windows-sys 0.61.2",
  "workspace-model",
 ]
 

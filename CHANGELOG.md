@@ -27,6 +27,17 @@ omitted unless they affect how the app is used.
 - Remote hosts: Stop server lists each session's title instead of its client count; a session
   whose start was answered too late is ended on the server instead of left running.
 - "Open externally?" shows the file's path as written, not with doubled backslashes.
+- Remote daemon on a Windows server: `proxy` refuses a pipe created by another user, and the
+  pipe is named after the user's SID, so a local and a domain account with the same name no
+  longer collide. The new version doesn't find a daemon started by an older one: run
+  `agentws-server stop` before updating.
+- Windows: after a crash, a stale tab lock whose process id now belongs to another program no
+  longer opens every start as a window whose tabs aren't saved.
+- File viewer: opening a file on a network or WSL path no longer freezes the window while its
+  folder starts being watched.
+- Shell tabs: when the shell integration scripts can't be written (a read-only settings folder,
+  a full disk), a warning says so at start instead of tabs silently losing command history and
+  Running status.
 
 ## 0.4.13
 

@@ -186,6 +186,8 @@ struct WorkspaceStartup {
     hooks_warning: Option<String>,
     /// Shown once at start when the requested folder is not a folder.
     folder_warning: Option<String>,
+    /// Shown once at start when the shell integration scripts could not be written.
+    scripts_warning: Option<String>,
     ownership: TabOwnership,
     tabs_writer: Rc<tabs_file::TabsWriter>,
     requested: Result<Option<LaunchSpec>, StartError>,
@@ -197,6 +199,7 @@ fn main() {
     let folder_warning = replace_missing_folder(requested.as_mut().ok().and_then(Option::as_mut));
     let launchers: Rc<[launcher::Launcher]> = launcher::discover().into();
     let (hooks, hook_messages, hooks_warning) = start_hooks();
+    let scripts_warning = shell_integration::scripts_warning();
     // Only the first running instance reopens and saves the tabs; a later one opens just the
     // requested tab (or a shell), so it neither duplicates the sessions nor overwrites the save.
     let lock = InstanceLock::acquire();
@@ -242,6 +245,7 @@ fn main() {
                     hook_messages,
                     hooks_warning,
                     folder_warning,
+                    scripts_warning,
                     ownership,
                     tabs_writer,
                     requested,
@@ -308,6 +312,9 @@ fn open_workspace_window(startup: WorkspaceStartup, cx: &mut App) {
                 workspace.warn_agent_status_off(warning, window, cx);
             }
             if let Some(warning) = startup.folder_warning {
+                workspace.warn_until_dismissed(warning, window, cx);
+            }
+            if let Some(warning) = startup.scripts_warning {
                 workspace.warn_until_dismissed(warning, window, cx);
             }
             if startup.ownership == TabOwnership::Guest {
