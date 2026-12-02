@@ -13,7 +13,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 /// The SID of the user process `pid` runs as, as bytes. `None` when it can't be read: the
-/// process is gone, or belongs to another user whose processes we may not open.
+/// process is gone, or belongs to another user whose processes we may not open. An exited
+/// process stays readable while any program still holds a handle to it.
 pub fn process_sid(pid: u32) -> Option<Vec<u8>> {
     // SAFETY: `OpenProcess` takes no pointers; a null handle is checked before use.
     let process = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
@@ -88,7 +89,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_child_runs_as_our_user_and_an_exited_process_has_none() {
+    fn a_child_runs_as_our_user_and_a_process_we_cannot_open_has_none() {
         let own = process_sid(std::process::id()).unwrap();
         let mut child = std::process::Command::new("cmd")
             .args(["/C", "exit 0"])
@@ -98,13 +99,13 @@ mod tests {
         let pid = child.id();
         let theirs = process_sid(pid);
         child.wait().unwrap();
-        // Its handle keeps an exited process readable.
-        drop(child);
         // The child may have exited before the lookup; when it was read, it is ours.
         if let Some(theirs) = theirs {
             assert_eq!(theirs, own);
         }
-        assert_eq!(process_sid(pid), None);
+        // Not the exited child: another program (the CI runner, an antivirus) can still hold a
+        // handle that keeps it readable. Pid 0, the idle process, can never be opened.
+        assert_eq!(process_sid(0), None);
     }
 
     #[test]
