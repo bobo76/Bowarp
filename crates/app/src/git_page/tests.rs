@@ -412,6 +412,82 @@ fn shows_the_diff_of_the_selected_file(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui::test]
+fn the_diff_highlights_changed_words_and_follows_the_highlight_setting(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext, VisualTestContext};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use workspace_model::git::{DiffHighlight, LineRef};
+
+    let Some(folder) = temp_repo("word-diff") else {
+        eprintln!("git not available, skipping");
+        return;
+    };
+    std::fs::write(folder.join("note.txt"), "let scrub = 1;\n").unwrap();
+    run_git(&folder, &["add", "."]);
+    run_git(&folder, &["commit", "-q", "-m", "first"]);
+    std::fs::write(folder.join("note.txt"), "let scrub_one = 1;\n").unwrap();
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::settings_file::init_in_memory(cx);
+        init(cx);
+    });
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let window = cx.add_window(move |window, cx| {
+        let page = cx.new(|cx| GitPage::new(window, cx));
+        *capture.borrow_mut() = Some(page.clone());
+        Root::new(page, window, cx)
+    });
+    let page = captured.borrow().clone().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.show(vec![folder.clone()], None, window, cx);
+            page.select((DiffSide::Unstaged, "note.txt".into()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    // The highlight it was read with, and the changed text of the removed and added lines.
+    let changed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let diff = page.read(cx).diff.as_ref().expect("a diff shows");
+            let text = diff.text().expect("a text diff");
+            let parts = [0, 1].map(|line| {
+                let line = LineRef { hunk: 0, line };
+                let shown = text.line(line).unwrap().display_text(diff_view::TAB_WIDTH);
+                diff.changed_text()
+                    .ranges(line)
+                    .iter()
+                    .map(|range| shown[range.clone()].to_owned())
+                    .collect::<Vec<_>>()
+            });
+            (diff.highlight(), parts)
+        })
+    };
+    let (highlight, [removed, added]) = changed(&mut cx);
+    assert_eq!(highlight, DiffHighlight::Words);
+    assert_eq!(removed, ["scrub"]);
+    assert_eq!(added, ["scrub_one"]);
+
+    cx.update(|_, cx| {
+        crate::settings_file::update(cx, |settings| {
+            settings.git_diff_highlight = DiffHighlight::Characters;
+        });
+    });
+    cx.run_until_parked();
+    let (highlight, [removed, added]) = changed(&mut cx);
+    assert_eq!(highlight, DiffHighlight::Characters, "read again");
+    assert!(removed.is_empty(), "{removed:?}");
+    assert_eq!(added, ["_one"]);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[gpui::test]
 fn a_commit_keeps_the_selected_unstaged_file(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::Root;
     use gpui_kit::{AppContext, VisualTestContext};

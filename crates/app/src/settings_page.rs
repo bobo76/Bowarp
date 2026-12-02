@@ -32,6 +32,7 @@ use gpui_kit::{
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, Subscription, Window, div, px,
 };
+use workspace_model::git::DiffHighlight;
 use workspace_model::{
     BlurControl, ClipboardPolicy, DependentState, DiffColors, FeatureSwitch, FontSize, RgbaColor,
     Settings, TabCardField, TerminalColors, UiTheme, WindowBlur, WindowOpacity, blur_options,
@@ -195,7 +196,7 @@ fn appearance_groups() -> Vec<SettingGroup> {
     ]
 }
 
-/// The Git page: the diff's colors.
+/// The Git page: its switch, git status, the diff's highlight and colors.
 fn git_groups() -> Vec<SettingGroup> {
     vec![
         SettingGroup::new()
@@ -234,50 +235,99 @@ fn git_groups() -> Vec<SettingGroup> {
                     ),
                 )
                 .keywords(["git", "branch", "explorer", "ignored", "changes", "status"]),
-            ),
-        SettingGroup::new().title("Diff colors").items([
-            color_row(
-                "Diff background",
-                "The background of the Git page's diff. Empty: the theme's background.",
-                None,
-                SettingsField::new(
-                    |settings| settings.git_diff_colors.background.clone(),
-                    |settings, color| settings.git_diff_colors.background = color,
-                ),
             )
-            .keywords(["git", "diff", "color", "background"]),
-            color_row(
-                "Diff text",
-                "The color of the diff's lines. Empty: the theme's text color.",
-                None,
-                SettingsField::new(
-                    |settings| settings.git_diff_colors.text.clone(),
-                    |settings, color| settings.git_diff_colors.text = color,
-                ),
-            )
-            .keywords(["git", "diff", "color", "font", "foreground"]),
-            color_row(
-                "Added lines",
-                "The background of added lines; a selected line shows it lighter.",
-                Some(DiffColors::DEFAULT_ADDED),
-                SettingsField::new(
-                    |settings| settings.git_diff_colors.added.clone(),
-                    |settings, color| settings.git_diff_colors.added = color,
-                ),
-            )
-            .keywords(["git", "diff", "color", "green", "insertion"]),
-            color_row(
-                "Removed lines",
-                "The background of removed lines; a selected line shows it lighter.",
-                Some(DiffColors::DEFAULT_REMOVED),
-                SettingsField::new(
-                    |settings| settings.git_diff_colors.removed.clone(),
-                    |settings, color| settings.git_diff_colors.removed = color,
-                ),
-            )
-            .keywords(["git", "diff", "color", "red", "deletion"]),
-        ]),
+            .item(git_diff_highlight_row()),
+        diff_colors_group(),
     ]
+}
+
+/// The Git page diff's colors.
+fn diff_colors_group() -> SettingGroup {
+    SettingGroup::new().title("Diff colors").items([
+        color_row(
+            "Diff background",
+            "The background of the Git page's diff. Empty: the theme's background.",
+            None,
+            SettingsField::new(
+                |settings| settings.git_diff_colors.background.clone(),
+                |settings, color| settings.git_diff_colors.background = color,
+            ),
+        )
+        .keywords(["git", "diff", "color", "background"]),
+        color_row(
+            "Diff text",
+            "The color of the diff's lines. Empty: the theme's text color.",
+            None,
+            SettingsField::new(
+                |settings| settings.git_diff_colors.text.clone(),
+                |settings, color| settings.git_diff_colors.text = color,
+            ),
+        )
+        .keywords(["git", "diff", "color", "font", "foreground"]),
+        color_row(
+            "Added lines",
+            "The background of added lines; a selected line shows it lighter.",
+            Some(DiffColors::DEFAULT_ADDED),
+            SettingsField::new(
+                |settings| settings.git_diff_colors.added.clone(),
+                |settings, color| settings.git_diff_colors.added = color,
+            ),
+        )
+        .keywords(["git", "diff", "color", "green", "insertion"]),
+        color_row(
+            "Removed lines",
+            "The background of removed lines; a selected line shows it lighter.",
+            Some(DiffColors::DEFAULT_REMOVED),
+            SettingsField::new(
+                |settings| settings.git_diff_colors.removed.clone(),
+                |settings, color| settings.git_diff_colors.removed = color,
+            ),
+        )
+        .keywords(["git", "diff", "color", "red", "deletion"]),
+        color_row(
+            "Added text",
+            "The background of the changed words (or characters) of an added line.",
+            Some(DiffColors::DEFAULT_ADDED_TEXT),
+            SettingsField::new(
+                |settings| settings.git_diff_colors.added_text.clone(),
+                |settings, color| settings.git_diff_colors.added_text = color,
+            ),
+        )
+        .keywords(["git", "diff", "color", "green", "word", "highlight"]),
+        color_row(
+            "Removed text",
+            "The background of the changed words (or characters) of a removed line.",
+            Some(DiffColors::DEFAULT_REMOVED_TEXT),
+            SettingsField::new(
+                |settings| settings.git_diff_colors.removed_text.clone(),
+                |settings, color| settings.git_diff_colors.removed_text = color,
+            ),
+        )
+        .keywords(["git", "diff", "color", "red", "word", "highlight"]),
+    ])
+}
+
+/// The `git_diff_highlight` setting: how finely a changed line's changed text is highlighted.
+fn git_diff_highlight_row() -> SettingItem {
+    let options = [
+        (DiffHighlight::Words, "Words"),
+        (DiffHighlight::Characters, "Characters"),
+    ]
+    .map(|(highlight, label)| DropdownOption::new(highlight.as_str(), label));
+    dropdown_row(
+        "Diff highlight",
+        "What the Git page's diff highlights in a changed line that resembles the removed (or \
+         added) line beside it: the words that differ, or the characters. Unlike lines get no \
+         highlight.",
+        DropdownChoices::new(options, |value| format!("{value} (unknown)").into()),
+        SettingsField::new(
+            |settings| settings.git_diff_highlight.as_str().to_owned(),
+            |settings, value| {
+                settings.git_diff_highlight = DiffHighlight::from_name(&value).unwrap_or_default();
+            },
+        ),
+    )
+    .keywords(["git", "diff", "word", "character", "highlight", "changed"])
 }
 
 /// The "Git status in tabs and explorer" switch, named too by the hover card rows needing it.
@@ -526,6 +576,25 @@ fn workspace_groups() -> Vec<SettingGroup> {
                 ]),
             )
             .keywords(["last command", "suggestion", "session", "history"]),
+            bound_row(
+                "Restart running commands",
+                "Save the command each shell tab is still running when the window closes \
+             (a dev server, a watcher) and run it again in that tab once its shell shows its \
+             prompt at the next start. Only shells that report their command line (Bash, \
+             Zsh, Fish, PowerShell); typing before the prompt cancels it. Off: nothing is \
+             saved or run.",
+                SettingsField::new(
+                    |settings| settings.restart_running_commands.is_on(),
+                    |settings, value| settings.restart_running_commands = FeatureSwitch::new(value),
+                ),
+                dependent_switch_control_all(vec![(
+                    "Restore previous tabs",
+                    Rc::new(|settings: &Settings| settings.restore_tabs.is_on()),
+                )]),
+            )
+            .keywords([
+                "restart", "rerun", "running", "command", "session", "startup",
+            ]),
         ]),
         SettingGroup::new().title("Files").item(
             switch_row(

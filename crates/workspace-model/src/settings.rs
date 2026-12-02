@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 use crate::AgentId;
 use crate::clipboard_guard::ClipboardPolicy;
 use crate::diff_colors::DiffColors;
+use crate::git::DiffHighlight;
 use crate::keymap::KeybindingOverlay;
 use crate::pane_width::{ExplorerWidth, GitListWidth, ViewerFraction};
 use crate::remote_hosts::RemoteHosts;
@@ -103,6 +104,10 @@ pub struct Settings {
     /// restart; needs `command_history` and `restore_tabs`. See [`crate::WorkspaceFeatures`].
     #[serde(deserialize_with = "lenient")]
     pub remember_last_command: FeatureSwitch<true>,
+    /// Save the command each shell tab was still running when the window closed and run it
+    /// again once the restored tab's shell shows its prompt; needs `restore_tabs`.
+    #[serde(deserialize_with = "lenient")]
+    pub restart_running_commands: FeatureSwitch<false>,
     /// The file explorer and file viewer panes and everything that scans, watches or loads
     /// files for them. Off hides both, closes the open files and sends file links to the
     /// system's handler; the pane widths below are kept. See [`crate::FilePaneFeatures`].
@@ -143,6 +148,9 @@ pub struct Settings {
     /// The Git page diff's colors; empty ones use their defaults.
     #[serde(deserialize_with = "lenient")]
     pub git_diff_colors: DiffColors,
+    /// How finely the Git page diff highlights the changed text of a changed line.
+    #[serde(deserialize_with = "lenient")]
+    pub git_diff_highlight: DiffHighlight,
     /// Fields this version doesn't know, written back as they were.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

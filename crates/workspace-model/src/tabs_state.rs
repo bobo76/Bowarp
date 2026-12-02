@@ -56,6 +56,10 @@ pub struct SavedTab {
     pub folder: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_command: Option<String>,
+    /// The command the shell was still running when the window closed, run again at the next
+    /// start when "Restart running commands" is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_command: Option<String>,
     /// The agent's conversation when the window closed, offered to resume at the next start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
@@ -107,17 +111,21 @@ impl TabsState {
         write_private_atomic(path, &text)
     }
 
-    /// Remove the saved last command of every tab (`only: None`) or of the tabs whose last
-    /// command is exactly `only`. Everything else stays as it is. True when something changed.
+    /// Remove the saved last and running commands of every tab (`only: None`), or those that
+    /// are exactly `only`. Everything else stays as it is. True when something changed.
     pub fn scrub_last_commands(&mut self, only: Option<&str>) -> bool {
         let mut changed = false;
-        let mut scrub = |tab: &mut SavedTab| {
-            let matches = tab.last_command.is_some()
-                && only.is_none_or(|command| tab.last_command.as_deref() == Some(command));
+        let mut scrub_one = |saved: &mut Option<String>| {
+            let matches =
+                saved.is_some() && only.is_none_or(|command| saved.as_deref() == Some(command));
             if matches {
-                tab.last_command = None;
+                *saved = None;
                 changed = true;
             }
+        };
+        let mut scrub = |tab: &mut SavedTab| {
+            scrub_one(&mut tab.last_command);
+            scrub_one(&mut tab.running_command);
         };
         let layout = &mut self.layout;
         layout.pinned.iter_mut().for_each(&mut scrub);

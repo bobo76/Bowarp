@@ -113,8 +113,9 @@ directly to model APIs.
   stage or unstage a file, or all of them. A long name is cut short with "…" (full path in a
   tooltip) so a row's buttons stay in reach.
 - Show the selected file's unified diff (staged or unstaged side; an untracked file as all
-  added lines). A divider between the file list and the diff resizes the list; its width is
-  kept.
+  added lines), with the changed words (or characters, a setting) of a changed line
+  highlighted when it resembles the line it replaces. A divider between the file list and the
+  diff resizes the list; its width is kept.
 - Stage or unstage a hunk or the selected lines from the diff, with the mouse or the keyboard.
 - Commit what is staged with a message (Ctrl+Enter); the repository's hooks run, and a failure
   shows git's message and keeps the message typed.
@@ -186,6 +187,8 @@ directly to model APIs.
   applied live; a setting that depends on another is shown disabled with the reason.
 - Let the user switch command history, the history popup and inline suggestions on or off,
   and clear the stored history and the saved session commands, with a confirmation.
+- Let the user opt in to running again, in each restored shell tab, the command it was still
+  running when the window closed, once its shell is at its prompt.
 - Let the user turn off restoring the previous tabs at start and remembering the last shell
   command; the stored tab snapshot is kept untouched while restoring is off, except that
   clearing saved commands still removes them from it.

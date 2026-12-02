@@ -1406,6 +1406,60 @@ fn new_tabs_open_below_the_selected_tab(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui::test]
+fn closed_tabs_release_their_terminal_view(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("closed-tab-released", cx);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let spec = workspace.tabs[0].spec.clone();
+            workspace.open_tab(spec, window, cx).unwrap();
+            wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
+        })
+    });
+    h.cx.run_until_parked();
+    let views: Vec<_> = workspace.read_with(&h.cx, |workspace, _| {
+        workspace
+            .tabs
+            .iter()
+            .map(|tab| tab.view.downgrade())
+            .collect()
+    });
+    assert_eq!(views.len(), 2);
+    // Each view has been drawn, so a frame's elements, listeners or cache had the chance to
+    // hold it.
+    for index in [1, 0] {
+        h.cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.activate(index, window, cx));
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    // A closed tab that is not the last: another tab is drawn in its place.
+    let close_first = |h: &mut PanesHarness| {
+        h.cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.close_tab(0, window, cx));
+        });
+        h.cx.run_until_parked();
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.cx.run_until_parked();
+    };
+    close_first(&mut h);
+    assert!(
+        views[0].upgrade().is_none(),
+        "a closed tab's terminal view (and its session) must be dropped"
+    );
+    assert!(views[1].upgrade().is_some());
+
+    // The last tab: the empty state is drawn in its place.
+    close_first(&mut h);
+    assert!(workspace.read_with(&h.cx, |workspace, _| workspace.tabs.is_empty()));
+    assert!(
+        views[1].upgrade().is_none(),
+        "the last closed tab's terminal view (and its session) must be dropped"
+    );
+}
+
+#[gpui::test]
 fn busy_tabs_are_asked_about_before_closing(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::WindowExt;
     use term_core::SessionEvent;
@@ -2149,6 +2203,99 @@ fn settings_page_stays_after_the_last_tab_and_closing_it_shows_the_empty_state(
     });
 }
 
+/// "Restart running commands" on: a shell tab's running command is saved as it starts and
+/// cleared as it ends; off, none is saved.
+#[cfg(unix)]
+#[gpui::test]
+fn running_commands_are_saved_only_while_restarting_them_is_on(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::VisualTestContext;
+    use gpui_kit::component::Root;
+    use std::cell::RefCell;
+    use std::sync::mpsc;
+    use term_core::SessionEvent;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        settings_file::init_in_memory(cx);
+        crate::terminal_element::init(cx);
+        crate::terminal_view::init(cx);
+        crate::history::init_in_memory(cx);
+        init(cx);
+    });
+    let (saved, snapshots) = mpsc::channel();
+    let writer = Rc::new(tabs_file::TabsWriter::for_test(move |state| {
+        saved.send(state).unwrap();
+    }));
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let window = cx.add_window(move |window, cx| {
+        let (_, messages) = futures::channel::mpsc::unbounded();
+        let workspace =
+            cx.new(|cx| WorkspaceView::new(Rc::from([]), None, messages, writer, window, cx));
+        workspace.update(cx, |workspace, cx| {
+            let mut spec = LaunchSpec::new(
+                SessionKind::Shell,
+                Some("/bin/sh".into()),
+                vec!["-c".into(), "exit 0".into()],
+                None,
+            );
+            spec.mark_token = Some("test".into());
+            workspace.open_tab(spec, window, cx).unwrap();
+            wait_for_exit(&workspace.tabs[0].view.read(cx).session);
+        });
+        *capture.borrow_mut() = Some(workspace.clone());
+        Root::new(workspace, window, cx)
+    });
+    let workspace = captured.borrow().clone().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let next = || snapshots.recv_timeout(Duration::from_secs(10)).unwrap();
+    let running = |state: TabsState| state.layout.tabs()[0].running_command.clone();
+    assert_eq!(running(next()), None, "the tab opened");
+    let send = |cx: &mut VisualTestContext, event: SessionEvent| {
+        cx.update(|_, cx| {
+            let view = workspace.read(cx).tabs[0].view.clone();
+            view.update(cx, |view, cx| view.dispatch_test_event(event, cx));
+        });
+        cx.run_until_parked();
+    };
+
+    cx.update(|_, cx| {
+        settings_file::preview(cx, |settings| {
+            settings.restart_running_commands = workspace_model::FeatureSwitch::new(true);
+        });
+    });
+    send(
+        &mut cx,
+        SessionEvent::CommandStarted(Some("npm run dev".into())),
+    );
+    assert_eq!(running(next()).as_deref(), Some("npm run dev"));
+    send(&mut cx, SessionEvent::CommandFinished(Some(0)));
+    assert_eq!(running(next()), None);
+    send(
+        &mut cx,
+        SessionEvent::CommandStarted(Some(" private".into())),
+    );
+    send(&mut cx, SessionEvent::CommandFinished(Some(0)));
+    assert!(
+        snapshots.try_recv().is_err(),
+        "a command history wouldn't record isn't saved"
+    );
+
+    cx.update(|_, cx| {
+        settings_file::preview(cx, |settings| {
+            settings.restart_running_commands = workspace_model::FeatureSwitch::new(false);
+        });
+    });
+    send(
+        &mut cx,
+        SessionEvent::CommandStarted(Some("npm run dev".into())),
+    );
+    assert!(snapshots.try_recv().is_err(), "no save for a command start");
+    cx.update(|_, cx| workspace.read(cx).save_tabs(cx));
+    assert_eq!(running(next()), None);
+}
+
 /// A restored Claude Code tab offers its conversation; Resume restarts the agent with the
 /// resume flag, and a resume the agent fails at once (here `exit 1`, like a conversation it no
 /// longer has) starts it again on a new one. `sh` stands in for the agent.
@@ -2169,6 +2316,7 @@ fn a_restored_agent_tab_offers_to_resume_its_conversation(cx: &mut gpui_kit::Tes
         args: vec!["-c".into(), "exit 1".into()],
         folder: Some(h.folder.clone()),
         last_command: None,
+        running_command: None,
         conversation: Some("1b04-cf".into()),
         meta: TabMeta::default(),
     };

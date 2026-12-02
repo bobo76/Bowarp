@@ -1,7 +1,7 @@
 //! The Git page diff's colors, as set on the settings page: the diff's background and text,
-//! and the tint of added and removed lines. Each is a hex string (`#RGB`, `#RRGGBB` or
+//! the tint of added and removed lines, and the highlight of their changed text. Each is a hex string (`#RGB`, `#RRGGBB` or
 //! `#RRGGBBAA`, the `#` optional); empty or not a color gives its default: the UI theme's
-//! background and text, a dark green and a dark red.
+//! background and text, a dim green and a dim red, and brighter ones for changed text.
 
 use serde::{Deserialize, Serialize};
 
@@ -75,13 +75,21 @@ pub struct DiffColors {
     pub added: String,
     #[serde(deserialize_with = "crate::settings::lenient")]
     pub removed: String,
+    #[serde(deserialize_with = "crate::settings::lenient")]
+    pub added_text: String,
+    #[serde(deserialize_with = "crate::settings::lenient")]
+    pub removed_text: String,
 }
 
 impl DiffColors {
-    /// An opaque dark green (`#14803D`).
-    pub const DEFAULT_ADDED: RgbaColor = RgbaColor::new(0x14, 0x80, 0x3D, u8::MAX);
-    /// An opaque dark red (`#7F1D1D`), to match [`DiffColors::DEFAULT_ADDED`].
-    pub const DEFAULT_REMOVED: RgbaColor = RgbaColor::new(0x7F, 0x1D, 0x1D, u8::MAX);
+    /// An opaque dim green (`#172319`), dark enough to keep syntax colors readable.
+    pub const DEFAULT_ADDED: RgbaColor = RgbaColor::new(0x17, 0x23, 0x19, u8::MAX);
+    /// An opaque dim red (`#2D1919`), to match [`DiffColors::DEFAULT_ADDED`].
+    pub const DEFAULT_REMOVED: RgbaColor = RgbaColor::new(0x2D, 0x19, 0x19, u8::MAX);
+    /// A brighter green (`#294A2B`) for the changed text of an added line.
+    pub const DEFAULT_ADDED_TEXT: RgbaColor = RgbaColor::new(0x29, 0x4A, 0x2B, u8::MAX);
+    /// A brighter red (`#693330`) for the changed text of a removed line.
+    pub const DEFAULT_REMOVED_TEXT: RgbaColor = RgbaColor::new(0x69, 0x33, 0x30, u8::MAX);
 
     /// The diff's background; `None` for the UI theme's.
     pub fn background(&self) -> Option<RgbaColor> {
@@ -101,6 +109,16 @@ impl DiffColors {
     /// The background of removed lines.
     pub fn removed(&self) -> RgbaColor {
         RgbaColor::parse(&self.removed).unwrap_or(Self::DEFAULT_REMOVED)
+    }
+
+    /// The background of an added line's changed text.
+    pub fn added_text(&self) -> RgbaColor {
+        RgbaColor::parse(&self.added_text).unwrap_or(Self::DEFAULT_ADDED_TEXT)
+    }
+
+    /// The background of a removed line's changed text.
+    pub fn removed_text(&self) -> RgbaColor {
+        RgbaColor::parse(&self.removed_text).unwrap_or(Self::DEFAULT_REMOVED_TEXT)
     }
 }
 
@@ -149,11 +167,15 @@ mod tests {
             text: "nope".into(),
             added: String::new(),
             removed: "#12".into(),
+            added_text: "green".into(),
+            removed_text: String::new(),
         };
         assert_eq!(colors.background(), None);
         assert_eq!(colors.text(), None);
         assert_eq!(colors.added(), DiffColors::DEFAULT_ADDED);
         assert_eq!(colors.removed(), DiffColors::DEFAULT_REMOVED);
+        assert_eq!(colors.added_text(), DiffColors::DEFAULT_ADDED_TEXT);
+        assert_eq!(colors.removed_text(), DiffColors::DEFAULT_REMOVED_TEXT);
     }
 
     #[test]
@@ -163,11 +185,15 @@ mod tests {
             text: "#ffffff".into(),
             added: "#00ff0080".into(),
             removed: "#ff0000".into(),
+            added_text: "#0f0".into(),
+            removed_text: "#f00".into(),
         };
         assert_eq!(colors.background(), Some(RgbaColor::new(0, 0, 0, 255)));
         assert_eq!(colors.text(), Some(RgbaColor::new(255, 255, 255, 255)));
         assert_eq!(colors.added(), RgbaColor::new(0, 255, 0, 0x80));
         assert_eq!(colors.removed(), RgbaColor::new(255, 0, 0, 255));
+        assert_eq!(colors.added_text(), RgbaColor::new(0, 255, 0, 255));
+        assert_eq!(colors.removed_text(), RgbaColor::new(255, 0, 0, 255));
     }
 
     #[test]

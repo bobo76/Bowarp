@@ -76,7 +76,8 @@ use crate::tab_menu::{GroupCommand, GroupMenuState, TabCommand, TabMenuState};
 use crate::tabs_file;
 use crate::terminal_view::{
     AgentExited, AgentNotice, LastCommandChanged, OpenFileRequest, RemoteAction, RestartTab,
-    ResumeConversation, ResumeFailed, StatusReporting, StatusSeen, TabChanged, TerminalView,
+    ResumeConversation, ResumeFailed, RunningCommandChanged, StatusReporting, StatusSeen,
+    TabChanged, TerminalView,
 };
 use crate::window_bounds;
 
@@ -219,7 +220,7 @@ pub enum TabOwnership {
 }
 
 /// What the workspace follows of a tab's session view (`listen_to_tab`).
-type TabSubscriptions = [Subscription; 10];
+type TabSubscriptions = [Subscription; 11];
 
 struct Tab {
     /// The first session's id, which stays with the tab when tabs move (and when an agent's
@@ -792,6 +793,9 @@ impl WorkspaceView {
         let last_command = cx.subscribe(view, |workspace, _, _: &LastCommandChanged, cx| {
             workspace.save_tabs(cx);
         });
+        let running_command = cx.subscribe(view, |workspace, _, _: &RunningCommandChanged, cx| {
+            workspace.save_tabs(cx);
+        });
         let remote = cx.subscribe_in(
             view,
             window,
@@ -826,6 +830,7 @@ impl WorkspaceView {
             open_file,
             notice,
             last_command,
+            running_command,
             remote,
             resume,
             resume_failed,
@@ -1090,6 +1095,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut failures = Vec::new();
+        let restarts = settings_file::workspace_features(cx).restarts_running_commands();
         let (layout, selected) = state.layout.filter_map_selected(state.selected, |saved| {
             let spec = tabs_file::launch_spec(&saved);
             match self.spawn_tab(spec.clone(), saved.meta, window, cx) {
@@ -1097,6 +1103,9 @@ impl WorkspaceView {
                     if let Some(index) = self.tab_index(id) {
                         self.tabs[index].view.update(cx, |view, cx| {
                             view.restore_last_command(saved.last_command, cx);
+                            if restarts && let Some(command) = saved.running_command {
+                                view.restart_command(command, cx);
+                            }
                             if let Some(conversation) = saved.conversation {
                                 view.offer_resume(conversation, cx);
                             }
@@ -1138,9 +1147,11 @@ impl WorkspaceView {
     pub fn save_tabs(&self, cx: &App) {
         // "Restore previous tabs" off: tabs.json stays as it is (checked at every save, so
         // the switch applies at once and turning it on saves again from the next change).
-        if !self.tabs_writer.is_active() || !settings_file::workspace_features(cx).saves_tabs() {
+        let features = settings_file::workspace_features(cx);
+        if !self.tabs_writer.is_active() || !features.saves_tabs() {
             return;
         }
+        let restarts = features.restarts_running_commands();
         let active = self.active_tab().map(|tab| tab.id);
         let (layout, selected) = self.layout.save_selected(active, |id| {
             // Remote tabs are not reopened yet (docs/remote.md).
@@ -1148,10 +1159,14 @@ impl WorkspaceView {
                 .tabs
                 .iter()
                 .find(|tab| tab.id == id && tab.spec.host.is_none())?;
-            let folder = tab.view.read(cx).current_folder();
-            let mut saved = tabs_file::saved_tab(&tab.spec, folder, tab.meta.clone());
-            saved.last_command = tab.view.read(cx).last_command().map(str::to_owned);
-            saved.conversation = tab.view.read(cx).conversation().map(str::to_owned);
+            let view = tab.view.read(cx);
+            let mut saved =
+                tabs_file::saved_tab(&tab.spec, view.current_folder(), tab.meta.clone());
+            saved.last_command = view.last_command().map(str::to_owned);
+            saved.conversation = view.conversation().map(str::to_owned);
+            if restarts {
+                saved.running_command = view.restartable_command().map(str::to_owned);
+            }
             Some(saved)
         });
         self.tabs_writer.save(TabsState { layout, selected });

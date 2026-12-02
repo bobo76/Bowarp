@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 Agent Workspace (repo "Bowarp") is a GPUI desktop terminal app for running Claude Code, Copilot CLI
 and shells side by side in tabs, with per-tab agent status. User-facing behavior and shortcuts are
 documented in README.md; the target spec is docs/features.md; the backlog is
@@ -15,7 +13,6 @@ planning/ideas.md; known limitations of built features are in docs/known-limitat
 ```
 cargo build                                    # build the whole workspace (needed: agentws-hook must sit next to the app binary)
 cargo run -p agent-workspace -- [shell|claude|copilot] [project-dir]
-cargo test                                     # all tests
 cargo test --release --workspace --locked      # what CI runs on branches (debug tests only on main)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings   # CI runs this with --locked

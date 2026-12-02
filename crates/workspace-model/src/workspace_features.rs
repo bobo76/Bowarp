@@ -1,7 +1,7 @@
-//! What the two Workspace switches allow, together with the history switches they depend on:
-//! "Restore previous tabs" governs the automatic tab snapshot (`tabs.json`), and "Remember
-//! last shell command" needs it as well as command history. A dependent switch keeps its
-//! stored value while a parent is off but does nothing.
+//! What the Workspace switches allow, together with the history switches they depend on:
+//! "Restore previous tabs" governs the automatic tab snapshot (`tabs.json`), "Remember last
+//! shell command" needs it as well as command history, and "Restart running commands" needs
+//! it. A dependent switch keeps its stored value while a parent is off but does nothing.
 
 use crate::{HistoryFeatures, Settings};
 
@@ -9,6 +9,7 @@ use crate::{HistoryFeatures, Settings};
 pub struct WorkspaceFeatures {
     restore_tabs: bool,
     remember_last_command: bool,
+    restart_running_commands: bool,
     history: HistoryFeatures,
 }
 
@@ -23,6 +24,7 @@ impl WorkspaceFeatures {
         Self {
             restore_tabs: settings.restore_tabs.is_on(),
             remember_last_command: settings.remember_last_command.is_on(),
+            restart_running_commands: settings.restart_running_commands.is_on(),
             history: HistoryFeatures::from_settings(settings),
         }
     }
@@ -47,6 +49,12 @@ impl WorkspaceFeatures {
         self.captures_last_command() && self.history.suggestions()
     }
 
+    /// The command each shell tab still runs is saved with the tabs, and run again after
+    /// a restart.
+    pub fn restarts_running_commands(self) -> bool {
+        self.restore_tabs && self.restart_running_commands
+    }
+
     pub fn history(self) -> HistoryFeatures {
         self.history
     }
@@ -68,6 +76,19 @@ mod tests {
         let all = WorkspaceFeatures::default();
         assert!(all.loads_tabs() && all.saves_tabs());
         assert!(all.captures_last_command() && all.offers_last_command());
+        assert!(!all.restarts_running_commands(), "opt-in");
+    }
+
+    #[test]
+    fn restarting_running_commands_needs_restore_tabs() {
+        for (restore, restart) in [(false, false), (false, true), (true, false), (true, true)] {
+            let f = features(|settings| {
+                settings.restore_tabs = FeatureSwitch::new(restore);
+                settings.restart_running_commands = FeatureSwitch::new(restart);
+                settings.command_history = FeatureSwitch::new(false);
+            });
+            assert_eq!(f.restarts_running_commands(), restore && restart);
+        }
     }
 
     #[test]

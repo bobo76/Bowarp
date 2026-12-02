@@ -198,9 +198,18 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 - Tab names, pins, order, groups, colors, opened and closed tabs are saved as they change;
   each tab's folder and conversation only with the next such change, a last command or the
   window closing, so a crash can bring a tab back in an earlier folder.
+- Restart running commands: the command is typed as if by the user, from the start of its
+  line, in the tab's last folder: anything the command depended on (an environment variable
+  set earlier, a virtualenv, `cd` inside a compound command) is not replayed, and a command
+  that changed the folder before the window closed reruns where the shell then was. It reruns
+  whatever was running, including commands not safe to repeat (a half-finished deploy) and a
+  `claude` typed at the prompt (a new conversation). A crash keeps the running command of the
+  latest save: one ending with the crash can rerun. A remote tab is not restored, so neither is
+  its command. A shell that shows no prompt within 30 s of the tab opening (slow rc files, a
+  cold WSL start, rc files waiting for input) drops the command without a message.
 - Restore previous tabs off: `tabs.json` is kept unread and unwritten (the one exception:
   "Clear saved session commands" and forgetting a command remove just the matching
-  `last_command` values from it, on the tabs writer thread), so the next
+  `last_command` and `running_command` values from it, on the tabs writer thread), so the next
   save after turning it back on replaces the old snapshot; loading is decided once at start
   (turning it on mid-session restores nothing until the next start). Window bounds are not
   part of the snapshot and are still saved. A second instance's restore decision uses its own
@@ -333,6 +342,12 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   with no change yet, shows on Refresh or the next watched change.
 - Git page sizes: at most 10,000 changed files are listed, and a diff over 8 MB isn't shown
   (the file can still be staged whole). The diff has no syntax highlighting.
+- Git page changed-text highlight: removed and added lines are paired in order within a block,
+  so a line moved or inserted in the middle of the block pairs with the wrong partner (and
+  usually gets no highlight, being unlike it). When a pair's differing middle is too long to
+  compare (over 250,000 token pairs, or past a budget for the whole diff), only its common
+  start and end count as kept: by words the pair then usually gets no highlight (too unlike),
+  by characters all of the middle shows as changed.
 - Git page commits: staging, discarding and committing are never stopped (git killed
   halfway would leave `.git/index.lock` behind) and can't be cancelled: a hook that never
   ends keeps the page busy until it does. Signing that needs a passphrase prompt (GPG, SSH)

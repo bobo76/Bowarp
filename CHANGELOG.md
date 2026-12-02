@@ -5,6 +5,14 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Settings → Workspace → **Restart running commands** (off by default): a shell tab that was
+  still running a command when the window closed (a dev server, a watcher) runs it again at the
+  next start, once its shell shows its prompt. Typing in the tab first cancels it.
+- Git page: the diff highlights the words that changed inside a changed line (Settings → Git →
+  Diff highlight: Words or Characters; colors "Added text" and "Removed text"). Added and
+  removed lines have dimmer default tints (`#172319` and `#2D1919`), so the highlight stands
+  out; colors already set in Settings → Git are kept.
+
 ## 0.4.13
 
 - File viewer: large JSON and SVG files no longer freeze the window while they open or reload:

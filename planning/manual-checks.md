@@ -13,6 +13,12 @@ not what was already tested. Remove an entry once checked; a failed check become
   change in Settings, Alt+Tab away (hollow cursor) and back, and moving the window to a monitor
   with another scaling.
 
+- Git page changed-text highlight (Windows, Linux): on a modified file, a renamed identifier
+  shows only its word on the brighter green/red, over the dim line tint, in the dark, light and
+  sepia themes; a selected line (click) shows both lighter; switching Settings → Git → Diff
+  highlight to Characters and back updates the open diff without reselecting the file; a long
+  minified line and a file with a large diff open without a visible delay.
+
 - Box-drawing lines (Windows; Linux checked under Xvfb at 100 % only): heavy and double frames
   (`┃` `║`, e.g. a TUI or `printf '┃\n┃\n║\n║\n'`) join between rows with no gap at
   100 %, 125 % and 150 % display scaling and at font sizes 8 and 32; junctions (`╋` `╬` `╟`
@@ -436,6 +442,10 @@ Earlier features (0.2.17-0.2.19), Windows and Linux unless noted:
   useful command is suggested; Right/End accept, Tab/Enter pass through, dismissal, the
   narrow-window hint, crash recovery and forgetting across tabs. Windows: Git Bash and bash
   in WSL.
+- Restart running commands (on): start `npm run dev` (or `sleep 999`) in a Bash, a Git Bash
+  and a PowerShell tab, a finished command in another, close and reopen: only the running ones
+  run again, once at their prompt, in their folder; typing during startup cancels; off: nothing
+  runs. Windows: WSL bash.
 - Agent launch arguments: quoted arguments, empty fields, malformed quotes, Claude
   `--permission-mode plan`/`--model opus` and Copilot `--mode plan`/`--yolo`; after changing
   the settings, duplicated and restored tabs keep the old arguments. On Windows, edits

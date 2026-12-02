@@ -31,8 +31,8 @@ use gpui_kit::{
 use notify::event::ModifyKind;
 use notify::{Event, EventKind};
 use workspace_model::git::{
-    self, Branches, Change, DiffSide, FileDiff, FileStatus, Head, LineSelection, MAX_STATUS_FILES,
-    RepoEntry, RepoStatus, StatusRow,
+    self, Branches, Change, ChangedText, DiffHighlight, DiffSide, FileDiff, FileStatus, Head,
+    LineSelection, MAX_STATUS_FILES, RepoEntry, RepoStatus, StatusRow,
 };
 use workspace_model::layout::Direction;
 use workspace_model::pane_width::GitListWidth;
@@ -45,6 +45,7 @@ use self::diff_view::ShownDiff;
 use crate::assets::UNDO_ICON;
 use crate::divider_drag::DividerDrag;
 use crate::folder_watcher::{FolderWatcher, WatchesFolders};
+use crate::settings_file::{self, AppSettings};
 use crate::sidebar;
 
 /// Height of a row of the list of changes.
@@ -155,6 +156,8 @@ struct Selection {
     path: String,
     /// Its status before the op (what [`Op::ReadDiff`] reads the diff of).
     file: Option<FileStatus>,
+    /// How finely the diff's changed text is to be highlighted.
+    highlight: DiffHighlight,
 }
 
 /// What an [`Op`] gave, read off the UI thread.
@@ -192,6 +195,9 @@ struct DiffRead {
     /// Whether the file's lines can be staged one by one ([`FileStatus::stages_by_line`]).
     by_line: bool,
     result: Result<FileDiff, String>,
+    /// The changed parts of its changed lines, worked out with `highlight`.
+    changed_text: ChangedText,
+    highlight: DiffHighlight,
 }
 
 pub struct GitPage {
@@ -234,6 +240,8 @@ pub struct GitPage {
     /// The commit message of the repository shown.
     message: Entity<TextareaState>,
     _message_events: Subscription,
+    /// Reads the diff again when the changed-text highlight setting changes.
+    _highlight_setting: Subscription,
     /// The commit messages typed for the other repositories, by top folder.
     drafts: HashMap<PathBuf, String>,
     /// A commit is queued or running.
@@ -304,6 +312,7 @@ impl GitPage {
             applied_at: None,
             message,
             _message_events: message_events,
+            _highlight_setting: cx.observe_global_in::<AppSettings>(window, Self::sync_highlight),
             drafts: HashMap::new(),
             committing: false,
             list_drag: DividerDrag::new(Self::save_list_width),
@@ -380,7 +389,7 @@ impl GitPage {
         };
         self.running = true;
         let repo = self.repo.clone();
-        let selection = self.selection();
+        let selection = self.selection(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move { perform(op, repo, selection) })
@@ -462,13 +471,30 @@ impl GitPage {
     }
 
     /// The selection and its current status, for an op about to start.
-    fn selection(&self) -> Option<Selection> {
+    fn selection(&self, cx: &App) -> Option<Selection> {
         let (side, path) = self.selected.clone()?;
         let file = self
             .status()
             .and_then(|status| status.files_on(side).find(|file| file.path == path))
             .cloned();
-        Some(Selection { side, path, file })
+        Some(Selection {
+            side,
+            path,
+            file,
+            highlight: settings_file::settings(cx).git_diff_highlight,
+        })
+    }
+
+    /// Read the shown diff again when it was read with another changed-text highlight.
+    fn sync_highlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = settings_file::settings(cx);
+        let stale = self
+            .diff
+            .as_ref()
+            .is_some_and(|diff| diff.highlight() != settings.git_diff_highlight);
+        if stale && settings.git_page.is_on() {
+            self.enqueue(Op::ReadDiff, window, cx);
+        }
     }
 
     fn is_selected(&self, side: DiffSide, path: &str) -> bool {
@@ -1387,31 +1413,58 @@ fn read_listed_diff(read: &StatusRead, selection: Selection) -> Option<DiffRead>
         .ok()?
         .files_on(selection.side)
         .find(|file| file.path == selection.path)?;
-    Some(read_file_diff(root, file, selection.side))
+    Some(read_file_diff(
+        root,
+        file,
+        selection.side,
+        selection.highlight,
+    ))
 }
 
 /// The diff of the selected file as listed when the read was asked.
 fn read_selection_diff(repo: Option<RepoEntry>, selection: Option<Selection>) -> Option<DiffRead> {
-    let (repo, Selection { side, path, file }) = repo.zip(selection)?;
+    let (
+        repo,
+        Selection {
+            side,
+            path,
+            file,
+            highlight,
+        },
+    ) = repo.zip(selection)?;
     Some(match file {
-        Some(file) => read_file_diff(&repo.root, &file, side),
+        Some(file) => read_file_diff(&repo.root, &file, side, highlight),
         None => DiffRead {
             side,
             path,
             orig_path: None,
             by_line: false,
             result: Err(NO_LONGER_CHANGED.to_string()),
+            changed_text: ChangedText::default(),
+            highlight,
         },
     })
 }
 
-fn read_file_diff(root: &Path, file: &FileStatus, side: DiffSide) -> DiffRead {
+fn read_file_diff(
+    root: &Path,
+    file: &FileStatus,
+    side: DiffSide,
+    highlight: DiffHighlight,
+) -> DiffRead {
+    let result = git::read_diff(root, file, side).map_err(|err| err.to_string());
+    let changed_text = match &result {
+        Ok(FileDiff::Text(diff)) => ChangedText::of(diff, highlight, diff_view::TAB_WIDTH),
+        _ => ChangedText::default(),
+    };
     DiffRead {
         side,
         path: file.path.clone(),
         orig_path: file.orig_path.clone().filter(|_| side == DiffSide::Staged),
         by_line: file.stages_by_line(side),
-        result: git::read_diff(root, file, side).map_err(|err| err.to_string()),
+        result,
+        changed_text,
+        highlight,
     }
 }
 
