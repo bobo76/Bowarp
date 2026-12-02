@@ -45,4 +45,4 @@ Not committed to; not in [docs/features.md](../docs/features.md) until picked, t
   moved file; moves run in the background like Delete.
 - "Hold Shift to select text" hint: in a tab whose program takes the mouse (Claude Code), a
   plain drag selects nothing. On the first such drag per run, an info toast "Hold Shift to
-  select text" (ux-review #19). One flag.
+  select text" (UX #19). One flag.

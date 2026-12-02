@@ -1027,3 +1027,28 @@ fn rewriting_a_script_replaces_it_whole_and_leaves_no_temporary_file() {
     assert!(leftovers.is_empty(), "{leftovers:?}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn scripts_that_cant_be_written_give_a_warning_naming_the_folder() {
+    let dir = std::env::temp_dir().join(format!("agentws-unwritable-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    // A file where the scripts folder should be: creating it fails on every platform.
+    let blocker = dir.join("blocker");
+    fs::write(&blocker, "").unwrap();
+    let scripts = blocker.join("shell-integration");
+
+    let warning = prepare_scripts(Some(scripts.clone())).unwrap_err();
+    assert!(warning.starts_with("Shell integration is off"), "{warning}");
+    assert!(
+        warning.contains(&scripts.display().to_string()),
+        "{warning}"
+    );
+
+    let warning = prepare_scripts(None).unwrap_err();
+    assert!(warning.contains("no home folder"), "{warning}");
+
+    let written = dir.join("written");
+    assert_eq!(prepare_scripts(Some(written.clone())), Ok(written.clone()));
+    assert!(written.join(BASH_FILE).is_file());
+    fs::remove_dir_all(&dir).unwrap();
+}

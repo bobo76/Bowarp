@@ -18,6 +18,8 @@ pub mod protocol;
 mod server;
 pub mod status;
 pub mod transport;
+#[cfg(windows)]
+mod windows_user;
 
 pub use client::{Client, DisconnectCallback, LocalView, RemoteSession};
 pub use identity::host_name;

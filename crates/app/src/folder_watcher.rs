@@ -3,11 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
-use gpui_kit::{Context, Task, Window};
+use gpui_kit::{App, Context, Task, Window};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 /// Changes arriving within this time are applied together.
@@ -32,9 +33,25 @@ pub trait WatchesFolders: Sized + 'static {
 
 /// The platform watcher of one view, each folder watched on its own (not recursively).
 pub struct FolderWatcher {
-    /// `None` under the test scheduler or when the platform watcher could not start.
-    watcher: Option<RecommendedWatcher>,
+    /// `None` under the test scheduler or when the platform watcher could not start. Locked
+    /// by a [`Self::watch_only`] run for as long as it adds watches, off the UI thread.
+    watcher: Option<Arc<Mutex<WatchSet>>>,
+    /// The folders [`Self::watch_only`] was asked for last.
+    wanted: Arc<Mutex<HashSet<PathBuf>>>,
     _changes: Task<()>,
+}
+
+struct WatchSet {
+    watcher: RecommendedWatcher,
+    /// The folders [`FolderWatcher::watch_only`] watches now: only those whose watch held.
+    watched: HashSet<PathBuf>,
+}
+
+/// What [`apply_watches`] asks of the platform watcher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WatchChange {
+    Add,
+    Remove,
 }
 
 impl FolderWatcher {
@@ -44,6 +61,7 @@ impl FolderWatcher {
         if cx.is_test() {
             return Self {
                 watcher: None,
+                wanted: Arc::default(),
                 _changes: Task::ready(()),
             };
         }
@@ -60,9 +78,16 @@ impl FolderWatcher {
             }
         })
         .inspect_err(|err| log::warn!("{}: no folder watcher: {err}", V::OWNER))
-        .ok();
+        .ok()
+        .map(|watcher| {
+            Arc::new(Mutex::new(WatchSet {
+                watcher,
+                watched: HashSet::new(),
+            }))
+        });
         Self {
             watcher,
+            wanted: Arc::default(),
             _changes: deliver_batches(receiver, window, cx),
         }
     }
@@ -73,15 +98,74 @@ impl FolderWatcher {
 
     /// Start watching `folder`. Fails when the platform watcher could not start.
     pub fn watch(&mut self, folder: &Path) -> notify::Result<()> {
-        match self.watcher.as_mut() {
-            Some(watcher) => watcher.watch(folder, RecursiveMode::NonRecursive),
+        match self.watcher.as_ref() {
+            Some(set) => set
+                .lock()
+                .unwrap()
+                .watcher
+                .watch(folder, RecursiveMode::NonRecursive),
             None => Err(notify::Error::generic("no folder watcher")),
         }
     }
 
     pub fn unwatch(&mut self, folder: &Path) {
-        if let Some(watcher) = self.watcher.as_mut() {
-            let _ = watcher.unwatch(folder);
+        if let Some(set) = self.watcher.as_ref() {
+            let _ = set.lock().unwrap().watcher.unwatch(folder);
+        }
+    }
+
+    /// Watch exactly `folders` (of those watched through this method; don't mix it with
+    /// [`Self::watch`]), off the UI thread: each new watch waits for the file system, slow on a
+    /// network or WSL path. Each run applies the set asked for last, so the newest call wins;
+    /// a folder whose watch failed is tried again by the next call.
+    pub fn watch_only(&self, folders: HashSet<PathBuf>, cx: &App) {
+        *self.wanted.lock().unwrap() = folders;
+        let Some(set) = self.watcher.clone() else {
+            return;
+        };
+        let wanted = self.wanted.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let mut set = set.lock().unwrap();
+                let wanted = wanted.lock().unwrap().clone();
+                let WatchSet { watcher, watched } = &mut *set;
+                apply_watches(watched, &wanted, |change, folder| match change {
+                    WatchChange::Add => watcher.watch(folder, RecursiveMode::NonRecursive),
+                    WatchChange::Remove => watcher.unwatch(folder),
+                });
+            })
+            .detach();
+    }
+
+    /// The folders [`Self::watch_only`] was asked for last.
+    #[cfg(test)]
+    pub fn wanted(&self) -> HashSet<PathBuf> {
+        self.wanted.lock().unwrap().clone()
+    }
+}
+
+/// Make `watched` `wanted` through `change`, keeping only the folders whose watch held.
+fn apply_watches(
+    watched: &mut HashSet<PathBuf>,
+    wanted: &HashSet<PathBuf>,
+    mut change: impl FnMut(WatchChange, &Path) -> notify::Result<()>,
+) {
+    watched.retain(|folder| {
+        if wanted.contains(folder) {
+            return true;
+        }
+        let _ = change(WatchChange::Remove, folder);
+        false
+    });
+    for folder in wanted {
+        if watched.contains(folder) {
+            continue;
+        }
+        match change(WatchChange::Add, folder) {
+            Ok(()) => {
+                watched.insert(folder.clone());
+            }
+            Err(err) => log::debug!("not watching {}: {err}", folder.display()),
         }
     }
 }
@@ -250,6 +334,38 @@ mod tests {
         ) {
             self.batches.push(paths);
         }
+    }
+
+    fn paths(names: &[&str]) -> HashSet<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_watch_that_failed_is_not_recorded_and_is_tried_again() {
+        let mut watched = HashSet::new();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let missing_fails = std::cell::Cell::new(true);
+        let change = |change, folder: &Path| {
+            calls.borrow_mut().push((change, folder.to_path_buf()));
+            if change == WatchChange::Add && folder == Path::new("missing") && missing_fails.get() {
+                return Err(notify::Error::generic("not there"));
+            }
+            Ok(())
+        };
+        apply_watches(&mut watched, &paths(&["kept", "missing"]), change);
+        assert_eq!(watched, paths(&["kept"]));
+
+        missing_fails.set(false);
+        calls.borrow_mut().clear();
+        apply_watches(&mut watched, &paths(&["missing"]), change);
+        assert_eq!(watched, paths(&["missing"]));
+        assert_eq!(
+            calls.into_inner(),
+            [
+                (WatchChange::Remove, PathBuf::from("kept")),
+                (WatchChange::Add, PathBuf::from("missing")),
+            ]
+        );
     }
 
     #[test]

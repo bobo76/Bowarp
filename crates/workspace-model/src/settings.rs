@@ -490,7 +490,8 @@ pub struct SettingsFile {
     load_error: Option<String>,
     /// Why the last save failed, until one succeeds.
     save_error: Option<String>,
-    /// Whether `set_unsaved` changed the settings since they were last read or saved.
+    /// Whether `set_unsaved` changed the settings, or a save failed, since they were last
+    /// read or saved.
     unsaved: bool,
 }
 
@@ -527,13 +528,16 @@ impl SettingsFile {
 
     /// Take the settings from the file again: a good file replaces them (and any change made
     /// with `set_unsaved`), a missing or broken one keeps them (a broken one sets
-    /// `load_error`). For a file edited by hand while the app runs.
+    /// `load_error`). For a file edited by hand while the app runs. After a failed save the
+    /// settings are kept too, so the change that couldn't be saved still applies; the next
+    /// `update` saves it again.
     pub fn reload(&mut self) {
         let Some(path) = &self.path else {
             return;
         };
         match SettingsLoad::read(path) {
             SettingsLoad::Missing => self.load_error = None,
+            SettingsLoad::Loaded(_) if self.save_error.is_some() => self.load_error = None,
             SettingsLoad::Loaded(settings) => {
                 self.settings = *settings;
                 self.load_error = None;
@@ -611,9 +615,7 @@ impl SettingsFile {
     pub fn save(&mut self) -> io::Result<()> {
         let result = self.write();
         self.save_error = result.as_ref().err().map(ToString::to_string);
-        if result.is_ok() {
-            self.unsaved = false;
-        }
+        self.unsaved = result.is_err();
         result
     }
 

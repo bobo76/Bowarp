@@ -96,18 +96,18 @@ fn just_created(path: &Path) -> bool {
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age < LOCK_WRITE_GRACE))
 }
 
-/// Whether `pid` is a running instance of this app. On Linux, a process with that pid and our
-/// program name (so a reused pid doesn't count); elsewhere any running process with that pid,
-/// so a lock left by a crash is taken over once its pid is free.
+/// Whether `pid` is a running instance of this app: a running process with our program name,
+/// so a lock left by a crash is taken over even once its pid is reused by another program.
+/// Where the name can't be read (macOS, another user's elevated process), any running process
+/// with that pid counts.
 fn is_alive(pid: u32) -> bool {
-    if !cfg!(target_os = "linux") {
-        return crate::processes::is_running(pid);
+    use crate::processes::{is_running, program_name, same_program};
+    if !is_running(pid) {
+        return false;
     }
-    let comm = |pid: &str| fs::read_to_string(format!("/proc/{pid}/comm")).ok();
-    match (comm(&pid.to_string()), comm("self")) {
-        (Some(theirs), Some(ours)) => theirs == ours,
-        (Some(_), None) => true,
-        (None, _) => false,
+    match (program_name(pid), program_name(process::id())) {
+        (Some(theirs), Some(ours)) => same_program(&theirs, &ours, cfg!(windows)),
+        _ => true,
     }
 }
 
@@ -150,6 +150,25 @@ mod tests {
             lock_pid(&fs::read_to_string(&path).unwrap()),
             Some(process::id())
         );
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_lock_whose_pid_now_runs_another_program_is_taken_over() {
+        let path = temp_lock("reused");
+        // Waits on its stdin until killed: a live process that isn't this app.
+        #[cfg(unix)]
+        let mut other = process::Command::new("cat");
+        #[cfg(windows)]
+        let mut other = process::Command::new("cmd");
+        let mut other = other.stdin(process::Stdio::piped()).spawn().unwrap();
+        fs::write(&path, lock_text(other.id())).unwrap();
+        let taken = try_create(&path);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        if cfg!(any(target_os = "linux", windows)) {
+            assert!(taken.unwrap());
+        }
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

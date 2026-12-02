@@ -2,7 +2,7 @@
 
 GPUI runs rendering, layout, paint and every entity update on one UI thread. Anything slow
 there delays the next terminal frame. These rules are for new code; the code that does not
-follow them yet is listed in `reviews/performance-review.md` (Problems 6 and 7).
+follow them yet is listed in `reviews/combined-review.md` (Performance 6 and 7).
 
 ## Keep slow work off the UI thread
 

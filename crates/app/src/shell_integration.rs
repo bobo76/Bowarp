@@ -234,24 +234,39 @@ fn powershell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
+/// What the user must be told when the scripts can't be written (shell tabs then start
+/// without them), `None` when they are written. Writes them if no shell tab has yet.
+pub fn scripts_warning() -> Option<String> {
+    scripts().as_ref().err().cloned()
+}
+
 /// The folder holding the scripts, written once per run; `None` (no integration) when it
 /// cannot be written.
 fn scripts_dir() -> Option<&'static Path> {
-    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = config_file("shell-integration")?;
-        match write_scripts(&dir) {
-            Ok(()) => Some(dir),
-            Err(err) => {
-                eprintln!(
-                    "agent-workspace: shell integration disabled, cannot write {}: {err}",
-                    dir.display()
-                );
-                None
-            }
-        }
+    scripts().as_deref().ok()
+}
+
+fn scripts() -> &'static Result<PathBuf, String> {
+    static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    DIR.get_or_init(|| prepare_scripts(config_file("shell-integration")))
+}
+
+/// Write the scripts to `dir` (`None`: there is no config folder): the folder, or what the user
+/// must be told when they can't be written.
+fn prepare_scripts(dir: Option<PathBuf>) -> Result<PathBuf, String> {
+    let dir = dir.ok_or_else(|| scripts_failure("the settings folder", "no home folder"))?;
+    write_scripts(&dir).map(|()| dir.clone()).map_err(|err| {
+        let message = scripts_failure(&dir.display().to_string(), &err.to_string());
+        log::warn!("{message}");
+        message
     })
-    .as_deref()
+}
+
+fn scripts_failure(folder: &str, err: &str) -> String {
+    format!(
+        "Shell integration is off: can't write {folder} ({err}). Shell tabs keep no command \
+         history and show no Running status until the app restarts."
+    )
 }
 
 fn write_scripts(dir: &Path) -> io::Result<()> {

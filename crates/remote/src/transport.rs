@@ -21,6 +21,9 @@ pub const SOCKET_ENV: &str = "AGENTWS_SERVER_SOCKET";
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_CHECK: Duration = Duration::from_millis(500);
 const STOP_GRACE: Duration = Duration::from_millis(200);
+/// How long the daemon waits after a failed accept (out of file descriptors, say) before the
+/// next one, which would otherwise fail at once and spin.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// The daemon's socket name for this user.
 pub fn socket_name() -> String {
@@ -36,9 +39,11 @@ fn user_tag() -> String {
     unsafe { libc::geteuid() }.to_string()
 }
 
-#[cfg(not(unix))]
+/// The user's SID: unlike `USERNAME`, a local and a domain account can't share it.
+#[cfg(windows)]
 fn user_tag() -> String {
-    std::env::var("USERNAME").unwrap_or_default()
+    crate::windows_user::own_sid_string()
+        .unwrap_or_else(|| std::env::var("USERNAME").unwrap_or_default())
 }
 
 /// Run the daemon on `name` until it has had no session and no connection for `idle_exit`
@@ -57,6 +62,7 @@ pub fn serve(name: &str, idle_exit: Option<Duration>) -> io::Result<()> {
                     Ok(stream) => stream,
                     Err(err) => {
                         log::warn!("connection failed: {err}");
+                        thread::sleep(ACCEPT_RETRY);
                         continue;
                     }
                 };
@@ -102,16 +108,24 @@ fn from_same_user(stream: &Stream) -> bool {
     stream.peer_creds().ok().and_then(|creds| creds.euid()) == Some(own)
 }
 
-/// The pipe gets the default DACL, which lets other users open it for reading only, so they
-/// can't speak the protocol.
-#[cfg(not(unix))]
-fn from_same_user(_stream: &Stream) -> bool {
-    true
+/// Whether the peer runs as this user. The pipe namespace is shared by all users, so another
+/// one could create our daemon's pipe first. A peer whose user can't be read counts as another.
+#[cfg(windows)]
+fn from_same_user(stream: &Stream) -> bool {
+    use crate::windows_user::process_sid;
+    let Some(pid) = stream.peer_creds().ok().and_then(|creds| creds.pid()) else {
+        return false;
+    };
+    match (process_sid(pid), process_sid(std::process::id())) {
+        (Some(theirs), Some(ours)) => theirs == ours,
+        _ => false,
+    }
 }
 
-/// Connect to the daemon on `name`. Fails when the socket is held by another user: on Linux
-/// the name is in the abstract namespace, so anyone can bind it once our daemon has exited,
-/// and would then receive our sessions' environment and keystrokes.
+/// Connect to the daemon on `name`. Fails when the socket or pipe is held by another user: it
+/// is in a namespace every user shares (Linux's abstract one, Windows' pipes), so anyone can
+/// create it while no daemon of ours runs, and would then receive our sessions' environment
+/// and keystrokes.
 pub fn connect(name: &str) -> io::Result<Stream> {
     let stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
     if !from_same_user(&stream) {
@@ -392,6 +406,20 @@ mod tests {
         let proxy = ssh_args("box", "agentws-server", "proxy").unwrap();
         assert_eq!(args.last().unwrap(), "agentws-server status");
         assert_eq!(args[..args.len() - 1], proxy[..proxy.len() - 1]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn both_ends_of_our_own_pipe_are_the_same_user() {
+        let name = format!("agentws-test-{}-{}.sock", std::process::id(), line!());
+        let listener = ListenerOptions::new()
+            .name(name.as_str().to_ns_name::<GenericNamespaced>().unwrap())
+            .create_sync()
+            .unwrap();
+        let client = thread::spawn(move || connect(&name).map(drop));
+        let server_end = listener.incoming().next().unwrap().unwrap();
+        assert!(from_same_user(&server_end));
+        client.join().unwrap().unwrap();
     }
 
     #[test]

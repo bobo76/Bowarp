@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Direction, Point};
+use alacritty_terminal::index::{Column, Direction, Line, Point};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use workspace_model::layout::Direction as SearchDirection;
@@ -27,6 +27,9 @@ pub struct TerminalSearch {
     /// (columns, screen lines): a resize rebuilds at once.
     layout: Option<(usize, usize)>,
     total_lines: Option<usize>,
+    /// The scrollback's length at the last rebuild: as it grows, output scrolled the grid
+    /// lines (and the matches' points) up by as much.
+    history_size: usize,
 }
 
 /// What [`TerminalSearch::refresh`] did.
@@ -166,12 +169,20 @@ impl TerminalSearch {
             regex,
         )
         .collect();
-        self.current = self.current_after_rebuild(previous.as_ref(), term.grid().display_offset());
+        let history_size = term.history_size();
+        let scrolled = history_size.saturating_sub(self.history_size);
+        self.history_size = history_size;
+        let previous = previous.map(|range| scrolled_up(*range.start(), scrolled));
+        self.current = self.current_after_rebuild(previous, term.grid().display_offset());
     }
 
+    /// The active match after a rebuild: the one starting where the active one (`previous`,
+    /// its start moved up by the output since) is now, else the one at its index. Once the
+    /// scrollback is full, output scrolls the grid without growing it, so the move is not
+    /// known and the active match may change while output streams.
     fn current_after_rebuild(
         &self,
-        previous: Option<&Match>,
+        previous: Option<Point>,
         display_offset: usize,
     ) -> Option<usize> {
         if self.matches.is_empty() {
@@ -180,7 +191,7 @@ impl TerminalSearch {
         if let Some(previous) = previous {
             return Some(
                 self.matches
-                    .binary_search_by_key(previous.start(), |range| *range.start())
+                    .binary_search_by_key(&previous, |range| *range.start())
                     .unwrap_or_else(|_| self.current.unwrap_or(0).min(self.matches.len() - 1)),
             );
         }
@@ -203,6 +214,12 @@ impl TerminalSearch {
             }
         }
     }
+}
+
+/// `point` once output scrolled the grid up by `lines`.
+fn scrolled_up(point: Point, lines: usize) -> Point {
+    let lines = i32::try_from(lines).unwrap_or(i32::MAX);
+    Point::new(Line(point.line.0.saturating_sub(lines)), point.column)
 }
 
 #[cfg(test)]

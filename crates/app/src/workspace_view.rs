@@ -2132,7 +2132,7 @@ impl WorkspaceView {
     /// With the panes off, a file link asks whether to open the file with the system's
     /// handler (a program or script there may run, so it is not done unasked).
     fn offer_external_open(path: PathBuf, window: &mut Window, cx: &mut App) {
-        let name = format!("{path:?}");
+        let name = format!("\"{}\"", path.display());
         window.open_alert_dialog(cx, move |alert, _, _| {
             let path = path.clone();
             alert

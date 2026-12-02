@@ -172,11 +172,19 @@ pub fn discard(root: &Path, files: &[&FileStatus]) -> Result<(), GitError> {
 /// file that appeared since is kept, as are ignored ones. Merge conflicts are left alone.
 /// `files` paths are relative to the work tree's top.
 pub fn discard_all(root: &Path, files: &[&FileStatus]) -> Result<(), GitError> {
-    let restore = ["restore", "--worktree", "--ignore-unmerged", "--", ":/"];
-    run_write(root, &restore, None)?;
-    let untracked: Vec<String> = files
+    let (untracked, tracked): (Vec<&FileStatus>, Vec<&FileStatus>) = files
         .iter()
-        .filter(|file| file.discardable() && file.unstaged == Some(Change::Untracked))
+        .copied()
+        .filter(|file| file.discardable())
+        .partition(|file| file.unstaged == Some(Change::Untracked));
+    // Without a tracked change there is nothing to restore, and with an empty index (a new
+    // repository) git refuses the `:/` pathspec, which matches no file it knows.
+    if !tracked.is_empty() {
+        let restore = ["restore", "--worktree", "--ignore-unmerged", "--", ":/"];
+        run_write(root, &restore, None)?;
+    }
+    let untracked: Vec<String> = untracked
+        .iter()
         .map(|file| format!(":(top,literal){}", file.path))
         .collect();
     for chunk in arg_chunks(&untracked, MAX_PATHS_LEN) {

@@ -160,7 +160,7 @@ fn lists_and_stages_the_changes_of_a_tab_repository(cx: &mut gpui_kit::TestAppCo
     assert!(!status.has_staged());
 
     page.update(&mut cx, |page, cx| page.hide(cx));
-    assert!(page.read_with(&cx, |page, _| page.watched.is_empty()));
+    assert!(page.read_with(&cx, |page, _| page.watcher.wanted().is_empty()));
     let _ = std::fs::remove_dir_all(&folder);
 }
 

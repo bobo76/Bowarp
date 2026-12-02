@@ -22,6 +22,8 @@ pub(super) struct PointerState {
     reported_buttons: Vec<ReportButton>,
     /// Last cell a motion report was sent for, so motion is reported once per cell.
     last_motion_cell: Option<Cell>,
+    /// Last cell any report was sent for: where [`TerminalView::release_pointer`] releases.
+    last_report_cell: Option<Cell>,
 }
 
 impl TerminalView {
@@ -93,15 +95,40 @@ impl TerminalView {
         let Some((cell, _)) = self.viewport_cell(position) else {
             return;
         };
+        self.send_cell_report(button, action, cell, modifiers);
+    }
+
+    fn send_cell_report(
+        &mut self,
+        button: ReportButton,
+        action: MouseAction,
+        cell: Cell,
+        modifiers: &Modifiers,
+    ) {
         if action == MouseAction::Motion {
             if self.pointer.last_motion_cell == Some(cell) {
                 return;
             }
             self.pointer.last_motion_cell = Some(cell);
         }
+        self.pointer.last_report_cell = Some(cell);
         if let Some(bytes) = mouse::report(button, action, cell, modifiers, self.mode()) {
             self.session.write(bytes);
         }
+    }
+
+    /// The view stops getting the mouse (its tab is hidden, maybe with a button held): report
+    /// the release of each button the program saw pressed, where the last report was, and end
+    /// a selection being dragged, so nothing stays held when the tab shows again.
+    pub(super) fn release_pointer(&mut self) {
+        let held = std::mem::take(&mut self.pointer.reported_buttons);
+        if let Some(cell) = self.pointer.last_report_cell {
+            for button in held {
+                self.send_cell_report(button, MouseAction::Release, cell, &Modifiers::default());
+            }
+        }
+        self.pointer.selecting = false;
+        self.pointer.last_motion_cell = None;
     }
 
     pub(super) fn on_mouse_down(

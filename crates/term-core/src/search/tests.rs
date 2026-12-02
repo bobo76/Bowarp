@@ -222,6 +222,23 @@ fn rebuilding_keeps_the_active_match_or_clamps_its_old_index() {
 }
 
 #[test]
+fn output_scrolling_the_screen_keeps_the_same_active_match() {
+    let mut term = terminal("a needle\r\nb needle", 20, 2);
+    let mut search = TerminalSearch::default();
+    search.set_query("needle").unwrap();
+    refresh(&mut search, &mut term);
+    assert_eq!(search.current(), Some(0));
+
+    // "a needle" moves into the scrollback, "b needle" to the line it was on.
+    Processor::<StdSyncHandler>::new().advance(&mut term, b"\r\n");
+    search.invalidate();
+    refresh(&mut search, &mut term);
+
+    assert_eq!(search.matches.len(), 2);
+    assert_eq!(search.current(), Some(0));
+}
+
+#[test]
 fn navigation_without_a_current_match_starts_at_either_end() {
     let mut term = terminal("one one", 20, 3);
     let mut search = TerminalSearch::default();

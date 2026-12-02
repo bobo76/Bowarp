@@ -108,7 +108,6 @@ pub struct FileViewer {
     content: Option<Content>,
     /// Without a platform watcher, the file is not reloaded.
     watcher: FolderWatcher,
-    watched_folder: Option<PathBuf>,
     /// The read of the file shown running off the UI thread: replacing or dropping it cancels
     /// it.
     reading: Option<Task<()>>,
@@ -183,7 +182,6 @@ impl FileViewer {
             path: None,
             content: None,
             watcher: FolderWatcher::new(window, cx),
-            watched_folder: None,
             reading: None,
             rendering: None,
             place: FilePlace::default(),
@@ -252,10 +250,16 @@ impl FileViewer {
             viewer.content = None;
             viewer.reading = None;
             viewer.rendering = None;
-            viewer.watch(None);
+            viewer.watch(None, cx);
             cx.emit(ViewerEvent::Closed);
             cx.notify();
         });
+    }
+
+    /// The folders the viewer asked to watch last.
+    #[cfg(test)]
+    pub(crate) fn watched_for_test(&self) -> std::collections::HashSet<PathBuf> {
+        self.watcher.wanted()
     }
 
     #[cfg(test)]
@@ -398,7 +402,7 @@ impl FileViewer {
         self.content = Some(Content::Loading);
         self.rendering = None;
         self.place = place;
-        self.watch(path.parent());
+        self.watch(path.parent(), cx);
         self.path = Some(path);
         self.reload(window, cx);
         cx.emit(ViewerEvent::Opened);
@@ -607,19 +611,11 @@ impl FileViewer {
 
     /// Watch the folder holding the file shown: a file's own watch would end when an editor
     /// replaces the file by renaming another over it.
-    fn watch(&mut self, folder: Option<&Path>) {
-        if self.watched_folder.as_deref() == folder || !self.watcher.is_available() {
-            return;
-        }
-        if let Some(old) = self.watched_folder.take() {
-            self.watcher.unwatch(&old);
-        }
-        if let Some(folder) = folder {
-            match self.watcher.watch(folder) {
-                Ok(()) => self.watched_folder = Some(folder.to_path_buf()),
-                Err(err) => log::warn!("file viewer: can't watch {}: {err}", folder.display()),
-            }
-        }
+    /// The watch is added off the UI thread (slow on a network or WSL path); one that failed
+    /// is tried again at the next file opened.
+    fn watch(&self, folder: Option<&Path>, cx: &App) {
+        self.watcher
+            .watch_only(folder.map(Path::to_path_buf).into_iter().collect(), cx);
     }
 
     /// Read the file shown (again) off the UI thread, replacing (cancelling) a read still

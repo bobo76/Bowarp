@@ -12,6 +12,32 @@ omitted unless they affect how the app is used.
   Diff highlight: Words or Characters; colors "Added text" and "Removed text"). Added and
   removed lines have dimmer default tints (`#172319` and `#2D1919`), so the highlight stands
   out; colors already set in Settings → Git are kept.
+- Git page: Discard All in a new repository with only untracked files deletes them instead of
+  failing. Watching for changes no longer freezes the window on a network or WSL repository,
+  and a folder that couldn't be watched is tried again at the next status.
+- Settings: a change whose save failed (a read-only settings file, say) is no longer undone
+  when the settings are read again; it is saved at the next change that succeeds.
+- Start-up: `agent-workspace claude .` (or any relative folder) saves the tab with the full
+  path, so it reopens in the right project; a folder name that isn't valid Unicode no longer
+  stops the app from starting.
+- Terminal search: the highlighted match stays on the same text while output scrolls.
+- Terminal: switching tabs by key while holding a mouse button in a program that tracks the
+  mouse no longer leaves the button held when you come back.
+- Tab cards: a reftable repository's branch no longer shows as ".invalid".
+- Remote hosts: Stop server lists each session's title instead of its client count; a session
+  whose start was answered too late is ended on the server instead of left running.
+- "Open externally?" shows the file's path as written, not with doubled backslashes.
+- Remote daemon on a Windows server: `proxy` refuses a pipe created by another user, and the
+  pipe is named after the user's SID, so a local and a domain account with the same name no
+  longer collide. The new version doesn't find a daemon started by an older one: run
+  `agentws-server stop` before updating.
+- Windows: after a crash, a stale tab lock whose process id now belongs to another program no
+  longer opens every start as a window whose tabs aren't saved.
+- File viewer: opening a file on a network or WSL path no longer freezes the window while its
+  folder starts being watched.
+- Shell tabs: when the shell integration scripts can't be written (a read-only settings folder,
+  a full disk), a warning says so at start instead of tabs silently losing command history and
+  Running status.
 
 ## 0.4.13
 

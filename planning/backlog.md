@@ -32,7 +32,8 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### UX review items
 
-Small fixes from [reviews/ux-review.md](../reviews/ux-review.md) (#N are its item IDs), in order:
+Small fixes from [reviews/combined-review.md](../reviews/combined-review.md) section 5 (#N are its
+UX item IDs), in order:
 
 - **Give shell tabs useful names** instead of all reading `user@host: ~/path` (#4,
   docs/ux-decisions.md "Shell tab names"). With shell integration, name the tab by the running
@@ -181,7 +182,7 @@ Small fixes from [reviews/ux-review.md](../reviews/ux-review.md) (#N are its ite
   layout) and render big files incrementally or fall back to the source view with a note.
 - **Find why a Claude Code tab sometimes reacts 2-3 s late, then catches up.** The next steps (a
   Shift-selection test, the same conversation in Windows Terminal, a timing log) are in
-  [reviews/claude-tab-lag.md](../reviews/claude-tab-lag.md).
+  [reviews/combined-review.md](../reviews/combined-review.md) section 1.
 
 ### Remote sessions
 

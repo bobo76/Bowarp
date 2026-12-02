@@ -40,6 +40,8 @@ use crate::file_tree::DirEntry;
 
 /// Length of the abbreviated commit id shown for a detached HEAD.
 const SHORT_COMMIT_LEN: usize = 7;
+/// What `.git/HEAD` holds in a reftable repository, whose real HEAD is in the reftable.
+const REFTABLE_HEAD: &str = "refs/heads/.invalid";
 /// How long [`working_changes`] waits for its `git` processes in all.
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long [`ignored_names`] waits for `git check-ignore`.
@@ -76,6 +78,9 @@ impl GitHead {
         let head = head.trim();
         if let Some(reference) = head.strip_prefix("ref:") {
             let reference = reference.trim();
+            if reference == REFTABLE_HEAD {
+                return None;
+            }
             let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
             return Some(Self::Branch(branch.to_string()));
         }

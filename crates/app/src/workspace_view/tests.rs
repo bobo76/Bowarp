@@ -1647,6 +1647,22 @@ fn back_forward_and_last_tab_follow_the_selected_tabs(cx: &mut gpui_kit::TestApp
 }
 
 #[gpui::test]
+fn the_viewer_watches_the_folder_of_the_file_shown(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("viewer-watch", cx);
+    h.toggle_explorer();
+    h.open_file();
+    let viewer = h
+        .state()
+        .2
+        .expect("the viewer opens while the panes are on");
+    let folder = h.file.parent().unwrap().to_path_buf();
+    let watched = |h: &mut PanesHarness| {
+        h.cx.update(|_, cx| viewer.upgrade().unwrap().read(cx).watched_for_test())
+    };
+    assert_eq!(watched(&mut h), [folder].into());
+}
+
+#[gpui::test]
 fn closing_the_window_asks_about_unsaved_viewer_edits(cx: &mut gpui_kit::TestAppContext) {
     let mut h = PanesHarness::new("close-unsaved", cx);
     let workspace = h.workspace.clone();
