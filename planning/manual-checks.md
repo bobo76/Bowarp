@@ -452,7 +452,7 @@ Earlier features (0.2.17-0.2.19), Windows and Linux unless noted:
   survive leaving the field, Enter, closing/reopening Settings and restart; clearing and
   resetting work, new tabs use the saved arguments, and Font family keeps its edits too.
 
-File viewer off the UI thread, cached (reviews/performance-review.md):
+File viewer off the UI thread, cached (reviews/combined-review.md):
 
 - Open a text file, an image and a Markdown file from the explorer and by Ctrl+click on
   `file:line` in the terminal: each shows without a visible empty flash, and the cursor
