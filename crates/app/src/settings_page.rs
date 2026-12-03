@@ -265,45 +265,43 @@ fn diff_colors_group() -> SettingGroup {
         )
         .keywords(["git", "diff", "color", "font", "foreground"]),
         color_row(
-            "Added lines",
-            "The background of added lines; a selected line shows it lighter.",
+            "Added",
+            "The background of the changed words (or characters) of an added line; the whole \
+             line gets it dimmed. A selected line shows it lighter.",
             Some(DiffColors::DEFAULT_ADDED),
             SettingsField::new(
                 |settings| settings.git_diff_colors.added.clone(),
                 |settings, color| settings.git_diff_colors.added = color,
             ),
         )
-        .keywords(["git", "diff", "color", "green", "insertion"]),
+        .keywords([
+            "git",
+            "diff",
+            "color",
+            "green",
+            "insertion",
+            "word",
+            "highlight",
+        ]),
         color_row(
-            "Removed lines",
-            "The background of removed lines; a selected line shows it lighter.",
+            "Removed",
+            "The background of the changed words (or characters) of a removed line; the whole \
+             line gets it dimmed. A selected line shows it lighter.",
             Some(DiffColors::DEFAULT_REMOVED),
             SettingsField::new(
                 |settings| settings.git_diff_colors.removed.clone(),
                 |settings, color| settings.git_diff_colors.removed = color,
             ),
         )
-        .keywords(["git", "diff", "color", "red", "deletion"]),
-        color_row(
-            "Added text",
-            "The background of the changed words (or characters) of an added line.",
-            Some(DiffColors::DEFAULT_ADDED_TEXT),
-            SettingsField::new(
-                |settings| settings.git_diff_colors.added_text.clone(),
-                |settings, color| settings.git_diff_colors.added_text = color,
-            ),
-        )
-        .keywords(["git", "diff", "color", "green", "word", "highlight"]),
-        color_row(
-            "Removed text",
-            "The background of the changed words (or characters) of a removed line.",
-            Some(DiffColors::DEFAULT_REMOVED_TEXT),
-            SettingsField::new(
-                |settings| settings.git_diff_colors.removed_text.clone(),
-                |settings, color| settings.git_diff_colors.removed_text = color,
-            ),
-        )
-        .keywords(["git", "diff", "color", "red", "word", "highlight"]),
+        .keywords([
+            "git",
+            "diff",
+            "color",
+            "red",
+            "deletion",
+            "word",
+            "highlight",
+        ]),
     ])
 }
 

@@ -782,9 +782,9 @@ Appearance → Window sets the terminal, sidebar and explorer background opacity
 
 The Git page sets the Git diff's colors (`"git_diff_colors"`: `"background"`, `"text"`,
 `"added"`, `"removed"`, each a hex color `#RRGGBB` or `#RRGGBBAA`). Empty uses the default:
-the theme's background and text, `#172319` (dim green) for added lines and `#2D1919` (dim red)
-for removed ones; `"added_text"` and `"removed_text"` (`#294A2B` and `#693330`) highlight the
-changed text of a changed line. "Diff highlight" (`"git_diff_highlight"`: `"words"`, the
+the theme's background and text, `#294A2B` (green) for added and `#693330` (red) for removed.
+The added and removed colors highlight the changed text of a changed line; the whole line gets
+the same color dimmed (55 % of each channel: `#172918` and `#3A1C1A` by default). "Diff highlight" (`"git_diff_highlight"`: `"words"`, the
 default, or `"characters"`) sets how finely: in each block of removed lines followed by added
 lines, the first removed line is compared with the first added one, and so on, and a pair that
 shares at least half its words gets the parts that differ highlighted. A selected line shows its

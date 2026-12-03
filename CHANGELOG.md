@@ -9,9 +9,9 @@ omitted unless they affect how the app is used.
   still running a command when the window closed (a dev server, a watcher) runs it again at the
   next start, once its shell shows its prompt. Typing in the tab first cancels it.
 - Git page: the diff highlights the words that changed inside a changed line (Settings → Git →
-  Diff highlight: Words or Characters; colors "Added text" and "Removed text"). Added and
-  removed lines have dimmer default tints (`#172319` and `#2D1919`), so the highlight stands
-  out; colors already set in Settings → Git are kept.
+  Diff highlight: Words or Characters). The "Added" and "Removed" colors in Settings → Git now
+  color the changed text, and the whole line gets a dimmed version of the same color, so one
+  pick sets both; a color set before now shows brighter, on the changed text.
 - Git page: Discard All in a new repository with only untracked files deletes them instead of
   failing. Watching for changes no longer freezes the window on a network or WSL repository,
   and a folder that couldn't be watched is tried again at the next status.
