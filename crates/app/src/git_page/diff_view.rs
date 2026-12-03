@@ -203,8 +203,8 @@ struct Colors {
     text: Option<Hsla>,
     added: Hsla,
     removed: Hsla,
-    added_text: Hsla,
-    removed_text: Hsla,
+    added_line: Hsla,
+    removed_line: Hsla,
 }
 
 impl Colors {
@@ -215,8 +215,8 @@ impl Colors {
             text: colors.text().map(to_hsla),
             added: to_hsla(colors.added()),
             removed: to_hsla(colors.removed()),
-            added_text: to_hsla(colors.added_text()),
-            removed_text: to_hsla(colors.removed_text()),
+            added_line: to_hsla(colors.added_line()),
+            removed_line: to_hsla(colors.removed_line()),
         }
     }
 }
@@ -589,11 +589,11 @@ fn render_line(
     let colors = &metrics.colors;
     let (prefix, background, changed_background) = match line.kind {
         LineKind::Context => (" ", None, None),
-        LineKind::Added => ("+", Some(tint(colors.added)), Some(tint(colors.added_text))),
+        LineKind::Added => ("+", Some(tint(colors.added_line)), Some(tint(colors.added))),
         LineKind::Removed => (
             "-",
+            Some(tint(colors.removed_line)),
             Some(tint(colors.removed)),
-            Some(tint(colors.removed_text)),
         ),
     };
     let bar = if look.cursor {
