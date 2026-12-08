@@ -43,7 +43,7 @@ use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite};
 use polling::{Event as PollingEvent, PollMode, Poller};
 use workspace_model::file_tree::ShellSyntax;
 use workspace_model::{
-    AgentId, CommandLine, Osc133Scanner, ProgressScanner, ProgressState, PromptMark,
+    AgentId, CommandLine, EmojiWidener, Osc133Scanner, ProgressScanner, ProgressState, PromptMark,
 };
 
 /// DECRQM mode numbers used as tags: `TAG_BASE..TAG_BASE + TAG_COUNT`, far from real modes.
@@ -789,8 +789,29 @@ impl Wake {
 pub(crate) type ProgressCallback = Box<dyn Fn(ProgressState) + Send>;
 
 /// Called on the I/O thread with each chunk read from the pty, before the terminal parses it
-/// and before shell integration filters it.
+/// and before shell integration filters it, after [`EmojiWidener`] made room for widened emoji
+/// (so a remote client's terminal gets the same bytes as the server's).
 pub type OutputTap = Box<dyn FnMut(&[u8]) + Send>;
+
+/// Reads through `inner`, adding a space after each emoji a variation selector widens
+/// ([`EmojiWidener`]). It reads only as much as leaves room for those spaces, so it never
+/// holds output back: a buffer too small for that (a few bytes, at the end of the event loop's
+/// buffer) reads nothing.
+struct Widened<'a, R> {
+    inner: &'a mut R,
+    widener: &'a mut EmojiWidener,
+}
+
+impl<R: Read> Read for Widened<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let limit = EmojiWidener::read_limit(buf.len());
+        if limit == 0 {
+            return Ok(0);
+        }
+        let count = self.inner.read(&mut buf[..limit])?;
+        Ok(self.widener.widen_in_place(buf, count))
+    }
+}
 
 /// Reads through `inner`, showing what it reads to the tap.
 struct Tapped<'a, R> {
@@ -819,6 +840,7 @@ pub(crate) struct MarkedPty<T, L: EventListener> {
     progress: ProgressScanner,
     on_progress: ProgressCallback,
     tap: Option<OutputTap>,
+    widener: EmojiWidener,
     #[cfg(unix)]
     wake: Option<Wake>,
     /// Set when the event loop registers the pty, for shells with integration.
@@ -850,6 +872,7 @@ impl<T, L: EventListener> MarkedPty<T, L> {
             progress: ProgressScanner::new(),
             on_progress,
             tap,
+            widener: EmojiWidener::new(),
             #[cfg(unix)]
             wake,
             #[cfg(windows)]
@@ -871,8 +894,12 @@ impl<T, L: EventListener> MarkedPty<T, L> {
 impl<T: EventedReadWrite, L: EventListener> MarkedPty<T, L> {
     #[cfg(unix)]
     fn read_marked(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let mut reader = Tapped {
+        let mut widened = Widened {
             inner: self.pty.reader(),
+            widener: &mut self.widener,
+        };
+        let mut reader = Tapped {
+            inner: &mut widened,
             tap: &mut self.tap,
         };
         let Some(wake) = self.wake.as_mut() else {
@@ -889,8 +916,12 @@ impl<T: EventedReadWrite, L: EventListener> MarkedPty<T, L> {
 
     #[cfg(windows)]
     fn read_marked(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let mut reader = Tapped {
+        let mut widened = Widened {
             inner: self.pty.reader(),
+            widener: &mut self.widener,
+        };
+        let mut reader = Tapped {
+            inner: &mut widened,
             tap: &mut self.tap,
         };
         let Some(wake) = self.wake.as_ref() else {

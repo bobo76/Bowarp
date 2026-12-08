@@ -134,6 +134,34 @@ fn repeated_progress_reports_are_forwarded() {
     );
 }
 
+#[test]
+fn an_emoji_widened_by_a_variation_selector_takes_two_columns() {
+    let term = Harness::new(10, 3).term;
+    let mut widener = EmojiWidener::new();
+    let mut source: &[u8] = "\u{2699}\u{FE0F}|\r\n123456789\u{2699}\u{FE0F}|".as_bytes();
+    let mut parser = Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new();
+    let mut buf = [0u8; 9];
+    loop {
+        let count = Widened {
+            inner: &mut source,
+            widener: &mut widener,
+        }
+        .read(&mut buf)
+        .unwrap();
+        if count == 0 {
+            break;
+        }
+        parser.advance(&mut *term.lock(), &buf[..count]);
+    }
+    let term = term.lock();
+    let grid = term.grid();
+    assert_eq!(grid[Line(0)][Column(2)].c, '|');
+    // At the last column the space wraps, and the next character lands where a wide emoji
+    // moved to the next line would leave it.
+    assert_eq!(grid[Line(1)][Column(9)].c, '\u{2699}');
+    assert_eq!(grid[Line(2)][Column(1)].c, '|');
+}
+
 /// Enter on `command`: the shell moves to a new line and sends the C mark.
 fn executed(command: &str) -> String {
     let hex: String = command.bytes().map(|byte| format!("{byte:02x}")).collect();

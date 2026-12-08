@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.95"
-version = "0.4.14"
+version = "0.4.15"
 repository = "https://github.com/bobo76/Bowarp"
 publish = false
 
@@ -25,6 +25,7 @@ libc = "0.2"
 notify = "9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-width = "0.2"
 agent-status = { path = "crates/agent-status" }
 agentws-remote = { path = "crates/remote" }
 term-core = { path = "crates/term-core" }

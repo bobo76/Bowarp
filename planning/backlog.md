@@ -23,6 +23,40 @@ user would notice; the details after it are for whoever builds it. The target is
     `configured_spec`, `launcher.rs`); saved and duplicated tabs keep their spec. Check the
     history shell key still reads `-d <distro>` with the extra args (`history_shells.rs`).
   - Add it to docs/features.md and CHANGELOG.md when built.
+- **Put commands run in the current folder first in the command history** (today the history
+  popup and the inline suggestion go by recency only, the folder is just shown). The popup
+  (`CommandHistory::matching`) lists the tab's shell's commands containing the typed text,
+  newest next to the prompt; the inline suggestion (`CommandHistory::suggestion`) takes the
+  newest command of that shell starting with it. Both ignore `HistoryEntry::dir`. Rank the
+  matches run in the tab's current folder (OSC 133 / process folder) before the others, newest
+  first within each group, in both; decide when building whether a subfolder counts, how the
+  popup marks the boundary, and whether "All" ranks the same way. Pure ranking in
+  `workspace-model` `history.rs`, unit-tested (same folder, other folder, no folder known).
+- **Show scroll bars on the Git page's diff, so long lines can be read** (today the end of a
+  line wider than the pane can't be reached with a mouse wheel and nothing shows it is cut).
+  The list (`diff_view::render_diff_list`) is already as wide as its widest row
+  (`with_width_from_item`, `Unconstrained`) and tracks `diff_scroll`, but has no
+  scroll bar on either axis. Add a horizontal scroll bar (and a vertical one) on the
+  `UniformListScrollHandle` (e.g. gpui-kit's `Scrollbar`); Shift+wheel and a trackpad scroll
+  sideways too (check they do today). The hunk headers, the selection bar and the gutters
+  (line numbers, marker) stay put or scroll with the text: decide when building (VS Code
+  scrolls them all).
+- **Show `.feature` files as a readable Gherkin page in the file viewer** (today plain text),
+  like the rendered Markdown view, with the Rendered/Source toggle keeping the raw text.
+  - Parser in `workspace-model` (pure, unit-tested; line-based): Feature with its description,
+    Rule, Background, Scenario and Scenario Outline with their tags, steps (Given / When /
+    Then / And / But / `*`), step tables, doc strings, Examples tables and comments;
+    `# language:` headers for other spoken languages' keywords, or plain text when unknown.
+  - `ViewKind::Gherkin` for `.feature` in `file_viewer.rs`, parsed off the UI thread: a
+    Feature header, then a card per Background / Scenario (collapsible) with tags as chips,
+    step keywords in bold, tables as aligned tables and doc strings as code blocks.
+  - Ctrl+F search on the page, like the rendered Markdown view (`file_viewer/search.rs`).
+  - Add it to docs/features.md and README.md when built.
+- **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
+  Move to trash), today it stays open on a file that no longer exists. Also when a deleted
+  folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer
+  without the unsaved-edit confirmation (the file is gone; say so if it had unsaved edits) and
+  return focus to the terminal.
 - **Add OpenAI Codex CLI as a third agent**, with the same status (Working / Waiting / Ready for
   review) as Claude Code and Copilot CLI (the other agents are under "More agents" below).
   Found on `PATH` with the id `codex`, an icon and a `+` menu entry, a launch arguments
@@ -229,6 +263,11 @@ limitations in [docs/remote.md](../docs/remote.md). In order:
 
 On the Git page.
 
+- **Sort the Git page's repository list by name** (today in the order of the tabs' folders, the
+  selected tab's first, `git::repos_of`). Case-insensitive by `RepoEntry::name`, then by root
+  path for same-named repositories (worktrees); the shown repository is still chosen by
+  `choose_repo` (selected tab's, else the shown one), not by position. Update
+  `lists_each_repository_once_selected_first`.
 - **Let the user discard part of a file's changes**, a hunk or the selected lines (today only
   a whole file), from the diff's unstaged side, with a confirmation naming what is lost, like
   discarding a file.
@@ -238,7 +277,23 @@ On the Git page.
   stashing or discarding; conflicts, remote tracking; refresh every tab in the repository
   afterwards.
 - **Let the `+N` in a tab's hover card open the Git page on its repository.**
-- **Improve the diff**: syntax colors (the file viewer's tree-sitter highlighting could provide
-  them), the changed words highlighted inside changed lines, and a side-by-side view.
+- **Color the diff's code like the editor does** (syntax colors, as VS Code's diff; today
+  plain text on the added/removed tint), and add Java to the highlighted languages.
+  - Highlight whole files, not diff lines one by one (so Javadoc, block comments and `"""`
+    text blocks color right): in `read_file_diff` (already off the UI thread) read the old and
+    new versions of the file (HEAD or index blob, index or working file, per `DiffSide`),
+    run gpui-component's `SyntaxHighlighter` (`update` then `styles`) once on each, language
+    from `file_view::editor_language`; plain text for unknown languages and very large files.
+  - Pure mapping in `workspace-model` (unit-tested): split the styles per line, shift them for
+    the tab expansion of `display_text(TAB_WIDTH)`, attach them to each `DiffLine` by its old
+    (removed, context) or new (added) line number.
+  - `diff_view::line_text`: merge the syntax colors with the changed-text backgrounds into
+    sorted, non-overlapping ranges (split where they overlap, each part keeps both).
+  - Re-highlight on a theme change (light/dark), like the changed-text setting is followed;
+    check the colors stay readable on the added/removed tints.
+  - Enable gpui-kit's `tree-sitter-java` feature (about 0.5 MB on the exe; its highlight query
+    is compiled only when a Java file is shown), which also colors Java in the file viewer.
+  - Update docs/features.md, README.md and CHANGELOG.md when built.
+- **Add a side-by-side view to the diff.**
 - **Add smaller Git page actions**: stash, amend, line staging of untracked files (intent-to-add),
   cancelling a long commit hook.
