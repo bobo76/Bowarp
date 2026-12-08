@@ -50,7 +50,7 @@ trash = { version = "5.3", default-features = false, features = [
     "coinit_apartmentthreaded",
     "freedesktop",
 ] }
-unicode-width = "0.2"
+unicode-width.workspace = true
 workspace-model.workspace = true
 
 [dev-dependencies]

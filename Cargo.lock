@@ -8694,6 +8694,7 @@ version = "0.4.14"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-width",
 ]
 
 [[package]]

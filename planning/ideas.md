@@ -3,6 +3,16 @@
 Not committed to; not in [docs/features.md](../docs/features.md) until picked, then moved to
 [planning/backlog.md](backlog.md).
 
+- Variation-selector emoji as real wide characters: today `EmojiWidener` (workspace-model)
+  adds a space after a one-column character that U+FE0F widens (`⚙️`), before the terminal
+  parses the output, because `alacritty_terminal` keeps such a character one column wide (its
+  `Term::input` sizes each char alone with `unicode-width` and pushes U+FE0F as a zero-width
+  extra; 0.26.0 is the newest release). The proper fix: patch `alacritty_terminal` 0.26.0
+  (vendored, `[patch.crates-io]`, re-applied on every bump) so that U+FE0F after such a
+  character turns its cell into a `WIDE_CHAR` with a `WIDE_CHAR_SPACER` after it, moving it
+  to the next line first when it sits in the last column, as for any wide character. Local
+  and remote tabs share `Term`, so both get it; then remove `EmojiWidener`. It lifts the
+  limitations listed in docs/known-limitations.md (copied text, last-column position).
 - Named workspaces (the single window's tabs are already restored): save and open named
   workspaces, offer to relaunch their tabs; restored tabs clearly marked "not running".
   - Entry point: "Save as new config" in the tab context menu

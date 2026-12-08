@@ -21,6 +21,9 @@ omitted unless they affect how the app is used.
   path, so it reopens in the right project; a folder name that isn't valid Unicode no longer
   stops the app from starting.
 - Terminal search: the highlighted match stays on the same text while output scrolls.
+- Terminal: an emoji written with a variation selector (`⚙️`, `☀️`, `❤️`) takes two columns, as
+  the program expects: Claude Code tables with one no longer shift their borders or leave stray
+  `│` characters behind.
 - Terminal: switching tabs by key while holding a mouse button in a program that tracks the
   mouse no longer leaves the button held when you come back.
 - Tab cards: a reftable repository's branch no longer shows as ".invalid".

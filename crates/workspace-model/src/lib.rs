@@ -6,7 +6,7 @@
 //! which icon each new-tab launcher shows, the file explorer's tree, how the file viewer shows
 //! a file and how wide it is, the links in terminal output and documents, the
 //! shell commands run in the app (history), the shell integration marks (OSC 133) in a shell's
-//! output, the progress reports (OSC 9;4) in a program's output, how a running command is
+//! output, the emoji a variation selector widens in it, the progress reports (OSC 9;4) in a program's output, how a running command is
 //! labeled and badged, which tabs closing would interrupt, which clipboard writes wait for the
 //! user, how far the mouse wheel scrolls, the performance readout's figures,
 //! the About dialog's version line, how box-drawing and block characters are drawn, the
@@ -26,6 +26,7 @@ mod close_warning;
 mod command_palette;
 mod conversation;
 mod diff_colors;
+mod emoji_width;
 mod exit_status;
 mod file_pane_features;
 pub mod file_tree;
@@ -90,6 +91,7 @@ pub use command_palette::{
 };
 pub use conversation::Conversation;
 pub use diff_colors::{DiffColors, RgbaColor};
+pub use emoji_width::EmojiWidener;
 pub use exit_status::{contrast_ratio, exit_failed, exit_label};
 pub use file_pane_features::{
     FileLinkAction, FilePaneFeatures, PaneChange, PaneEntry, pane_change,

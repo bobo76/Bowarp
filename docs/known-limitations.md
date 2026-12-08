@@ -28,6 +28,13 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   single-line paste outside bracketed paste can still hold control bytes (ESC sequences such as
   keypad Enter, or a control key the shell binds to accept-line) that run it, without a
   question.
+
+- An emoji a variation selector widens (`⚙️`, `☀️`) is kept one cell wide by the terminal, with
+  a space added after it so what follows lands where the program expects; copying it copies
+  that space too, and at the end of a line the emoji stays in the last column while a program
+  expects it on the next line (what follows lands right either way). A selector after an escape
+  sequence (a color change between the character and U+FE0F) is not widened. The proper fix
+  is in planning/ideas.md.
 - The terminal's right-click menu offers Open link / Copy link for a path only when the file
   lookup answers within 300 ms (a slow network mount opens the menu without them). Copy link
   copies a file link's resolved path, not the text as printed (`:42` is dropped). Clear
