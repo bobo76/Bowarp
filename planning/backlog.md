@@ -11,18 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Open WSL tabs in the Linux home folder, not the Windows folder** (today a WSL tab opens in
-  `/mnt/c/...`: `wsl.exe -d <distro>` turns the tab's Windows working directory into its
-  mounted path). Setting "WSL tabs start in" (Terminal page dropdown, saved in the settings
-  file): "Home, unless the folder is in the distro" (default), "Home" or "Current folder".
-  - Pure function in `workspace-model` (next to `file_tree::wsl_path`), taking the setting
-    and the cwd: `--cd ~` for a Windows drive or network path, nothing for a path inside a
-    distro (`\\wsl$\...`, `\\wsl.localhost\...`) or no cwd; "Home" always adds it, "Current
-    folder" never. Unit-tested on Linux (`windows: bool` style).
-  - Applied when a `wsl:*` launcher builds its spec (`Launcher::spec` /
-    `configured_spec`, `launcher.rs`); saved and duplicated tabs keep their spec. Check the
-    history shell key still reads `-d <distro>` with the extra args (`history_shells.rs`).
-  - Add it to docs/features.md and CHANGELOG.md when built.
 - **Put commands run in the current folder first in the command history** (today the history
   popup and the inline suggestion go by recency only, the folder is just shown). The popup
   (`CommandHistory::matching`) lists the tab's shell's commands containing the typed text,

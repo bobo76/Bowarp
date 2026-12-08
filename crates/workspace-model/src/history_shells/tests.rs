@@ -37,6 +37,15 @@ fn shell_keys_from_program_and_args() {
         key(r"C:\Windows\System32\wsl.exe", &["-d", "Ubuntu"], true),
         "wsl:Ubuntu"
     );
+    // Started in the Linux home folder.
+    assert_eq!(
+        key(
+            r"C:\Windows\System32\wsl.exe",
+            &["-d", "Ubuntu", "--cd", "~"],
+            true
+        ),
+        "wsl:Ubuntu"
+    );
     assert_eq!(
         key("wsl", &["--distribution", "Debian"], true),
         "wsl:Debian"

@@ -7,12 +7,57 @@ mod unix;
 #[test]
 fn wsl_launch_is_named_after_its_distro() {
     let launcher = wsl_launcher(Path::new("wsl.exe"), "Ubuntu");
-    let spec = launcher.spec(None).unwrap();
+    let spec = launcher.spec(None, WslStart::CurrentFolder).unwrap();
     assert_eq!(spec.args, ["-d", "Ubuntu"]);
     assert_eq!(default_name(&spec), "Ubuntu");
     assert_eq!(launcher.icon, LauncherIcon::Ubuntu);
     let vpnkit = wsl_launcher(Path::new("wsl.exe"), "wsl-vpnkit");
     assert_eq!(vpnkit.icon, LauncherIcon::Linux);
+}
+
+#[test]
+fn wsl_launches_start_where_the_setting_says() {
+    let ubuntu = wsl_launcher(Path::new("wsl.exe"), "Ubuntu");
+    let args = |cwd: &str, start| {
+        let spec = ubuntu.spec(Some(cwd.into()), start).unwrap();
+        assert_eq!(spec.cwd.as_deref(), Some(Path::new(cwd)));
+        spec.args
+    };
+    let default = WslStart::default();
+    assert_eq!(args(r"C:\Users\me", default), ["-d", "Ubuntu", "--cd", "~"]);
+    assert_eq!(args(r"\\wsl$\Ubuntu\home\me", default), ["-d", "Ubuntu"]);
+    assert_eq!(
+        args(r"\\wsl$\Ubuntu\home\me", WslStart::Home),
+        ["-d", "Ubuntu", "--cd", "~"]
+    );
+    assert_eq!(
+        args(r"C:\Users\me", WslStart::CurrentFolder),
+        ["-d", "Ubuntu"]
+    );
+    // The setting reaches new launches through `configured_spec`.
+    let settings = Settings {
+        wsl_start_folder: WslStart::CurrentFolder,
+        ..Settings::default()
+    };
+    let spec = ubuntu.configured_spec(Some(r"C:\x".into()), &settings);
+    assert_eq!(spec.unwrap().unwrap().args, ["-d", "Ubuntu"]);
+    // Other shells get nothing.
+    let git_bash = git_bash_launcher(PathBuf::from(r"C:\Git\bin\bash.exe"));
+    let spec = git_bash.spec(Some(r"C:\x".into()), WslStart::Home).unwrap();
+    assert_eq!(spec.args, GIT_BASH_ARGS);
+}
+
+#[test]
+fn reopened_wsl_tabs_open_in_their_distro_folder() {
+    let ubuntu = wsl_launcher(Path::new("wsl.exe"), "Ubuntu");
+    let mut spec = ubuntu.spec(Some(r"C:\x".into()), WslStart::Home).unwrap();
+    spec.cwd = Some(r"\\wsl.localhost\Ubuntu\home\me\project".into());
+    reopen_in_folder(&mut spec);
+    assert_eq!(spec.args, ["-d", "Ubuntu"]);
+    // Back in a Windows folder it stays in the home folder.
+    let mut spec = ubuntu.spec(Some(r"C:\x".into()), WslStart::Home).unwrap();
+    reopen_in_folder(&mut spec);
+    assert_eq!(spec.args, ["-d", "Ubuntu", "--cd", "~"]);
 }
 
 #[test]
@@ -158,14 +203,24 @@ fn history_shell_key_prefers_the_matching_launcher() {
     let launchers = [git_bash.clone(), ubuntu.clone()];
     let none = || None;
     let key = |spec: &LaunchSpec| shell_key_with(&launchers, spec, none, true);
-    assert_eq!(key(&git_bash.spec(None).unwrap()), "git-bash");
-    assert_eq!(key(&ubuntu.spec(None).unwrap()), "wsl:Ubuntu");
+    assert_eq!(
+        key(&git_bash.spec(None, WslStart::default()).unwrap()),
+        "git-bash"
+    );
+    assert_eq!(
+        key(&ubuntu.spec(None, WslStart::default()).unwrap()),
+        "wsl:Ubuntu"
+    );
+    // Started in the home folder (`--cd ~`), it records under the same key.
+    let home = ubuntu.spec(Some(r"C:\x".into()), WslStart::Home).unwrap();
+    assert_eq!(home.args, ["-d", "Ubuntu", "--cd", "~"]);
+    assert_eq!(key(&home), "wsl:Ubuntu");
     // The same bash without Git Bash's arguments is not that launcher: no `Git` folder here.
-    let mut plain = git_bash.spec(None).unwrap();
+    let mut plain = git_bash.spec(None, WslStart::default()).unwrap();
     plain.args.clear();
     assert_eq!(key(&plain), "bash");
     // A restored tab whose distro is no longer listed.
-    let mut debian = ubuntu.spec(None).unwrap();
+    let mut debian = ubuntu.spec(None, WslStart::default()).unwrap();
     debian.args = vec!["-d".into(), "Debian".into()];
     assert_eq!(key(&debian), "wsl:Debian");
     // No program: the default shell, by the same rules.

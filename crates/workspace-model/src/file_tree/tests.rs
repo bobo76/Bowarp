@@ -386,6 +386,74 @@ fn wsl_paths_use_the_distro_form() {
 }
 
 #[test]
+fn wsl_tabs_start_home_unless_the_folder_is_in_their_distro() {
+    let args = |start, cwd: Option<&str>, extra: &[&str]| {
+        let mut launch: Vec<String> = vec!["-d".into(), "Ubuntu".into()];
+        launch.extend(extra.iter().map(|&arg| arg.into()));
+        wsl_start_args(start, "Ubuntu", cwd.map(Path::new), &launch)
+    };
+    let default = WslStart::default();
+    assert_eq!(default, WslStart::HomeUnlessInDistro);
+    for windows_folder in [r"C:\Users\me", r"\\?\D:\work", r"\\server\share\x"] {
+        assert_eq!(args(default, Some(windows_folder), &[]), WSL_HOME_ARGS);
+    }
+    for distro_folder in [
+        r"\\wsl$\Ubuntu\home\me",
+        r"\\wsl.localhost\ubuntu",
+        r"\\?\UNC\WSL.LOCALHOST\Ubuntu\etc",
+    ] {
+        assert!(args(default, Some(distro_folder), &[]).is_empty());
+        assert_eq!(
+            args(WslStart::Home, Some(distro_folder), &[]),
+            WSL_HOME_ARGS
+        );
+    }
+    // Another distro's folder isn't this one's.
+    assert_eq!(
+        args(default, Some(r"\\wsl$\Debian\home"), &[]),
+        WSL_HOME_ARGS
+    );
+    // No folder: wsl.exe would start in the app's own one.
+    assert_eq!(args(default, None, &[]), WSL_HOME_ARGS);
+    assert!(args(WslStart::CurrentFolder, Some(r"C:\Users"), &[]).is_empty());
+    assert!(args(WslStart::CurrentFolder, None, &[]).is_empty());
+    // Arguments that already pick a folder win.
+    assert!(args(WslStart::Home, Some(r"C:\x"), &["--cd", "/tmp"]).is_empty());
+    assert!(args(WslStart::Home, Some(r"C:\x"), &["~"]).is_empty());
+}
+
+#[test]
+fn reopened_wsl_tabs_drop_the_home_folder_for_a_folder_in_their_distro() {
+    let args: Vec<String> = ["-d", "Ubuntu", "--cd", "~"].map(String::from).into();
+    let reopened = |folder: Option<&str>| reopened_wsl_args(&args, "Ubuntu", folder.map(Path::new));
+    let in_distro = Some(r"\\wsl.localhost\Ubuntu\home\me\project");
+    assert_eq!(reopened(in_distro), ["-d", "Ubuntu"]);
+    assert_eq!(reopened(Some(r"C:\Users\me")), args);
+    assert_eq!(reopened(Some(r"\\wsl$\Debian\home")), args);
+    assert_eq!(reopened(None), args);
+    // Arguments the launch didn't add are kept.
+    let plain: Vec<String> = ["-d", "Ubuntu"].map(String::from).into();
+    let folder = in_distro.map(Path::new);
+    assert_eq!(reopened_wsl_args(&plain, "Ubuntu", folder), plain);
+    let own: Vec<String> = ["~"].map(String::from).into();
+    assert_eq!(reopened_wsl_args(&own, "Ubuntu", folder), own);
+}
+
+#[test]
+fn wsl_start_round_trips_by_name() {
+    for start in [
+        WslStart::HomeUnlessInDistro,
+        WslStart::Home,
+        WslStart::CurrentFolder,
+    ] {
+        assert_eq!(WslStart::from_name(start.as_str()), Some(start));
+        let json = serde_json::to_string(&start).unwrap();
+        assert_eq!(json, format!("\"{}\"", start.as_str()));
+    }
+    assert_eq!(WslStart::from_name("linux"), None);
+}
+
+#[test]
 fn cd_commands_follow_the_shell() {
     let folder = Path::new("/r/my dir");
     assert_eq!(

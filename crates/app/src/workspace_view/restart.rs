@@ -7,7 +7,7 @@ use gpui_kit::{App, Context, Window};
 use term_core::LaunchSpec;
 
 use super::WorkspaceView;
-use crate::launcher::launch_name;
+use crate::launcher::{self, launch_name};
 
 impl WorkspaceView {
     /// Whether tab `tab_id`'s program exited and it can start again.
@@ -59,6 +59,7 @@ impl WorkspaceView {
         let tab = &self.tabs[index];
         let mut spec = tab.spec.clone();
         spec.cwd = tab.view.read(cx).current_folder().or(spec.cwd);
+        launcher::reopen_in_folder(&mut spec);
         spec
     }
 }

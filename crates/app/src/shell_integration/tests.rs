@@ -90,6 +90,12 @@ fn wsl_gets_the_script_for_a_distro_or_the_default_one() {
     assert_eq!(shell(&wsl(&[])), Some(Shell::Wsl));
     assert_eq!(shell(&wsl(&["-e", "top"])), None);
     assert_eq!(shell(&wsl(&["-d", "Ubuntu", "-e", "top"])), None);
+    // Started in the Linux home folder.
+    let home = wsl(&["-d", "Ubuntu", "--cd", "~"]);
+    assert_eq!(shell(&home), Some(Shell::Wsl));
+    assert_eq!(shell(&wsl(&["--cd", "~"])), Some(Shell::Wsl));
+    assert_eq!(shell(&wsl(&["--cd", "/tmp"])), None);
+    assert_eq!(shell(&wsl(&["-d", "Ubuntu", "--cd"])), None);
 }
 
 #[test]

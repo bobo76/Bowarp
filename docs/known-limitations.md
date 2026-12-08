@@ -126,6 +126,10 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 - With no tab open (the empty state), the file explorer is hidden and can't be used to pick a
   folder first; the next tab starts in the last closed tab's folder, which is kept in memory
   only: after a restart with no tab saved, the first tab starts in the app's working folder.
+- A WSL tab started in the Linux home folder whose shell reports no folder (a login shell
+  other than bash) is restored, restarted or duplicated in the home folder, not in the folder
+  it was in; one that was back in a Windows folder (`/mnt/c/...`) also reopens in the home
+  folder.
 - An agent running in place in a shell tab: WSL tabs get the hook variables but don't pass them
   into the distro (no `WSLENV` entry), and cmd tabs can't print the mark. The agent's title is
   put back to the shell's when the `D` mark is read, so a title the agent sets in its very last

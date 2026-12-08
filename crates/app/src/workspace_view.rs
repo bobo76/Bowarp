@@ -975,7 +975,7 @@ impl WorkspaceView {
         }
         let shell = launcher::default_shell(&self.launchers, settings.default_shell())?;
         // The child is gone: the last folder it reported, else the one it started in.
-        shell.spec(view.current_folder())
+        shell.spec(view.current_folder(), settings.wsl_start_folder)
     }
 
     fn replace_tab_session(
@@ -1409,14 +1409,14 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(shell) =
-            launcher::default_shell(&self.launchers, settings_file::settings(cx).default_shell())
-                .cloned()
+        let settings = settings_file::settings(cx);
+        let Some(spec) = launcher::default_shell(&self.launchers, settings.default_shell())
+            .map(|shell| shell.spec(folder, settings.wsl_start_folder))
         else {
             window.push_notification(Notification::error("No shell found"), cx);
             return;
         };
-        if let Some(spec) = shell.spec(folder) {
+        if let Some(spec) = spec {
             self.open_tab_or_notify(spec, window, cx);
         }
     }
@@ -1437,6 +1437,7 @@ impl WorkspaceView {
         } else {
             self.tab_folder(index, cx)
         };
+        launcher::reopen_in_folder(&mut spec);
         self.open_tab_in_or_notify(spec, NewTabPlace::After(id), window, cx);
     }
 

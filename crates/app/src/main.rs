@@ -270,18 +270,12 @@ fn open_workspace_window(startup: WorkspaceStartup, cx: &mut App) {
         )),
         ..TitleBar::window_options()
     };
-    let shell_setting = settings_file::settings(cx)
-        .default_shell()
-        .map(str::to_owned);
+    let settings = settings_file::settings(cx).clone();
     let requested = startup.requested.map(|requested| {
         requested.map(|spec| {
             // A remote shell is the server's default one.
             if spec.kind == SessionKind::Shell && spec.program.is_none() && spec.host.is_none() {
-                return launcher::startup_shell(
-                    &startup.launchers,
-                    shell_setting.as_deref(),
-                    spec.cwd,
-                );
+                return launcher::startup_shell(&startup.launchers, &settings, spec.cwd);
             }
             spec
         })
@@ -291,7 +285,7 @@ fn open_workspace_window(startup: WorkspaceStartup, cx: &mut App) {
         requested,
         default_shell: launcher::startup_shell(
             &startup.launchers,
-            shell_setting.as_deref(),
+            &settings,
             std::env::current_dir().ok(),
         ),
     };
