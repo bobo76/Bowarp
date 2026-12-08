@@ -41,6 +41,12 @@ impl HistoryEntry {
         self.command == command && scope.covers(self.shell.as_deref())
     }
 
+    /// Whether its kept (latest) use ran in `folder` (see [`same_folder`]).
+    fn ran_in(&self, folder: &str) -> bool {
+        let dir = self.dir.as_deref().and_then(Path::to_str);
+        dir.is_some_and(|dir| same_folder(dir, folder))
+    }
+
     pub fn new(command: impl Into<String>, dir: Option<PathBuf>, time: u64) -> Self {
         Self {
             command: command.into(),
@@ -74,6 +80,74 @@ impl HistoryScope {
             Self::Shell(key) => shell == Some(key.as_str()),
         }
     }
+}
+
+/// A history list: the matching entries, oldest first, with the ones run in the tab's folder
+/// last (nearest the prompt), each group oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryMatches<'a> {
+    pub entries: Vec<&'a HistoryEntry>,
+    /// How many of the last entries ran in the tab's folder; 0 when that folder is not known.
+    pub here: usize,
+}
+
+impl<'a> HistoryMatches<'a> {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&'a HistoryEntry> {
+        self.entries.get(index).copied()
+    }
+
+    /// The index of the oldest entry run in the tab's folder, when entries run elsewhere come
+    /// before it: where the popup draws the rule between the two groups.
+    pub fn boundary(&self) -> Option<usize> {
+        (self.here > 0 && self.here < self.len()).then(|| self.len() - self.here)
+    }
+
+    /// The row drawing the rule, when it is below `first_visible` (the header's border is
+    /// already above the top visible row).
+    pub fn rule_row(&self, first_visible: usize) -> Option<usize> {
+        self.boundary().filter(|&boundary| boundary > first_visible)
+    }
+}
+
+/// Whether `a` and `b` name the same folder, comparing their text only (no disk access):
+/// a trailing separator is ignored, and so are case and `/` versus `\` when both are
+/// Windows paths (a drive letter or a `\\` UNC prefix, `\\wsl.localhost\...` included).
+/// A subfolder is a different folder.
+fn same_folder(a: &str, b: &str) -> bool {
+    let windows = is_windows_path(a) && is_windows_path(b);
+    let (a, b) = (trim_separators(a, windows), trim_separators(b, windows));
+    if !windows {
+        return a == b;
+    }
+    // Per entry and frame while the popup is open: compared char by char, no allocation.
+    windows_chars(a).eq(windows_chars(b))
+}
+
+/// `path`'s chars as Windows compares them: `/` as `\`, case folded.
+fn windows_chars(path: &str) -> impl Iterator<Item = char> + '_ {
+    path.chars()
+        .map(|c| if c == '/' { '\\' } else { c })
+        .flat_map(char::to_lowercase)
+}
+
+/// Whether `path` is written the Windows way: a drive letter (`C:`) or a UNC `\\` prefix.
+fn is_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    drive || path.starts_with("\\\\")
+}
+
+/// `path` without its trailing separators (`\` too for a Windows path).
+fn trim_separators(path: &str, windows: bool) -> &str {
+    path.trim_end_matches(|c| c == '/' || (windows && c == '\\'))
 }
 
 /// Whether `command` belongs in the history: not blank, a single line without control
@@ -234,27 +308,42 @@ impl CommandHistory {
     }
 
     /// What the most recent command run in `shell` (a launcher id) starting with `typed` adds
-    /// to it, for the inline suggestion. Case-sensitive, since accepting it types the rest after
-    /// what is there. `None` for an empty `typed` or when no longer command starts with it.
-    pub fn suggestion(&self, typed: &str, shell: &str) -> Option<&str> {
+    /// to it, for the inline suggestion: the newest one run in `folder` (the tab's, when
+    /// known), else the newest from anywhere. Case-sensitive, since accepting it types the rest
+    /// after what is there. `None` for an empty `typed` or when no longer command starts with
+    /// it.
+    pub fn suggestion(&self, typed: &str, shell: &str, folder: Option<&Path>) -> Option<&str> {
         if typed.is_empty() {
             return None;
         }
-        self.entries.iter().rev().find_map(|entry| {
-            if entry.shell.as_deref() != Some(shell) {
-                return None;
+        let folder = folder.and_then(Path::to_str);
+        let mut newest = None;
+        for entry in self.entries.iter().rev() {
+            let Some(rest) = completion(entry, typed, shell) else {
+                continue;
+            };
+            if folder.is_none_or(|folder| entry.ran_in(folder)) {
+                return Some(rest);
             }
-            entry
-                .command
-                .strip_prefix(typed)
-                .filter(|rest| !rest.is_empty())
-        })
+            newest.get_or_insert(rest);
+        }
+        newest
     }
 
-    /// The entries of `scope` containing `query` (ignoring case), oldest first; all of them
-    /// for a blank query. Under "All" a command run in several shells is listed once, at its
-    /// newest use.
-    pub fn matching(&self, query: &str, scope: &HistoryScope) -> Vec<&HistoryEntry> {
+    /// The entries of `scope` containing `query` (ignoring case), all of them for a blank
+    /// query, with the ones run in `folder` (the tab's, when known) last. Under "All" a command
+    /// run in several shells is listed once, at its newest use, which decides its group.
+    pub fn matching(
+        &self,
+        query: &str,
+        scope: &HistoryScope,
+        folder: Option<&Path>,
+    ) -> HistoryMatches<'_> {
+        by_folder(self.found(query, scope), folder.and_then(Path::to_str))
+    }
+
+    /// The entries of `scope` containing `query`, oldest first, once per command under "All".
+    fn found(&self, query: &str, scope: &HistoryScope) -> Vec<&HistoryEntry> {
         let query = query.trim();
         // Called on every frame while the popup is open: no allocation per entry for the usual
         // ASCII query, except "All"'s once-per-command set when several shells have commands.
@@ -433,6 +522,37 @@ pub fn remove_command(path: &Path, command: &str, scope: &HistoryScope) -> io::R
         text
     });
     compact_locked(path, &text)
+}
+
+/// What `entry`, when run in `shell`, adds to `typed`; `None` unless it is longer and starts
+/// with it.
+fn completion<'a>(entry: &'a HistoryEntry, typed: &str, shell: &str) -> Option<&'a str> {
+    if entry.shell.as_deref() != Some(shell) {
+        return None;
+    }
+    entry
+        .command
+        .strip_prefix(typed)
+        .filter(|rest| !rest.is_empty())
+}
+
+/// `found` (oldest first) split stably into the entries run elsewhere, then those run in
+/// `folder`; no split when the folder is not known.
+fn by_folder<'a>(found: Vec<&'a HistoryEntry>, folder: Option<&str>) -> HistoryMatches<'a> {
+    let Some(folder) = folder else {
+        return HistoryMatches {
+            entries: found,
+            here: 0,
+        };
+    };
+    let (here, mut entries): (Vec<_>, Vec<_>) =
+        found.into_iter().partition(|entry| entry.ran_in(folder));
+    let count = here.len();
+    entries.extend(here);
+    HistoryMatches {
+        entries,
+        here: count,
+    }
 }
 
 /// `found` (oldest first) with each command kept once, at its newest use.

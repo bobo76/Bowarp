@@ -4,6 +4,8 @@
 //! the tab's own shell; the popup's chips (Alt+letter or a click) show another shell's commands
 //! or "All".
 
+use std::path::Path;
+
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{Anchor, SharedString};
@@ -84,6 +86,8 @@ struct HistoryRow {
     command: String,
     folder: Option<String>,
     selected: bool,
+    /// The first row run in the tab's folder, below rows run elsewhere: a rule on its top edge.
+    rule_above: bool,
 }
 
 struct PopupPlacement {
@@ -225,7 +229,7 @@ impl TerminalView {
         let total = cx
             .global::<History>()
             .commands()
-            .matching(&input.text, &scope)
+            .matching(&input.text, &scope, self.history_folder())
             .len();
         let rows = self
             .popup_placement(&input)
@@ -252,7 +256,7 @@ impl TerminalView {
             PopupKey::Forget => {
                 let command = popup.selection.index(total).and_then(|index| {
                     let history = cx.global::<History>().commands();
-                    let matches = history.matching(&input.text, &scope);
+                    let matches = history.matching(&input.text, &scope, self.history_folder());
                     matches.get(index).map(|entry| entry.command.clone())
                 });
                 if let Some(command) = command {
@@ -321,7 +325,8 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let history = cx.global::<History>().commands();
-        let Some(entry) = history.matching(&input.text, scope).get(index).copied() else {
+        let matches = history.matching(&input.text, scope, self.history_folder());
+        let Some(entry) = matches.get(index) else {
             return;
         };
         // Entries hold no control characters (`workspace_model::is_recordable`).
@@ -340,8 +345,9 @@ impl TerminalView {
         true
     }
 
-    /// The rest of the newest command starting with what is typed, while the cursor is at the
-    /// end of the command line.
+    /// The rest of the newest command starting with what is typed (run in the tab's folder
+    /// first, see `CommandHistory::suggestion`), while the cursor is at the end of the command
+    /// line.
     fn suggestion(&self, cx: &App) -> Option<String> {
         if !settings_file::history_features(cx).suggestions() {
             return None;
@@ -352,7 +358,7 @@ impl TerminalView {
         }
         let history = cx.global::<History>().commands();
         history
-            .suggestion(&input.before_cursor, &self.shell_key)
+            .suggestion(&input.before_cursor, &self.shell_key, self.history_folder())
             .map(str::to_string)
     }
 
@@ -372,6 +378,16 @@ impl TerminalView {
             return None;
         }
         self.last_command.suggestion(&input.text, input.at_end)
+    }
+
+    /// The tab's folder changed: the popup order and the suggestion changed with it, so redraw
+    /// and select the bottom row again (as when the typed text changes), not the row at the
+    /// same index, which is now another command.
+    pub(crate) fn history_folder_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(popup) = &mut self.history_popup {
+            popup.selection = HistorySelection::default();
+        }
+        cx.notify();
     }
 
     /// Reconcile history state after a prompt, history or popup event, never during rendering.
@@ -403,10 +419,11 @@ impl TerminalView {
                 popup.query = Some(input.text.clone());
                 popup.selection = HistorySelection::default();
             }
+            // The tab's folder orders the matches but doesn't change how many there are.
             let total = cx
                 .global::<History>()
                 .commands()
-                .matching(&input.text, &scope)
+                .matching(&input.text, &scope, None)
                 .len();
             popup.selection.keep_in_view(total, rows);
         }
@@ -453,14 +470,22 @@ impl TerminalView {
         let chips = self.history_chips(cx);
         let scope = self.history_scope(&chips);
         let history = cx.global::<History>().commands();
-        let matches = history.matching(&input.text, &scope);
+        let matches = history.matching(&input.text, &scope, self.history_folder());
         let total = matches.len();
         // Resizing changes the visible range, not the stored navigation state.
         let selection = popup.visible_selection(&input.text, total, placement.rows);
         let selected = selection.index(total);
-        let visible = selection
-            .visible(total, placement.rows)
-            .map(|index| (index, matches[index].clone()))
+        let visible_range = selection.visible(total, placement.rows);
+        // The rule between the groups, unless the header's border is already above that row.
+        let rule_above = matches.rule_row(visible_range.start);
+        let visible = visible_range
+            .map(|index| {
+                (
+                    index,
+                    matches.entries[index].clone(),
+                    rule_above == Some(index),
+                )
+            })
             .collect();
         let empty_text = (total == 0).then(|| self.empty_history_text(&chips, &scope, cx));
         let header = HistoryHeader {
@@ -509,7 +534,7 @@ impl TerminalView {
     fn history_panel(
         &self,
         header: HistoryHeader,
-        visible: Vec<(usize, HistoryEntry)>,
+        visible: Vec<(usize, HistoryEntry, bool)>,
         selected: Option<usize>,
         width: Pixels,
         cx: &mut Context<Self>,
@@ -535,7 +560,7 @@ impl TerminalView {
             .collect();
         let rows: Vec<AnyElement> = visible
             .into_iter()
-            .map(|(index, entry)| {
+            .map(|(index, entry, rule_above)| {
                 let folder = entry
                     .dir
                     .as_deref()
@@ -546,6 +571,7 @@ impl TerminalView {
                         command: entry.command,
                         folder,
                         selected: selected == Some(index),
+                        rule_above,
                     },
                     family.clone(),
                     cx,
@@ -694,6 +720,7 @@ impl TerminalView {
             command,
             folder,
             selected,
+            rule_above,
         } = row;
         let (muted, border, active) = (theme.muted_foreground, theme.border, theme.list_active);
         div()
@@ -704,6 +731,7 @@ impl TerminalView {
             .items_center()
             .gap_2()
             .when(selected, |row| row.bg(active))
+            .when(rule_above, |row| row.border_t_1().border_color(border))
             .child(
                 Icon::new(IconName::SquareTerminal)
                     .small()
@@ -752,6 +780,12 @@ impl TerminalView {
                 }),
             )
             .into_any_element()
+    }
+
+    /// The tab's folder as last read (off the UI thread, at each prompt): the history ranks
+    /// the commands run there first. `None` for a remote tab or before any folder is known.
+    pub(crate) fn history_folder(&self) -> Option<&Path> {
+        self.location().map(|location| location.folder.as_path())
     }
 
     /// A click on a row puts its command on the prompt.

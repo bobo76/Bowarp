@@ -897,3 +897,104 @@ fn long_file_names_leave_the_row_buttons_in_reach(cx: &mut gpui_kit::TestAppCont
         }
     }
 }
+
+#[gpui::test]
+fn the_diff_scroll_bars_scroll_a_long_file_both_ways(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::Root;
+    use gpui_kit::{
+        AppContext, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent,
+        VisualTestContext, point, size,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let Some(folder) = temp_repo("scrollbars") else {
+        eprintln!("git not available, skipping");
+        return;
+    };
+    let lines = |long: &str| {
+        (0..200)
+            .map(|n| format!("line {n}{long}\n"))
+            .collect::<String>()
+    };
+    std::fs::write(folder.join("long.txt"), lines("")).unwrap();
+    run_git(&folder, &["add", "."]);
+    run_git(&folder, &["commit", "-q", "-m", "first"]);
+    std::fs::write(folder.join("long.txt"), lines(&" wide".repeat(400))).unwrap();
+    std::fs::write(folder.join("note.txt"), "hello\nworld\n").unwrap();
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::settings_file::init_in_memory(cx);
+    });
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let window = cx.add_window(move |window, cx| {
+        let page = cx.new(|cx| GitPage::new(window, cx));
+        *capture.borrow_mut() = Some(page.clone());
+        Root::new(page, window, cx)
+    });
+    let page = captured.borrow().clone().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(size(px(1000.), px(600.)));
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.show(vec![folder.clone()], None, window, cx);
+            page.select((DiffSide::Unstaged, "long.txt".into()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let scroll = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|_, cx| {
+            let state = page.read(cx).diff_scroll.0.borrow();
+            let handle = &state.base_handle;
+            (handle.offset(), handle.max_offset(), handle.bounds())
+        })
+    };
+    let (offset, max, list) = scroll(&mut cx);
+    assert_eq!(offset, point(px(0.), px(0.)));
+    assert!(max.x > px(0.) && max.y > px(0.), "{max:?}");
+    let no_modifiers = Modifiers::default();
+    let drag = |cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>| {
+        cx.simulate_mouse_move(from, None, no_modifiers);
+        cx.simulate_mouse_down(from, MouseButton::Left, no_modifiers);
+        cx.simulate_mouse_move(from + by, MouseButton::Left, no_modifiers);
+        cx.simulate_mouse_up(from + by, MouseButton::Left, no_modifiers);
+    };
+
+    // 1. The bottom bar's thumb, at the left, drags the rows sideways; the right bar's thumb,
+    // at the top, drags them up.
+    let bottom_thumb = point(list.left() + px(20.), list.bottom() - px(8.));
+    drag(&mut cx, bottom_thumb, point(px(100.), px(0.)));
+    let (offset, _, _) = scroll(&mut cx);
+    assert!(offset.x < px(0.) && offset.y == px(0.), "{offset:?}");
+    let right_thumb = point(list.right() - px(8.), list.top() + px(20.));
+    drag(&mut cx, right_thumb, point(px(0.), px(100.)));
+    let (dragged, _, _) = scroll(&mut cx);
+    assert!(dragged.y < px(0.) && dragged.x == offset.x, "{dragged:?}");
+    // The bars took the presses: the changed lines under them aren't selected.
+    assert!(cx.update(|_, cx| page.read(cx).lines.selected().is_empty()));
+
+    // 2. A sideways wheel or trackpad scroll (as the platform sends Shift+wheel) scrolls back.
+    cx.simulate_event(ScrollEvent {
+        position: list.center(),
+        delta: ScrollDelta::Lines(point(3., 0.)),
+        ..ScrollEvent::default()
+    });
+    let (wheeled, _, _) = scroll(&mut cx);
+    assert!(
+        wheeled.x > dragged.x && wheeled.y == dragged.y,
+        "{wheeled:?}"
+    );
+
+    // 3. Another file starts at the top-left corner.
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.select((DiffSide::Unstaged, "note.txt".into()), window, cx)
+        });
+    });
+    cx.run_until_parked();
+    let (offset, _, _) = scroll(&mut cx);
+    assert_eq!(offset, point(px(0.), px(0.)));
+}

@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Git page: the diff shows scroll bars when it is taller or wider than the pane, so the end of a
+  long line can be reached; Shift+wheel and trackpads scroll it sideways.
+- Command history: commands last run in the tab's current folder come first, both in the inline
+  suggestion and in the history popup (nearest the prompt, set apart by a thin line), under
+  "All" too.
 - WSL tabs open in the distro's Linux home folder instead of the Windows folder (`/mnt/c/...`),
   unless the folder is already inside that distro. Settings → Terminal → **WSL tabs start in**:
   "Home, unless the folder is in the distro" (default), "Home" or "Current folder".

@@ -865,8 +865,18 @@ impl TerminalView {
         if self.location.as_ref() == Some(&location) {
             return;
         }
+        let folder_changed = self.history_folder() != Some(location.folder.as_path());
         self.location = Some(location);
+        if folder_changed {
+            // The history popup and the inline suggestion rank by this folder.
+            self.history_folder_changed(cx);
+        }
         cx.emit(TabChanged);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_location_for_test(&mut self, location: Location, cx: &mut Context<Self>) {
+        self.set_location(location, cx);
     }
 
     /// Tell the sidebar something changed, refreshing the folder and branch too: a shell's

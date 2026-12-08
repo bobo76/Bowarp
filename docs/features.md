@@ -32,6 +32,9 @@ directly to model APIs.
   the tab's own shell while typing and a history popup above the prompt (Up) that opens on
   the tab's shell, with a chip per shell plus "All" to switch (Alt + the chip's letter, or a
   click); deleting a command forgets it in the selected shell only ("All": in every shell).
+  Commands run in the tab's current folder (that exact folder, not its subfolders) come
+  first in both, nearest the prompt in the popup below a thin rule, newest first within each
+  group, under "All" too; with the tab's folder unknown (remote tabs), recency only.
 - Open URLs and file paths printed in the output with Ctrl+click; a `path:line` opens in
   the file viewer at that line.
 - When an agent (Claude Code, Copilot CLI) quits normally (exit code 0), its tab goes on as a
@@ -118,8 +121,10 @@ directly to model APIs.
   tooltip) so a row's buttons stay in reach.
 - Show the selected file's unified diff (staged or unstaged side; an untracked file as all
   added lines), with the changed words (or characters, a setting) of a changed line
-  highlighted when it resembles the line it replaces. A divider between the file list and the
-  diff resizes the list; its width is kept.
+  highlighted when it resembles the line it replaces. A line wider than the pane scrolls
+  sideways with its whole row (line numbers included), by Shift+wheel, a trackpad or a scroll
+  bar; each scroll bar shows while its direction overflows. A divider between the file list and
+  the diff resizes the list; its width is kept.
 - Stage or unstage a hunk or the selected lines from the diff, with the mouse or the keyboard.
 - Commit what is staged with a message (Ctrl+Enter); the repository's hooks run, and a failure
   shows git's message and keeps the message typed.

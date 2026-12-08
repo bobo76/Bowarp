@@ -569,7 +569,7 @@ fn prompt_events_and_history_changes_reconcile_the_open_popup(cx: &mut gpui_kit:
         assert!(
             cx.global::<History>()
                 .commands()
-                .matching("git", &HistoryScope::All)
+                .matching("git", &HistoryScope::All, None)
                 .is_empty()
         )
     });
@@ -653,7 +653,8 @@ fn popup_lists_and_forgets_per_shell_and_alt_letter_switches_chips(
             let scope = view.history_scope(&chips);
             let history = cx.global::<History>().commands();
             let commands: Vec<String> = history
-                .matching("git", &scope)
+                .matching("git", &scope, None)
+                .entries
                 .iter()
                 .map(|entry| entry.command.clone())
                 .collect();
@@ -720,4 +721,128 @@ fn popup_lists_and_forgets_per_shell_and_alt_letter_switches_chips(
     assert!(press(cx, "alt-a"));
     assert!(press(cx, "delete"));
     assert_eq!(listed(cx), (HistoryScope::All, vec![]));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn commands_run_in_the_tab_folder_rank_first_in_suggestion_and_popup(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::AppContext;
+    use term_core::{ExecutedCommand, LaunchSpec, Palette, Session, TermDimensions};
+    use workspace_model::Location;
+
+    let here = std::env::temp_dir();
+    cx.update(|cx| {
+        crate::settings_file::init_in_memory(cx);
+        history::init_in_memory(cx);
+        for (command, folder) in [
+            ("git log", Some(here.clone())),
+            ("git stash", Some(here.join("elsewhere"))),
+            ("git status", None),
+        ] {
+            history::record(
+                ExecutedCommand {
+                    command: command.into(),
+                    folder,
+                },
+                "sh",
+                cx,
+            );
+        }
+    });
+    let mut spec = LaunchSpec::new(
+        SessionKind::Shell,
+        Some("/bin/sh".into()),
+        vec![
+            "-c".into(),
+            r"printf '\033]133;A;aw=tok\007$ \033]133;B;aw=tok\007git'; read line".into(),
+        ],
+        Some(here.clone()),
+    );
+    spec.mark_token = Some("tok".into());
+    let (sender, events) = mpsc::channel();
+    let session = Session::spawn(
+        1,
+        &spec,
+        TermDimensions::new(80, 24),
+        Palette::default(),
+        Arc::new(move |event| {
+            let _ = sender.send(event);
+        }),
+    )
+    .unwrap();
+    let view = cx.new(|cx| TerminalView::from_test_session(session, &spec, cx));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !view.read_with(cx, |view, _| {
+        view.prompt_input().is_some_and(|input| input.text == "git")
+    }) {
+        view.update(cx, |view, cx| {
+            for event in events.try_iter() {
+                view.dispatch_test_event(event, cx);
+            }
+        });
+        assert!(Instant::now() < deadline, "prompt did not arrive");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.history_folder(), Some(here.as_path()));
+        // The newest command starting with "git" ran elsewhere: the one run here wins.
+        assert_eq!(view.history_suggestion(cx), Some(" log".into()));
+    });
+    assert!(view.update(cx, |view, cx| {
+        view.handle_history_key(&crate::keymap::parse_keystroke("up").unwrap(), cx)
+    }));
+    view.read_with(cx, |view, cx| {
+        let history = cx.global::<History>().commands();
+        let matches = history.matching("git", &view.history_scope(&[]), view.history_folder());
+        let commands: Vec<&str> = matches.entries.iter().map(|e| e.command.as_str()).collect();
+        assert_eq!(commands, ["git stash", "git status", "git log"]);
+        assert_eq!(matches.boundary(), Some(2));
+        // Opening selects the bottom row: the newest command run here.
+        let popup = view.history_popup.as_ref().unwrap();
+        assert_eq!(popup.selection.index(matches.len()), Some(2));
+    });
+    // The folder read lands while the popup is open: redraw, and select the bottom row again.
+    assert!(view.update(cx, |view, cx| {
+        view.handle_history_key(&crate::keymap::parse_keystroke("up").unwrap(), cx)
+    }));
+    let notifies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = notifies.clone();
+    cx.update(|cx| {
+        cx.observe(&view, move |_, _| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })
+        .detach();
+    });
+    let other = here.join("elsewhere");
+    view.update(cx, |view, cx| {
+        let selected = view.history_popup.as_ref().unwrap().selection.index(3);
+        assert_eq!(selected, Some(1));
+        view.set_location_for_test(Location::without_branch(other.clone()), cx);
+    });
+    assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 1);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.history_folder(), Some(other.as_path()));
+        let history = cx.global::<History>().commands();
+        let matches = history.matching("git", &view.history_scope(&[]), view.history_folder());
+        let popup = view.history_popup.as_ref().unwrap();
+        assert_eq!(popup.selection.index(matches.len()), Some(2));
+        assert_eq!(matches.get(2).unwrap().command, "git stash");
+    });
+    // A branch change alone doesn't redraw the terminal.
+    view.update(cx, |view, cx| {
+        let head = view.location().and_then(|location| location.head.clone());
+        view.set_location_for_test(
+            Location {
+                folder: other.clone(),
+                head,
+            },
+            cx,
+        );
+    });
+    assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
