@@ -69,7 +69,7 @@ Prompt contents:
 - Final report, besides the facts above:
   - behaviour changed on existing paths, apart from new-feature choices (that is where regressions hide);
   - the program input the feature can capture (keys, mouse, clipboard...) and whether it refuses, warns or allows each;
-  - the `file:line` of each state change the feature relies on (where a field is set, cleared and read; which event triggers a redraw); for each new state flag, the event that ends it on every path (dropped entity included) and the redraw that follows;
+  - the `file:line` of each state change the feature relies on (where a field is set, cleared and read; which event triggers a redraw; for each new input read while rendering, who notifies the cached view when it changes); for each new state flag, the event that ends it on every path (dropped entity included) and the redraw that follows;
   - where the keyboard goes after each changed path that moves focus;
   - for a feature switch, every gated path, start-up order included (settings load before tabs restore);
   - for a field added to a view-model struct, the existing test that builds it and whether the field is asserted.
