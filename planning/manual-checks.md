@@ -4,6 +4,13 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- Command history folder-first (Windows): in a PowerShell tab run commands in `C:\Users\me`
+  and in another folder, then `cd c:\users\ME\` and press Up: the commands from
+  `C:\Users\me` are listed last (nearest the prompt) below a thin rule, and the inline
+  suggestion prefers them; same in a Git Bash and a WSL bash tab. With more matches than rows,
+  scroll (Up / Page Up) until the first command run here is the top visible row: no rule is
+  drawn under the header there, and it comes back one row down.
+
 - WSL tabs start in (Windows, with a WSL distro whose login shell is bash, and one with another
   login shell if available): from a tab in `C:\...`, the `+` menu's distro opens in the Linux
   home folder (`pwd`), with the prompt marks working (history popup on Up, folder in the

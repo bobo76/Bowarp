@@ -218,9 +218,13 @@ Commands run in any bash, zsh or PowerShell tab are kept per shell with their fo
 `history.jsonl` in the config folder (latest use per shell wins, newest 2 000 per shell). The
 shell is the tab's launcher (Bash, PowerShell, Windows PowerShell, Git Bash, each WSL distro),
 so a PowerShell tab doesn't suggest bash commands. While you type, the newest command of the
-tab's shell starting with the typed text shows dimmed after the cursor. The popup lists the
-commands containing the typed text (all of them on an empty prompt), newest at the bottom next
-to the prompt, each with its folder; click one to put it on the prompt. It opens on the tab's
+tab's shell starting with the typed text that ran in the tab's current folder shows dimmed
+after the cursor (else the newest from any folder). The popup lists the commands containing
+the typed text (all of them on an empty prompt), each with its folder: those run elsewhere
+first, then, below a thin rule and next to the prompt, those whose latest use ran in the tab's
+current folder (that exact folder, not its subfolders), newest at the bottom of each group. It
+selects the bottom row (the newest command run here, if any); click one to put it on the
+prompt. Remote tabs, whose folder isn't local, list by recency only. It opens on the tab's
 own shell; when other shells have commands, its header shows a chip per shell plus "All"
 (each command once, at its newest use), and Alt + the chip's underlined letter or a click
 switches between them. Commands saved by earlier versions have no shell and show only under

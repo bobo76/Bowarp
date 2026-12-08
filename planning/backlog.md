@@ -11,15 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Put commands run in the current folder first in the command history** (today the history
-  popup and the inline suggestion go by recency only, the folder is just shown). The popup
-  (`CommandHistory::matching`) lists the tab's shell's commands containing the typed text,
-  newest next to the prompt; the inline suggestion (`CommandHistory::suggestion`) takes the
-  newest command of that shell starting with it. Both ignore `HistoryEntry::dir`. Rank the
-  matches run in the tab's current folder (OSC 133 / process folder) before the others, newest
-  first within each group, in both; decide when building whether a subfolder counts, how the
-  popup marks the boundary, and whether "All" ranks the same way. Pure ranking in
-  `workspace-model` `history.rs`, unit-tested (same folder, other folder, no folder known).
 - **Show scroll bars on the Git page's diff, so long lines can be read** (today the end of a
   line wider than the pane can't be reached with a mouse wheel and nothing shows it is cut).
   The list (`diff_view::render_diff_list`) is already as wide as its widest row

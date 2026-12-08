@@ -101,8 +101,8 @@ pub use git::{
     working_changes,
 };
 pub use history::{
-    CommandHistory, HistoryEntry, HistoryScope, HistorySelection, append_entry, clear_history_file,
-    entry_line, is_recordable, remove_command,
+    CommandHistory, HistoryEntry, HistoryMatches, HistoryScope, HistorySelection, append_entry,
+    clear_history_file, entry_line, is_recordable, remove_command,
 };
 pub use history_features::{HistoryFeatures, HistoryKey};
 pub use history_shells::{

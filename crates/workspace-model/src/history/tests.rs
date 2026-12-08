@@ -55,7 +55,7 @@ fn suggestion_is_the_rest_of_the_newest_prefix_match() {
     history.add(entry("clear", 1));
     history.add(entry("cargo test", 2));
     history.add(entry("cargo build", 3));
-    let suggest = |typed| history.suggestion(typed, "bash");
+    let suggest = |typed| history.suggestion(typed, "bash", None);
     assert_eq!(suggest("c"), Some("argo build"));
     assert_eq!(suggest("cl"), Some("ear"));
     assert_eq!(suggest("cargo t"), Some("est"));
@@ -73,17 +73,18 @@ fn matching_is_a_case_insensitive_substring_oldest_first() {
     history.add(entry("cd VI_opl", 3));
     history.add(entry("cd vi_afp/", 4));
     let found: Vec<&str> = history
-        .matching(" vi ", &ALL)
+        .matching(" vi ", &ALL, None)
+        .entries
         .iter()
         .map(|entry| entry.command.as_str())
         .collect();
     assert_eq!(found, ["cd vi", "cd VI_opl", "cd vi_afp/"]);
-    assert_eq!(history.matching("", &ALL).len(), 4);
-    assert!(history.matching("zzz", &ALL).is_empty());
+    assert_eq!(history.matching("", &ALL, None).len(), 4);
+    assert!(history.matching("zzz", &ALL, None).is_empty());
     history.add(entry("echo \u{c9}t\u{c9}", 5));
-    assert_eq!(history.matching("\u{e9}t\u{e9}", &ALL).len(), 1);
-    assert_eq!(history.matching("O T", &ALL).len(), 0);
-    assert_eq!(history.matching("ECHO", &shell("bash")).len(), 1);
+    assert_eq!(history.matching("\u{e9}t\u{e9}", &ALL, None).len(), 1);
+    assert_eq!(history.matching("O T", &ALL, None).len(), 0);
+    assert_eq!(history.matching("ECHO", &shell("bash"), None).len(), 1);
 }
 
 #[test]
@@ -356,12 +357,13 @@ fn entries_saved_before_shells_load_without_one_and_round_trip() {
     // Commands without a shell show only under "All" and are never suggested.
     assert!(
         history
-            .matching("", &shell("pwsh"))
+            .matching("", &shell("pwsh"), None)
+            .entries
             .iter()
             .all(|e| e.command == "dir")
     );
-    assert_eq!(history.matching("", &ALL).len(), 2);
-    assert_eq!(history.suggestion("l", "pwsh"), None);
+    assert_eq!(history.matching("", &ALL, None).len(), 2);
+    assert_eq!(history.suggestion("l", "pwsh", None), None);
 }
 
 #[test]
@@ -425,15 +427,16 @@ fn suggestions_come_from_the_own_shell_and_all_lists_a_command_once() {
     history.add(run("Get-ChildItem", "pwsh", 2));
     history.add(run("git stash", "pwsh", 3));
     history.add(run("git status", "pwsh", 4));
-    assert_eq!(history.suggestion("g", "bash"), Some("it status"));
-    assert_eq!(history.suggestion("G", "bash"), None);
-    assert_eq!(history.suggestion("G", "pwsh"), Some("et-ChildItem"));
-    assert_eq!(history.suggestion("git st", "pwsh"), Some("atus"));
-    assert_eq!(history.suggestion("git", "zsh"), None);
+    assert_eq!(history.suggestion("g", "bash", None), Some("it status"));
+    assert_eq!(history.suggestion("G", "bash", None), None);
+    assert_eq!(history.suggestion("G", "pwsh", None), Some("et-ChildItem"));
+    assert_eq!(history.suggestion("git st", "pwsh", None), Some("atus"));
+    assert_eq!(history.suggestion("git", "zsh", None), None);
 
     let listed = |scope: &HistoryScope| -> Vec<(String, String)> {
         history
-            .matching("git", scope)
+            .matching("git", scope, None)
+            .entries
             .iter()
             .map(|entry| {
                 let dir = entry.dir.as_deref().unwrap().display().to_string();
@@ -479,4 +482,116 @@ fn removing_in_a_shell_keeps_the_others() {
     assert_eq!(left.shells().collect::<Vec<_>>(), [None, Some("bash")]);
     remove_command(&path, "ls", &ALL).unwrap();
     assert!(CommandHistory::load(&path, 10).is_empty());
+}
+
+fn at(command: &str, dir: Option<&str>, time: u64) -> HistoryEntry {
+    HistoryEntry::new(command, dir.map(PathBuf::from), time).in_shell("bash")
+}
+
+fn listed<'a>(found: &HistoryMatches<'a>) -> Vec<&'a str> {
+    found
+        .entries
+        .iter()
+        .map(|entry| entry.command.as_str())
+        .collect()
+}
+
+#[test]
+fn commands_run_in_the_tab_folder_list_last_newest_first_within_each_group() {
+    let mut history = CommandHistory::new(10);
+    history.add(at("git log", Some("/repo"), 1));
+    history.add(at("git push", Some("/other"), 2));
+    history.add(at("git status", Some("/repo/sub"), 3));
+    history.add(at("git diff", None, 4));
+    history.add(at("git add", Some("/repo/"), 5));
+    history.add(at("git fetch", Some("/other"), 6));
+    let found = history.matching("git", &shell("bash"), Some(Path::new("/repo")));
+    // A subfolder and an unknown folder count as elsewhere; a trailing separator does not.
+    assert_eq!(
+        listed(&found),
+        [
+            "git push",
+            "git status",
+            "git diff",
+            "git fetch",
+            "git log",
+            "git add"
+        ]
+    );
+    assert_eq!(found.here, 2);
+    assert_eq!(found.boundary(), Some(4));
+    assert_eq!(found.get(4).unwrap().command, "git log");
+    // The rule is not drawn when the boundary row is the top visible row.
+    assert_eq!(
+        (found.rule_row(0), found.rule_row(3), found.rule_row(4)),
+        (Some(4), Some(4), None)
+    );
+    // No folder known: recency only, no boundary.
+    let found = history.matching("git", &shell("bash"), None);
+    assert_eq!(found.here, 0);
+    assert_eq!(found.boundary(), None);
+    assert_eq!(listed(&found)[5], "git fetch");
+    // Only one group: no boundary either.
+    let found = history.matching("git", &shell("bash"), Some(Path::new("/elsewhere")));
+    assert_eq!((found.here, found.boundary()), (0, None));
+    let found = history.matching("log", &shell("bash"), Some(Path::new("/repo")));
+    assert_eq!((found.here, found.boundary()), (1, None));
+}
+
+#[test]
+fn all_ranks_by_the_folder_of_each_command_newest_use() {
+    let run = |command: &str, key: &str, dir: &str, time| {
+        HistoryEntry::new(command, Some(dir.into()), time).in_shell(key)
+    };
+    let mut history = CommandHistory::new(10);
+    history.add(run("make", "bash", "/repo", 1));
+    history.add(run("ls", "zsh", "/repo", 2));
+    history.add(run("make", "zsh", "/tmp", 3));
+    history.add(run("cargo test", "bash", "/tmp", 4));
+    let found = history.matching("", &ALL, Some(Path::new("/repo")));
+    // "make" ran here first, but its newest use (kept under "All") ran elsewhere.
+    assert_eq!(listed(&found), ["make", "cargo test", "ls"]);
+    assert_eq!(found.here, 1);
+}
+
+#[test]
+fn suggestion_prefers_the_newest_command_run_in_the_tab_folder() {
+    let mut history = CommandHistory::new(10);
+    history.add(at("cargo build", Some("/repo"), 1));
+    history.add(at("cargo test", Some("/other"), 2));
+    history.add(at("cargo run", None, 3));
+    let suggest =
+        |typed, folder: Option<&str>| history.suggestion(typed, "bash", folder.map(Path::new));
+    assert_eq!(suggest("cargo ", Some("/repo")), Some("build"));
+    assert_eq!(suggest("cargo ", Some("/repo/")), Some("build"));
+    // Nothing run here starts with it: the newest from anywhere.
+    assert_eq!(suggest("cargo t", Some("/repo")), Some("est"));
+    assert_eq!(suggest("cargo ", Some("/nowhere")), Some("run"));
+    assert_eq!(suggest("cargo ", None), Some("run"));
+    assert_eq!(suggest("cargo b", Some("/other")), Some("uild"));
+    assert_eq!(suggest("npm", Some("/repo")), None);
+}
+
+#[test]
+fn same_folder_compares_path_text() {
+    assert!(same_folder("/home/me", "/home/me/"));
+    assert!(same_folder("/", "/"));
+    assert!(!same_folder("/home/me", "/home/me/src"));
+    assert!(!same_folder("/home/me", "/home/Me"));
+    assert!(!same_folder("/home/me", "/home"));
+    // Windows paths: case, separators and trailing separators don't matter.
+    assert!(same_folder(r"C:\Users\Me", r"c:\users\me\"));
+    assert!(same_folder(r"C:\Users\Me", "C:/Users/Me"));
+    assert!(same_folder(r"C:\", "c:"));
+    assert!(same_folder(
+        r"\\wsl.localhost\Ubuntu\home",
+        r"\\WSL.LOCALHOST\ubuntu\home\"
+    ));
+    assert!(same_folder(r"\\server\Share", r"\\SERVER\share"));
+    assert!(!same_folder(r"C:\Users\Me", r"D:\Users\Me"));
+    assert!(!same_folder(r"C:\Users\Me", r"C:\Users\Me\src"));
+    assert!(same_folder(
+        "C:\\Users\\\u{c9}t\u{e9}",
+        "c:\\users\\\u{e9}t\u{c9}"
+    ));
 }

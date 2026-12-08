@@ -380,6 +380,17 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
 - **Shell key** of a tab: a discovered launcher id, else derived from program + args (WSL
   distro, Git Bash, file stem), computed once at session start. [UX agent]
 - **Delete under "All"** forgets the command in every shell; the footer says so. [UX agent]
+- **Commands run in the tab's folder rank first**, in the popup (nearest the prompt) and the
+  inline suggestion, newest first within each group; "All" ranks the same way. "This folder"
+  is the exact folder (path text, ignoring a trailing separator, and case on Windows paths):
+  counting subfolders would make the home folder match everything, the most common folder.
+  A command counts by its kept (latest) use. Unknown tab folder, or a command without one:
+  recency only, as before. [UX agent]
+- **The boundary is a thin rule** between the two groups, drawn on a row's edge, shown only
+  when both are present: no extra row, so Up/Down, paging and the visible-rows count stay
+  per command; the folder chip on each row already says where it ran, so the mark is not
+  the only cue. Rejected: header labels ("In this folder"), which cost a row in a short
+  popup and would need skipping by the keys. [UX agent]
 
 ## Themes and terminal colors
 
