@@ -32,6 +32,7 @@ use gpui_kit::{
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, Subscription, Window, div, px,
 };
+use workspace_model::file_tree::WslStart;
 use workspace_model::git::DiffHighlight;
 use workspace_model::{
     BlurControl, ClipboardPolicy, DependentState, DiffColors, FeatureSwitch, FontSize, RgbaColor,
@@ -429,10 +430,15 @@ fn blur_row() -> SettingItem {
 
 /// The Terminal page's groups. Later steps add their rows (launcher paths and icons) here.
 fn terminal_groups(launchers: Rc<[Launcher]>) -> Vec<SettingGroup> {
+    let mut shell = SettingGroup::new()
+        .title("Shell")
+        .item(default_shell_row(launchers.clone()));
+    // WSL distros are offered on Windows only.
+    if cfg!(windows) {
+        shell = shell.item(wsl_start_row());
+    }
     vec![
-        SettingGroup::new()
-            .title("Shell")
-            .item(default_shell_row(launchers.clone())),
+        shell,
         command_history_group(),
         agent_arguments_group(&launchers),
         typed_agents_group(),
@@ -440,6 +446,41 @@ fn terminal_groups(launchers: Rc<[Launcher]>) -> Vec<SettingGroup> {
             .title("Clipboard")
             .item(clipboard_writes_row()),
     ]
+}
+
+/// The `wsl_start_folder` setting: where new WSL tabs start.
+fn wsl_start_row() -> SettingItem {
+    let options = [
+        (
+            WslStart::HomeUnlessInDistro,
+            "Home, unless the folder is in the distro",
+        ),
+        (WslStart::Home, "Home"),
+        (WslStart::CurrentFolder, "Current folder"),
+    ]
+    .map(|(start, label)| DropdownOption::new(start.as_str(), label));
+    dropdown_row(
+        "WSL tabs start in",
+        "The folder a new WSL tab opens in: the Linux home folder, or the tab's folder (a \
+         Windows folder opens as its /mnt path). By default a folder inside the distro is kept. \
+         Tabs already open keep theirs.",
+        DropdownChoices::new(options, |value| format!("{value} (unknown)").into()),
+        SettingsField::new(
+            |settings| settings.wsl_start_folder.as_str().to_owned(),
+            |settings, value| {
+                settings.wsl_start_folder = WslStart::from_name(&value).unwrap_or_default();
+            },
+        ),
+    )
+    .keywords([
+        "wsl",
+        "linux",
+        "home",
+        "folder",
+        "directory",
+        "distro",
+        "cd",
+    ])
 }
 
 /// The `typed_agent_status` switch: `claude` and `copilot` typed at a shell prompt get status.

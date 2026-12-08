@@ -1221,6 +1221,20 @@ fn ui_theme_names_round_trip_and_match_the_file() {
 }
 
 #[test]
+fn wsl_start_folder_defaults_to_home_unless_in_distro() {
+    for text in [
+        "{}",
+        r#"{"wsl_start_folder": "linux"}"#,
+        r#"{"wsl_start_folder": 1}"#,
+    ] {
+        let settings = Settings::from_json(text).unwrap();
+        assert_eq!(settings.wsl_start_folder, WslStart::HomeUnlessInDistro);
+    }
+    let settings = Settings::from_json(r#"{"wsl_start_folder": "current_folder"}"#).unwrap();
+    assert_eq!(settings.wsl_start_folder, WslStart::CurrentFolder);
+}
+
+#[test]
 fn terminal_colors_default_to_the_ui_theme_and_round_trip() {
     for text in [
         "{}",

@@ -12,6 +12,7 @@ use std::thread::{self, JoinHandle};
 use term_core::{LaunchSpec, SessionKind};
 use workspace_model::{SavedKind, SavedTab, TabMeta, TabsState, WorkspaceFeatures};
 
+use crate::launcher;
 use crate::window_bounds::config_file;
 
 fn state_path() -> Option<PathBuf> {
@@ -176,12 +177,14 @@ pub fn saved_tab(spec: &LaunchSpec, folder: Option<PathBuf>, meta: TabMeta) -> S
 
 /// The launch reopening a saved tab, in its folder or the nearest parent that still exists.
 pub fn launch_spec(tab: &SavedTab) -> LaunchSpec {
-    LaunchSpec::new(
+    let mut spec = LaunchSpec::new(
         session_kind(tab.kind),
         tab.program.clone(),
         tab.args.clone(),
         tab.launch_folder(),
-    )
+    );
+    launcher::reopen_in_folder(&mut spec);
+    spec
 }
 
 fn saved_kind(kind: SessionKind) -> SavedKind {

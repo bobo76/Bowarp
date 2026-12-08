@@ -292,16 +292,34 @@ fn menu_lists_the_configured_shell_first() {
     assert_eq!(shells.len(), 1);
 }
 
+/// Settings whose `default_shell` is `name`.
+fn shell_set(name: Option<&str>) -> Settings {
+    Settings {
+        default_shell: name.unwrap_or_default().into(),
+        ..Settings::default()
+    }
+}
+
 #[test]
 fn startup_shell_keeps_dollar_shell_outside_windows() {
     let launchers = [named("Bash", "/usr/bin/bash"), named("Zsh", "/usr/bin/zsh")];
     let cwd = Some(PathBuf::from("/work"));
     for setting in [None, Some("tcsh")] {
-        let spec = startup_shell_on(&launchers, setting, Platform::Linux, cwd.clone());
+        let spec = startup_shell_on(
+            &launchers,
+            &shell_set(setting),
+            Platform::Linux,
+            cwd.clone(),
+        );
         assert_eq!(spec.program, None, "{setting:?}");
         assert_eq!(spec.cwd, cwd);
     }
-    let spec = startup_shell_on(&launchers, Some("Zsh"), Platform::Linux, cwd.clone());
+    let spec = startup_shell_on(
+        &launchers,
+        &shell_set(Some("Zsh")),
+        Platform::Linux,
+        cwd.clone(),
+    );
     assert_eq!(spec.program.as_deref(), Some("/usr/bin/zsh"));
     assert_eq!(spec.cwd, cwd);
     assert_eq!(spec.kind, SessionKind::Shell);
@@ -314,14 +332,19 @@ fn windows_startup_shell_is_git_bash_unless_set() {
         git_bash_launcher("/git/bin/bash.exe".into()),
     ];
     let cwd = Some(PathBuf::from("/work"));
-    let spec = startup_shell_on(&launchers, None, Platform::Windows, cwd.clone());
+    let spec = startup_shell_on(&launchers, &shell_set(None), Platform::Windows, cwd.clone());
     assert_eq!(spec.program.as_deref(), Some("/git/bin/bash.exe"));
     assert_eq!(spec.args, GIT_BASH_ARGS);
     assert_eq!(spec.cwd, cwd);
-    let spec = startup_shell_on(&launchers, Some("pwsh"), Platform::Windows, cwd.clone());
+    let spec = startup_shell_on(
+        &launchers,
+        &shell_set(Some("pwsh")),
+        Platform::Windows,
+        cwd.clone(),
+    );
     assert_eq!(spec.program.as_deref(), Some("/pwsh.exe"));
     // No shell found: alacritty's default.
-    let spec = startup_shell_on(&[], None, Platform::Windows, cwd.clone());
+    let spec = startup_shell_on(&[], &shell_set(None), Platform::Windows, cwd.clone());
     assert_eq!(
         (spec.kind, spec.program, spec.cwd),
         (SessionKind::Shell, None, cwd)

@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::Platform;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -377,18 +379,8 @@ pub fn without_verbatim_prefix(path: &Path, windows: bool) -> PathBuf {
 fn wsl_path(text: &str) -> Result<String, TypeError> {
     let text = without_verbatim(text);
     if let Some(unc) = text.strip_prefix(r"\\") {
-        let mut parts = unc.splitn(3, '\\');
-        let host = parts.next().unwrap_or_default();
-        let in_distro = parts.next().is_some_and(|distro| !distro.is_empty());
-        if !in_distro
-            || !(host.eq_ignore_ascii_case("wsl$") || host.eq_ignore_ascii_case("wsl.localhost"))
-        {
-            return Err(TypeError::OutsideWsl);
-        }
-        return Ok(format!(
-            "/{}",
-            parts.next().unwrap_or_default().replace('\\', "/")
-        ));
+        let (_, rest) = distro_share(unc).ok_or(TypeError::OutsideWsl)?;
+        return Ok(format!("/{}", rest.replace('\\', "/")));
     }
     let mut chars = text.chars();
     if let (Some(drive), Some(':')) = (chars.next(), chars.next())
@@ -398,6 +390,106 @@ fn wsl_path(text: &str) -> Result<String, TypeError> {
         return Ok(format!("/mnt/{}{rest}", drive.to_ascii_lowercase()));
     }
     Ok(text)
+}
+
+/// `unc`, a UNC path without its leading `\\`, split into its distro and the path inside it
+/// when it is `wsl$\<distro>\...` or `wsl.localhost\<distro>\...`.
+fn distro_share(unc: &str) -> Option<(&str, &str)> {
+    let mut parts = unc.splitn(3, '\\');
+    let host = parts.next().unwrap_or_default();
+    let distro = parts.next().filter(|distro| !distro.is_empty())?;
+    let wsl_host = host.eq_ignore_ascii_case("wsl$") || host.eq_ignore_ascii_case("wsl.localhost");
+    wsl_host.then(|| (distro, parts.next().unwrap_or_default()))
+}
+
+/// The `wsl_start_folder` setting: the folder a WSL tab starts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WslStart {
+    /// The Linux home folder, unless the tab's folder is in the tab's distro.
+    #[default]
+    HomeUnlessInDistro,
+    Home,
+    /// The tab's folder; a Windows one as its `/mnt/<drive>` path.
+    CurrentFolder,
+}
+
+impl WslStart {
+    /// The value as written in the settings file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HomeUnlessInDistro => "home_unless_in_distro",
+            Self::Home => "home",
+            Self::CurrentFolder => "current_folder",
+        }
+    }
+
+    /// The value written by [`WslStart::as_str`]; anything else is `None`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::HomeUnlessInDistro, Self::Home, Self::CurrentFolder]
+            .into_iter()
+            .find(|start| start.as_str() == name)
+    }
+}
+
+/// The arguments that start `wsl.exe` in the Linux home folder.
+pub const WSL_HOME_ARGS: [&str; 2] = ["--cd", "~"];
+
+/// What a `wsl -d <distro>` launch with `args` in `cwd` (a Windows path, read as text only)
+/// adds for `start`: [`WSL_HOME_ARGS`], or nothing when it stays in `cwd` or `args` already
+/// pick a folder (`--cd` or `~`). With no `cwd` wsl.exe would start in the app's own folder.
+pub fn wsl_start_args(
+    start: WslStart,
+    distro: &str,
+    cwd: Option<&Path>,
+    args: &[String],
+) -> &'static [&'static str] {
+    let home = match start {
+        WslStart::Home => true,
+        WslStart::CurrentFolder => false,
+        WslStart::HomeUnlessInDistro => !cwd.is_some_and(|cwd| in_distro(cwd, distro)),
+    };
+    let picks_folder = args.iter().any(|arg| arg == "--cd" || arg == "~");
+    if home && !picks_folder {
+        &WSL_HOME_ARGS
+    } else {
+        &[]
+    }
+}
+
+/// The `args` of a `wsl -d <distro>` tab reopening in `folder` (restored, restarted or
+/// duplicated): without the [`WSL_HOME_ARGS`] its launch added when `folder` is in `distro`,
+/// so it opens where the tab was.
+pub fn reopened_wsl_args<'a>(
+    args: &'a [String],
+    distro: &str,
+    folder: Option<&Path>,
+) -> &'a [String] {
+    let in_folder = folder.is_some_and(|folder| in_distro(folder, distro));
+    if !in_folder {
+        return args;
+    }
+    without_wsl_home_args(args)
+}
+
+/// `args` without the [`WSL_HOME_ARGS`] a launch added at their end.
+pub fn without_wsl_home_args(args: &[String]) -> &[String] {
+    let start = args.len().saturating_sub(WSL_HOME_ARGS.len());
+    if args[start..] != WSL_HOME_ARGS {
+        return args;
+    }
+    &args[..start]
+}
+
+/// Whether `path` is a folder of `distro` as Windows sees it (`\\wsl$\<distro>\...`).
+fn in_distro(path: &Path, distro: &str) -> bool {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    let text = without_verbatim(text);
+    text.strip_prefix(r"\\")
+        .and_then(distro_share)
+        .is_some_and(|(share, _)| share.eq_ignore_ascii_case(distro))
 }
 
 /// The line "cd to directory" types for `folder`, Enter included.

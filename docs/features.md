@@ -13,6 +13,10 @@ directly to model APIs.
 - Launch Copilot CLI, Claude Code, or a regular shell in a selected project folder,
   from a new-tab menu listing the installed shells (the default shell, chosen in the settings,
   first) and agents, each with its own icon.
+- On Windows, a new WSL tab starts in the Linux home folder unless its folder is inside that
+  distro; a setting picks always the home folder or always the tab's folder (a Windows folder
+  then opens as its `/mnt` path). Restored, restarted and duplicated tabs reopen in their
+  folder when it is inside the distro.
 - Support normal interactive CLI behavior, including permission prompts,
   cancellation, multiline input, colors, and terminal resizing.
 - Provide copy/paste, text selection, scrollback, and terminal search, also from a

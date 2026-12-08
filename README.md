@@ -800,6 +800,15 @@ If the first tab's requested shell cannot start but the fallback does, a warning
 the requested shell, retains the original failure reason and says a fallback started; it
 stays until dismissed.
 
+On Windows the Terminal page's "WSL tabs start in" (`wsl_start_folder`) picks the folder a new
+WSL tab opens in. "Home, unless the folder is in the distro" (`home_unless_in_distro`, the
+default) starts it in the Linux home folder (`wsl.exe --cd ~`) unless the folder it opens in is
+inside that distro (`\\wsl.localhost\<distro>\...` or `\\wsl$\<distro>\...`); "Home"
+(`home`) always starts it there; "Current folder" (`current_folder`) keeps the folder, a Windows
+one opening as its `/mnt/<drive>` path. A launch whose arguments already pick a folder (`--cd`,
+`~`) is left as is. Tabs already open keep how they started; a restored, restarted or duplicated
+WSL tab reopens in its last folder when that folder is inside the distro, else as it started.
+
 `settings.json` saves the shell's launcher id, which later per-launcher settings use too:
 `bash`, `zsh`, `fish`, `pwsh` (PowerShell 7) on Linux and macOS; `pwsh`, `powershell`
 (Windows PowerShell), `cmd`, `git-bash` and `wsl:<distro>` (e.g. `wsl:Ubuntu`) on Windows; the

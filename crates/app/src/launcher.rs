@@ -7,7 +7,7 @@ use gpui_kit::{App, Global};
 use term_core::{LaunchSpec, SessionKind};
 #[cfg(any(windows, test))]
 use workspace_model::distro_icon;
-use workspace_model::file_tree::ShellSyntax;
+use workspace_model::file_tree::{ShellSyntax, WslStart, reopened_wsl_args, wsl_start_args};
 use workspace_model::{KnownShell, LauncherIcon, Platform, Settings, agents, shell_icon};
 
 /// A program the new-tab menu offers.
@@ -37,14 +37,15 @@ impl Launcher {
         }
     }
 
-    pub fn spec(&self, cwd: Option<PathBuf>) -> Option<LaunchSpec> {
+    /// A launch in `cwd`; a WSL distro's also in the folder `wsl_start` picks.
+    pub fn spec(&self, cwd: Option<PathBuf>, wsl_start: WslStart) -> Option<LaunchSpec> {
         let program = self.program.as_ref()?.to_string_lossy().into_owned();
-        Some(LaunchSpec::new(
-            self.kind,
-            Some(program),
-            self.args.clone(),
-            cwd,
-        ))
+        let mut args = self.args.clone();
+        if let Some(distro) = self.id.strip_prefix(WSL_ID_PREFIX) {
+            let start = wsl_start_args(wsl_start, distro, cwd.as_deref(), &self.args);
+            args.extend(start.iter().map(|&arg| arg.to_owned()));
+        }
+        Some(LaunchSpec::new(self.kind, Some(program), args, cwd))
     }
 
     /// Current settings apply only to new launches. Saved and duplicated tabs use their spec.
@@ -53,7 +54,7 @@ impl Launcher {
         cwd: Option<PathBuf>,
         settings: &Settings,
     ) -> Result<Option<LaunchSpec>, shell_words::ParseError> {
-        let Some(mut spec) = self.spec(cwd) else {
+        let Some(mut spec) = self.spec(cwd, settings.wsl_start_folder) else {
             return Ok(None);
         };
         let Some(agent) = self.kind.agent() else {
@@ -108,6 +109,8 @@ const SHELLS: &[(&str, &str)] = &[
 #[cfg(any(windows, test))]
 const HIDDEN_DISTROS: &[&str] = &["docker-desktop", "docker-desktop-data", "wsl-vpnkit"];
 pub(crate) const WSL_DISTRO_FLAG: &str = "-d";
+/// A WSL distro's [`Launcher::id`] is this prefix and its name.
+const WSL_ID_PREFIX: &str = "wsl:";
 
 /// Interactive login shell, as Git's own "Git Bash" shortcut starts it.
 #[cfg(any(windows, test))]
@@ -168,18 +171,19 @@ pub fn default_shell<'a>(launchers: &'a [Launcher], setting: Option<&str>) -> Op
 /// is found.
 pub fn startup_shell(
     launchers: &[Launcher],
-    setting: Option<&str>,
+    settings: &Settings,
     cwd: Option<PathBuf>,
 ) -> LaunchSpec {
-    startup_shell_on(launchers, setting, Platform::CURRENT, cwd)
+    startup_shell_on(launchers, settings, Platform::CURRENT, cwd)
 }
 
 fn startup_shell_on(
     launchers: &[Launcher],
-    setting: Option<&str>,
+    settings: &Settings,
     platform: Platform,
     cwd: Option<PathBuf>,
 ) -> LaunchSpec {
+    let setting = settings.default_shell();
     setting
         .and_then(|name| configured_shell(launchers, name))
         .or_else(|| {
@@ -187,7 +191,7 @@ fn startup_shell_on(
                 .then(|| preferred_shell(launchers, platform))
                 .flatten()
         })
-        .and_then(|shell| shell.spec(cwd.clone()))
+        .and_then(|shell| shell.spec(cwd.clone(), settings.wsl_start_folder))
         .unwrap_or_else(|| LaunchSpec::shell(cwd))
 }
 
@@ -417,6 +421,16 @@ fn remote_name(spec: &LaunchSpec, host: &str) -> String {
     format!("{base} ({})", workspace_model::host_part(host.trim()))
 }
 
+/// `spec`, a tab's launch, reopening in `spec.cwd` (its current folder): a WSL tab started in
+/// the Linux home folder opens in that folder when it is in the distro.
+pub fn reopen_in_folder(spec: &mut LaunchSpec) {
+    let Some(distro) = wsl_distro(spec) else {
+        return;
+    };
+    let kept = reopened_wsl_args(&spec.args, distro, spec.cwd.as_deref()).len();
+    spec.args.truncate(kept);
+}
+
 /// The distro a `wsl -d <distro>` launch opens.
 fn wsl_distro(spec: &LaunchSpec) -> Option<&str> {
     let program = Path::new(spec.program.as_deref()?);
@@ -430,7 +444,7 @@ fn wsl_distro(spec: &LaunchSpec) -> Option<&str> {
 #[cfg(any(windows, test))]
 fn wsl_launcher(wsl: &Path, distro: &str) -> Launcher {
     Launcher {
-        id: format!("wsl:{distro}"),
+        id: format!("{WSL_ID_PREFIX}{distro}"),
         label: distro.into(),
         kind: SessionKind::Shell,
         program: Some(wsl.into()),

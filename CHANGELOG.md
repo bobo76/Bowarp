@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- WSL tabs open in the distro's Linux home folder instead of the Windows folder (`/mnt/c/...`),
+  unless the folder is already inside that distro. Settings → Terminal → **WSL tabs start in**:
+  "Home, unless the folder is in the distro" (default), "Home" or "Current folder".
 - Settings → Workspace → **Restart running commands** (off by default): a shell tab that was
   still running a command when the window closed (a dev server, a watcher) runs it again at the
   next start, once its shell shows its prompt. Typing in the tab first cancels it.

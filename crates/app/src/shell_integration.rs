@@ -10,7 +10,7 @@
 //! also get `AGENTWS_TYPED_AGENTS`: `1` defines the `claude` and `copilot` functions (agent
 //! status for agents typed at the prompt), anything else leaves those names alone. fish, other
 //! WSL shells and shells started with arguments (except Git Bash's login shell and
-//! `wsl -d <distro>`) run unchanged.
+//! `wsl -d <distro>`, with or without `--cd ~`) run unchanged.
 
 use std::fs;
 use std::io;
@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use term_core::{LaunchSpec, SessionKind};
+use workspace_model::file_tree::without_wsl_home_args;
 use workspace_model::new_mark_token;
 
 use crate::launcher::WSL_DISTRO_FLAG;
@@ -208,10 +209,17 @@ fn target(spec: &LaunchSpec) -> Option<(Shell, String)> {
     let plain_args = spec.args.is_empty()
         || match shell {
             Shell::Bash => spec.args == BASH_LOGIN_ARGS,
-            Shell::Wsl => spec.args.len() == 2 && spec.args[0] == WSL_DISTRO_FLAG,
+            Shell::Wsl => plain_wsl_args(&spec.args),
             _ => false,
         };
     plain_args.then_some((shell, program))
+}
+
+/// Whether `args` only pick the distro (`-d <distro>`) and maybe the home folder
+/// (`--cd ~`): the shell is the distro's login shell.
+fn plain_wsl_args(args: &[String]) -> bool {
+    let args = without_wsl_home_args(args);
+    args.is_empty() || (args.len() == 2 && args[0] == WSL_DISTRO_FLAG)
 }
 
 /// cmd.exe's `PROMPT`: a `D` mark with the folder (`$P`), the folder as the title, then

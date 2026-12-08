@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 use crate::AgentId;
 use crate::clipboard_guard::ClipboardPolicy;
 use crate::diff_colors::DiffColors;
+use crate::file_tree::WslStart;
 use crate::git::DiffHighlight;
 use crate::keymap::KeybindingOverlay;
 use crate::pane_width::{ExplorerWidth, GitListWidth, ViewerFraction};
@@ -57,6 +58,9 @@ pub struct Settings {
     /// Windows). A shell that isn't installed gets the automatic one too (the app checks).
     #[serde(deserialize_with = "lenient")]
     pub default_shell: String,
+    /// The folder new WSL tabs start in (Windows only).
+    #[serde(deserialize_with = "lenient")]
+    pub wsl_start_folder: WslStart,
     /// Extra shell-style words for new Claude Code and Copilot CLI tabs.
     #[serde(deserialize_with = "lenient")]
     pub claude_args: String,

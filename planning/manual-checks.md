@@ -4,6 +4,17 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- WSL tabs start in (Windows, with a WSL distro whose login shell is bash, and one with another
+  login shell if available): from a tab in `C:\...`, the `+` menu's distro opens in the Linux
+  home folder (`pwd`), with the prompt marks working (history popup on Up, folder in the
+  title); from a tab in `\\wsl.localhost\<distro>\home\me\x` it opens in `/home/me/x`; a
+  tab in another distro's folder opens home. Settings → Terminal → "WSL tabs start in": "Home"
+  opens home from a distro folder, "Current folder" opens `/mnt/c/...` from a Windows folder;
+  the row is absent on Linux. With the distro as the default shell, Ctrl+Shift+T and the first
+  tab at startup (no saved tabs) follow the setting. A home-started tab that `cd`s to
+  `~/x`: restart the app (restore on), Duplicate tab and Restart (exited tab) each reopen in
+  `~/x`. The tab's commands still record under the distro's HISTORY chip.
+
 - Cached terminal (Windows with a real GPU; Linux checked under Xvfb, where software
   rendering hides the CPU saving): with a Claude Code or Copilot tab working (spinner) next to
   a selected shell tab full of text, the perf readout's CPU drops against the previous release.
