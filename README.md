@@ -691,6 +691,9 @@ width is saved (`"git_list_width"` in settings.json).
   file shows as all added. Each hunk header has Stage hunk / Unstage hunk on hover. Click a
   changed line to select it, Shift+click or drag for a range, Ctrl+click to add or remove one;
   a "Stage N lines" bar then shows at the top right, and right-clicking offers the same.
+  Scroll bars show at the right and bottom while the diff is taller or wider than the pane;
+  a long line scrolls sideways with Shift+wheel, a trackpad or the bottom bar, its line numbers
+  with it. Another file starts at the top left.
 
 - **Switching branches**: the branch picker lists the local branches, then the
   remote-tracking ones (Remote, without `origin/HEAD` and the branches a local branch already

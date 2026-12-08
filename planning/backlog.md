@@ -11,15 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Show scroll bars on the Git page's diff, so long lines can be read** (today the end of a
-  line wider than the pane can't be reached with a mouse wheel and nothing shows it is cut).
-  The list (`diff_view::render_diff_list`) is already as wide as its widest row
-  (`with_width_from_item`, `Unconstrained`) and tracks `diff_scroll`, but has no
-  scroll bar on either axis. Add a horizontal scroll bar (and a vertical one) on the
-  `UniformListScrollHandle` (e.g. gpui-kit's `Scrollbar`); Shift+wheel and a trackpad scroll
-  sideways too (check they do today). The hunk headers, the selection bar and the gutters
-  (line numbers, marker) stay put or scroll with the text: decide when building (VS Code
-  scrolls them all).
 - **Show `.feature` files as a readable Gherkin page in the file viewer** (today plain text),
   like the rendered Markdown view, with the Rendered/Source toggle keeping the raw text.
   - Parser in `workspace-model` (pure, unit-tested; line-based): Feature with its description,

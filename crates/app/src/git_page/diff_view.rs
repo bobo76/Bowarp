@@ -2,13 +2,15 @@
 //! then its hunks in a virtualized list: each hunk's header, then its lines with old and new
 //! line numbers, in the terminal's monospace font, added lines tinted green and removed ones
 //! red, their changed words or characters brighter (colors set on the settings page). Long
-//! lines scroll sideways. Hunk buttons, selected
-//! lines and the selection bar are drawn here; what they do is in [`super::line_staging`].
+//! lines scroll sideways, the whole row at once; scroll bars show on each axis that overflows.
+//! Hunk buttons, selected lines and the selection bar are drawn here; what they do is in
+//! [`super::line_staging`].
 
 use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Context, HighlightStyle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
@@ -46,6 +48,10 @@ const SELECTED_BG_OPACITY_FACTOR: f32 = 2.;
 const SELECTED_BG_LIGHTEN: f32 = 0.12;
 /// Width of the bar left of a selected line or the line cursor.
 const LINE_BAR_WIDTH: f32 = 2.;
+/// Room left after each row's end, so the end of the widest line scrolls clear of the vertical
+/// scroll bar drawn over the list's right edge: gpui-base's private track `WIDTH`
+/// (`scrollbar.rs`), so re-check it on a gpui-kit bump.
+const SCROLLBAR_ROOM: f32 = 16.;
 /// Background alpha of a hunk's header band.
 const HUNK_BG_ALPHA: f32 = 0.08;
 const NO_NEWLINE_TEXT: &str = "No newline at end of file";
@@ -349,6 +355,7 @@ impl GitPage {
             .flex_1()
             .min_h_0()
             .child(list)
+            .child(render_diff_scrollbars(&self.diff_scroll))
             .when(selected > 0 && diff.stages_by_line(), |pane| {
                 pane.child(self.render_selection_bar(diff.side(), selected, cx))
             })
@@ -414,6 +421,14 @@ impl GitPage {
         handle.set_offset(point(offset.x, y.clamp(-max.y, px(0.))));
         cx.notify();
     }
+}
+
+/// The diff's scroll bars, over its list: each shows while its axis overflows (a line wider
+/// than the pane, more rows than fit), so a cut line is seen and its end reached.
+fn render_diff_scrollbars(scroll: &UniformListScrollHandle) -> Scrollbar {
+    Scrollbar::new(scroll)
+        .id("git-diff-scrollbar")
+        .mode(ScrollbarMode::Always)
 }
 
 /// The bar above the diff: the path (`old → new` for a rename), the side and the counts.
@@ -510,6 +525,7 @@ impl GitPage {
             .line_height(metrics.line_height)
             .font_family(metrics.family.clone())
             .text_size(metrics.font_size)
+            .pr(px(SCROLLBAR_ROOM))
             .whitespace_nowrap();
         let gutters = metrics.chars(2. * (diff.number_digits as f32 + GUTTER_PADDING_CHARS));
         match diff.rows[row] {

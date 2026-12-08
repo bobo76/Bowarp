@@ -121,8 +121,10 @@ directly to model APIs.
   tooltip) so a row's buttons stay in reach.
 - Show the selected file's unified diff (staged or unstaged side; an untracked file as all
   added lines), with the changed words (or characters, a setting) of a changed line
-  highlighted when it resembles the line it replaces. A divider between the file list and the
-  diff resizes the list; its width is kept.
+  highlighted when it resembles the line it replaces. A line wider than the pane scrolls
+  sideways with its whole row (line numbers included), by Shift+wheel, a trackpad or a scroll
+  bar; each scroll bar shows while its direction overflows. A divider between the file list and
+  the diff resizes the list; its width is kept.
 - Stage or unstage a hunk or the selected lines from the diff, with the mouse or the keyboard.
 - Commit what is staged with a message (Ctrl+Enter); the repository's hooks run, and a failure
   shows git's message and keeps the message typed.
