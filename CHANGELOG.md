@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- File viewer: `.feature` files open as a readable Gherkin page (Feature, Rules, a card per
+  Background and Scenario with tags, bold step keywords, tables and doc strings), in any
+  spoken language Gherkin supports; Raw shows the file as written.
+- File viewer: when a reload turns a shown JSON or Gherkin file unreadable, the keyboard moves
+  to its source instead of being lost.
 - Git page: the diff shows scroll bars when it is taller or wider than the pane, so the end of a
   long line can be reached; Shift+wheel and trackpads scroll it sideways.
 - Command history: commands last run in the tab's current folder come first, both in the inline

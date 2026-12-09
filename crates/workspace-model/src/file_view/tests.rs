@@ -15,6 +15,9 @@ fn view_kinds() {
     assert!(!ViewKind::Image.has_rendered_view());
     assert!(ViewKind::Json.has_rendered_view());
     assert!(ViewKind::Svg.has_rendered_view());
+    assert_eq!(view_kind("login.feature"), ViewKind::Gherkin);
+    assert_eq!(view_kind("Login.FEATURE"), ViewKind::Gherkin);
+    assert!(ViewKind::Gherkin.has_rendered_view());
 }
 
 #[test]

@@ -37,6 +37,8 @@ pub enum ViewKind {
     Json,
     /// SVG: drawn as an image, or edited as source.
     Svg,
+    /// A Gherkin `.feature` file: shown as a page of its scenarios, or edited as source.
+    Gherkin,
     /// A raster image, drawn only.
     Image,
     /// Edited as source only.
@@ -46,7 +48,10 @@ pub enum ViewKind {
 impl ViewKind {
     /// Whether the file has a view besides its source.
     pub fn has_rendered_view(self) -> bool {
-        matches!(self, Self::Markdown | Self::Json | Self::Svg)
+        matches!(
+            self,
+            Self::Markdown | Self::Json | Self::Svg | Self::Gherkin
+        )
     }
 }
 
@@ -57,6 +62,7 @@ pub fn view_kind(name: &str) -> ViewKind {
         // JSONC allows comments, which the layout would refuse.
         Some("json") => ViewKind::Json,
         Some("svg") => ViewKind::Svg,
+        Some("feature") => ViewKind::Gherkin,
         _ if file_kind(name) == FileKind::Image => ViewKind::Image,
         _ => ViewKind::Source,
     }

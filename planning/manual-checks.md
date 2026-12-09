@@ -4,6 +4,12 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- Gherkin page in the file viewer (Windows, and Linux on a real display; Xvfb checked the
+  page, both notes, Raw/Rendered, a French file and a 4 800-line file in dark and light):
+  step keywords show in bold (no Markdown bold shows under Xvfb's variable Ubuntu font); the
+  cards and tag chips read well in the sepia theme; a 2 MB `.feature` opens without freezing
+  the window.
+
 - Git page diff scroll bars (Windows, Linux with a real mouse and trackpad; Xvfb checked
   dragging both bars, Shift+wheel and wheel buttons 6/7 only): on a file with a line wider than
   the pane, a two-finger sideways swipe and a tilt wheel scroll the rows sideways; the bottom

@@ -278,6 +278,44 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   toggles are kept per viewer (per tab) while the app runs, never saved; Ctrl+F reopens with
   the last query selected. [UX agent]
 
+## File viewer Gherkin page
+
+- **Built as generated Markdown in the existing rendered-Markdown view**, with a block surface
+  (the text view's `[!name]` container) per Background / Scenario / Outline as its card: the
+  page then gets the Markdown view's search, selection, copy, scrolling and reload
+  behavior with no new widget, and the next step's Ctrl+F only has to accept this page. A
+  card's title is a heading inside it (document text, so search finds scenario names), not
+  the container's own label. Text from the file is escaped and raw HTML is off, so `<name>`
+  placeholders and `*` show as written. Rejected: custom GPUI elements (the step's
+  wording), which would need search, highlighting, selection and long-file layout rebuilt.
+  **Cards don't collapse** in this step: the text view has no per-block folding, and
+  folded text would be missed by search. [UX agent; [user] chose this build without collapse]
+- **Layout**: the line above the page (where Markdown shows its folder) adds the spoken
+  language when not English ("Gherkin · Français"); the Feature's tags, its "Feature: name"
+  as the page title and its description as plain paragraphs. A Rule is a section heading
+  with its description, its cards following (surfaces don't nest). Card: tags first, then
+  "Scenario: name" / "Scenario Outline: name" with the file's own keyword (so an Outline is
+  told by its words, not a color), description, then the steps one per line with the keyword
+  in bold, And / But / `*` kept as written. Background cards are tinted apart from scenario
+  cards. Tags are inline code (the chip look the Markdown view already has); Outline
+  placeholders too. [UX agent]
+- **Tables and doc strings**: a step table and an Examples table are Markdown tables whose
+  first row is the header row (Markdown tables require one; true for Examples and most data
+  tables). Examples sit inside their Outline's card, each with its keyword, name, tags and
+  description. A doc string is a code block colored by its content type when the viewer knows
+  it. [UX agent]
+- **Comments are hidden** in the rendered page (the `# language:` line too), like Cucumber's
+  reports; Raw shows them. Rejected: dimmed comments (the Markdown view has no dim style).
+  [UX agent]
+- **Spoken languages**: the official Gherkin keyword list, all of it, as data in
+  workspace-model (MIT, attributed): any subset is an arbitrary cut, and the list is small.
+  An unknown `# language:` code shows the source editor under a muted note ("Unknown Gherkin
+  language 'xx': shown as written"), the toggle staying on Rendered, like invalid JSON. [UX agent]
+- **A file that isn't a feature** (no Feature line, or empty) shows the source editor under
+  "Not a Gherkin feature: no Feature line.", the invalid-JSON pattern. With a Feature line, the
+  page shows what was understood and keeps stray lines as plain text where they stand (the
+  Feature or card description they fall in), never failing the whole page. [UX agent]
+
 ## Git page
 
 - **The page replaces the tab like Settings**, with its own sidebar row and a title bar

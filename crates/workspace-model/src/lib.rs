@@ -4,9 +4,10 @@
 //! tab wants attention next, the window's title, how long a session has been in its status, and
 //! where the window and its tabs were when it closed, which running instance owns that save,
 //! which icon each new-tab launcher shows, the file explorer's tree, how the file viewer shows
-//! a file and how wide it is, the links in terminal output and documents, the
-//! shell commands run in the app (history), the shell integration marks (OSC 133) in a shell's
-//! output, the emoji a variation selector widens in it, the progress reports (OSC 9;4) in a program's output, how a running command is
+//! a file (a Gherkin feature file as a page) and how wide it is, the links in terminal output
+//! and documents, the shell commands run in the app (history), the shell integration marks
+//! (OSC 133) in a shell's output, the emoji a variation selector widens in it, the progress
+//! reports (OSC 9;4) in a program's output, how a running command is
 //! labeled and badged, which tabs closing would interrupt, which clipboard writes wait for the
 //! user, how far the mouse wheel scrolls, the performance readout's figures,
 //! the About dialog's version line, how box-drawing and block characters are drawn, the
@@ -31,6 +32,7 @@ mod exit_status;
 mod file_pane_features;
 pub mod file_tree;
 pub mod file_view;
+pub mod gherkin;
 pub mod git;
 mod history;
 mod history_features;

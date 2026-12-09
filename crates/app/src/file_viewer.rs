@@ -1,9 +1,9 @@
 //! The file viewer panel: a file clicked in the explorer (or a path Ctrl+clicked in the
-//! terminal), shown beside the terminal. Markdown, JSON and SVG have a rendered view (the page,
-//! the JSON laid out and colored, the drawing) and a raw one; other text files only the raw
-//! one, and images only the drawing. The raw view edits the file, and Ctrl+S saves it. Each tab
-//! has its own viewer. The file is read, checked and written off the UI thread, where a network
-//! or WSL file could freeze the window.
+//! terminal), shown beside the terminal. Markdown, JSON, SVG and Gherkin have a rendered view
+//! (the page, the JSON laid out and colored, the drawing, the scenarios) and a raw one; other
+//! text files only the raw one, and images only the drawing. The raw view edits the file, and
+//! Ctrl+S saves it. Each tab has its own viewer. The file is read, checked and written off the
+//! UI thread, where a network or WSL file could freeze the window.
 
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -15,11 +15,11 @@ use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVari
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::text::{MarkdownExtensions, TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme, IconName, Selectable, Sizable, WindowExt};
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Context, DevicePixels, Entity, EventEmitter,
-    Focusable, ImgResourceLoader, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    AnyElement, App, AppContext, ClickEvent, Context, DevicePixels, Div, Entity, EventEmitter,
+    Focusable, Hsla, ImgResourceLoader, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     ObjectFit, ParentElement, Render, RenderImage, Resource, SMOOTH_SVG_SCALE_FACTOR, SharedString,
     Size, Styled, StyledImage, Subscription, SvgRenderer, Task, WeakEntity, Window, div, img, px,
 };
@@ -28,6 +28,7 @@ use notify::{Event, EventKind};
 use workspace_model::display_path;
 use workspace_model::file_tree::entry_name;
 use workspace_model::file_view::{self, JsonError, ViewKind};
+use workspace_model::gherkin;
 use workspace_model::links;
 
 use crate::folder_watcher::{FolderWatcher, WatchesFolders};
@@ -71,6 +72,17 @@ enum Rendered {
     InvalidJson(JsonError),
     /// An SVG drawn from the text at its own size, or `Err` when it does not parse.
     Svg(Result<Arc<RenderImage>, ()>),
+    /// A feature file's page.
+    Gherkin(GherkinPage),
+    /// Why the feature file is shown as written (an unknown language, no Feature line).
+    UnreadableGherkin(String),
+}
+
+/// A feature file's page: Markdown made from the file, its cards drawn as block surfaces.
+struct GherkinPage {
+    page: MarkdownPage,
+    /// The spoken language's name, when not English.
+    language: Option<SharedString>,
 }
 
 /// The Markdown page: its state (text, highlights). The page scrolls itself and lays out only
@@ -111,8 +123,8 @@ pub struct FileViewer {
     /// The read of the file shown running off the UI thread: replacing or dropping it cancels
     /// it.
     reading: Option<Task<()>>,
-    /// The rendered view being made off the UI thread (pretty JSON, a drawn SVG): replacing or
-    /// dropping it cancels it, so a stale view never replaces a newer one.
+    /// The rendered view being made off the UI thread (pretty JSON, a drawn SVG, a feature
+    /// page): replacing or dropping it cancels it, so a stale view never replaces a newer one.
     rendering: Option<Task<()>>,
     /// Where to put the cursor once the file being read is shown.
     place: FilePlace,
@@ -306,6 +318,45 @@ impl FileViewer {
             Some(Rendered::InvalidJson(err)) => Some(Err(err.to_string())),
             _ => None,
         }
+    }
+
+    /// The feature page's text as shown, or the note above the raw editor; `None` when no
+    /// feature view is shown.
+    #[cfg(test)]
+    pub(crate) fn rendered_gherkin_for_test(&self, cx: &App) -> Option<Result<String, String>> {
+        match &self.open_file()?.rendered {
+            Some(Rendered::Gherkin(page)) => {
+                let text = page.page.state.read(cx).rendered_text();
+                Some(Ok(text.as_str().to_owned()))
+            }
+            Some(Rendered::UnreadableGherkin(note)) => Some(Err(note.clone())),
+            _ => None,
+        }
+    }
+
+    /// Whether the feature page holds the keyboard focus.
+    #[cfg(test)]
+    pub(crate) fn gherkin_page_focused_for_test(&self, window: &Window, cx: &App) -> bool {
+        let Some(Rendered::Gherkin(page)) = self.open_file().and_then(|f| f.rendered.as_ref())
+        else {
+            return false;
+        };
+        page.page.state.read(cx).focus_handle().is_focused(window)
+    }
+
+    /// Give the keyboard to the pretty JSON view or the feature page.
+    #[cfg(test)]
+    pub(crate) fn focus_rendered_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(file) = self.open_file() {
+            focus_rendered(file.rendered.as_ref(), window, cx);
+        }
+    }
+
+    /// Whether the raw editor holds the keyboard focus.
+    #[cfg(test)]
+    pub(crate) fn editor_focused_for_test(&self, window: &Window, cx: &App) -> bool {
+        self.open_file()
+            .is_some_and(|file| file.editor.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Whether the pretty JSON view holds the keyboard focus.
@@ -698,9 +749,9 @@ impl FileViewer {
     }
 
     /// Make the rendered view of `text`, replacing (cancelling) one still being made. The
-    /// Markdown page is shown at once: it parses itself off the UI thread. Pretty JSON and a
-    /// drawn SVG are made off the UI thread, where a large file would freeze the window; the
-    /// view shown until then stays.
+    /// Markdown page is shown at once: it parses itself off the UI thread. Pretty JSON, a drawn
+    /// SVG and a feature page are made off the UI thread, where a large file would freeze the
+    /// window; the view shown until then stays.
     fn start_render(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = self.open_file().map(|file| file.kind) else {
             return;
@@ -723,8 +774,8 @@ impl FileViewer {
     }
 
     /// Show the rendered view made of `prepared`. The raw editor holds the keyboard in the
-    /// rendered view only while it shows invalid JSON; the pretty view that replaces it takes
-    /// the keyboard over.
+    /// rendered view only while it shows invalid JSON or an unreadable feature file; the pretty
+    /// view or the feature page that replaces it takes the keyboard over.
     fn show_rendered(&mut self, prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.open_file_mut() else {
             return;
@@ -737,23 +788,30 @@ impl FileViewer {
             previous => previous,
         };
         let editor_focused = file.editor.read(cx).focus_handle(cx).is_focused(window);
+        let page_focused = previous
+            .as_ref()
+            .is_some_and(|shown| rendered_focused(shown, window, cx));
         file.rendered = rendered_view(prepared, previous, window, cx);
-        if file.mode == Mode::Rendered
-            && editor_focused
-            && let Some(Rendered::Json(pretty)) = &file.rendered
-        {
-            pretty.update(cx, |pretty, cx| pretty.focus(window, cx));
+        if file.mode != Mode::Rendered {
+            return;
+        }
+        if editor_focused {
+            focus_rendered(file.rendered.as_ref(), window, cx);
+        } else if page_focused && shows_editor(file.rendered.as_ref()) {
+            // The page that held the keyboard is gone: the source under the note takes it.
+            file.editor
+                .update(cx, |editor, cx| editor.focus(window, cx));
         }
     }
 
     /// Render the editor's text again if the rendered view shows the editor, as the invalid
-    /// JSON view does: the text may have been fixed there. Other rendered views can't be
-    /// edited, and switching to them from the raw view renders them again.
+    /// JSON and unreadable Gherkin views do: the text may have been fixed there. Other rendered
+    /// views can't be edited, and switching to them from the raw view renders them again.
     fn refresh_edited_rendered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.open_file() else {
             return;
         };
-        if file.mode != Mode::Rendered || !matches!(file.rendered, Some(Rendered::InvalidJson(_))) {
+        if file.mode != Mode::Rendered || !shows_editor(file.rendered.as_ref()) {
             return;
         }
         let text = file.editor.read(cx).value().to_string();
@@ -994,21 +1052,14 @@ impl FileViewer {
             (Mode::Rendered, Some(Rendered::Json(pretty))) => {
                 readonly_code_editor(pretty).into_any_element()
             }
-            (Mode::Rendered, Some(Rendered::InvalidJson(err))) => div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .child(
-                    div()
-                        .flex_none()
-                        .px_3()
-                        .py_2()
-                        .text_sm()
-                        .text_color(cx.theme().danger)
-                        .child(format!("Not valid JSON. {err}")),
-                )
-                .child(div().flex_1().min_h_0().child(raw_editor()))
-                .into_any_element(),
+            (Mode::Rendered, Some(Rendered::InvalidJson(err))) => note_over(
+                cx.theme().danger,
+                format!("Not valid JSON. {err}"),
+                raw_editor(),
+            ),
+            (Mode::Rendered, Some(Rendered::UnreadableGherkin(note))) => {
+                note_over(muted, note.clone(), raw_editor())
+            }
             (Mode::Rendered, Some(Rendered::Svg(Ok(image)))) => {
                 image_view(img(image.clone()), muted)
             }
@@ -1018,17 +1069,45 @@ impl FileViewer {
                 .text_color(muted)
                 .child(UNREADABLE_IMAGE)
                 .into_any_element(),
-            (Mode::Rendered, Some(Rendered::Markdown(page))) => self.render_markdown(page, cx),
+            (Mode::Rendered, Some(Rendered::Markdown(page))) => {
+                let view = TextView::new(&page.state);
+                self.render_page(view, self.folder_caption(), cx)
+            }
+            (Mode::Rendered, Some(Rendered::Gherkin(page))) => {
+                let view =
+                    TextView::new(&page.page.state).markdown_extensions(gherkin_extensions());
+                self.render_page(view, self.gherkin_caption(page), cx)
+            }
         }
     }
 
-    fn render_markdown(&self, page: &MarkdownPage, cx: &mut Context<Self>) -> AnyElement {
+    /// The shown file's folder, written short.
+    fn folder_caption(&self) -> Option<String> {
+        let folder = self.path.as_ref()?.parent()?;
+        Some(display_path(folder, self.home.as_deref()))
+    }
+
+    /// The folder, then the spoken language when not English (`… · Gherkin · Français`).
+    fn gherkin_caption(&self, page: &GherkinPage) -> Option<String> {
+        let folder = self.folder_caption();
+        let Some(language) = &page.language else {
+            return folder;
+        };
+        let language = format!("Gherkin · {language}");
+        Some(folder.map_or_else(
+            || language.clone(),
+            |folder| format!("{folder} · {language}"),
+        ))
+    }
+
+    /// A rendered page (Markdown, Gherkin) under its caption line.
+    fn render_page(
+        &self,
+        view: TextView,
+        caption: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let folder = self
-            .path
-            .as_ref()
-            .and_then(|path| path.parent())
-            .map(|folder| display_path(folder, self.home.as_deref()));
         let viewer = cx.entity().downgrade();
         div()
             .id("viewer-markdown")
@@ -1037,17 +1116,16 @@ impl FileViewer {
             .flex_col()
             .pl_5()
             .pt_4()
-            .children(folder.map(|folder| div().mb_3().text_xs().text_color(muted).child(folder)))
-            .child(
-                div().flex_1().min_h_0().child(
-                    TextView::new(&page.state)
-                        .scrollable(true)
-                        .selectable(true)
-                        .on_link_click(move |url, event, window, cx| {
-                            on_link_click(&viewer, url, event, window, cx);
-                        }),
-                ),
+            .children(
+                caption.map(|caption| div().mb_3().text_xs().text_color(muted).child(caption)),
             )
+            .child(div().flex_1().min_h_0().child(
+                view.scrollable(true).selectable(true).on_link_click(
+                    move |url, event, window, cx| {
+                        on_link_click(&viewer, url, event, window, cx);
+                    },
+                ),
+            ))
             .into_any_element()
     }
 }
@@ -1218,6 +1296,79 @@ fn image_resource(path: &Path) -> Resource {
     Resource::Path(Arc::from(path))
 }
 
+/// Whether the rendered view is the raw editor under a note (invalid JSON, an unreadable
+/// feature file).
+fn shows_editor(rendered: Option<&Rendered>) -> bool {
+    matches!(
+        rendered,
+        Some(Rendered::InvalidJson(_) | Rendered::UnreadableGherkin(_))
+    )
+}
+
+/// Whether the pretty JSON view or the feature page holds the keyboard.
+fn rendered_focused(rendered: &Rendered, window: &Window, cx: &App) -> bool {
+    match rendered {
+        Rendered::Json(pretty) => pretty.read(cx).focus_handle(cx).is_focused(window),
+        Rendered::Gherkin(page) => page.page.state.read(cx).focus_handle().is_focused(window),
+        _ => false,
+    }
+}
+
+/// Give the keyboard to the pretty JSON view or the feature page.
+fn focus_rendered(rendered: Option<&Rendered>, window: &mut Window, cx: &mut App) {
+    match rendered {
+        Some(Rendered::Json(pretty)) => pretty.update(cx, |pretty, cx| pretty.focus(window, cx)),
+        Some(Rendered::Gherkin(page)) => {
+            let handle = page.page.state.read(cx).focus_handle().clone();
+            window.focus(&handle, cx);
+        }
+        _ => {}
+    }
+}
+
+/// `note` in `color` above `content`, which fills the rest (the raw editor).
+fn note_over(color: Hsla, note: String, content: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(
+            div()
+                .flex_none()
+                .px_3()
+                .py_2()
+                .text_sm()
+                .text_color(color)
+                .child(note),
+        )
+        .child(div().flex_1().min_h_0().child(content))
+        .into_any_element()
+}
+
+/// The feature page's Markdown settings: no raw HTML (the file's `<placeholders>` show as
+/// written) and its cards. Rebuilt each frame: the same surfaces need no new parse.
+fn gherkin_extensions() -> MarkdownExtensions {
+    MarkdownExtensions::default()
+        .raw_html(false)
+        .block_surface(gherkin::SCENARIO_CARD, |_, cx| {
+            // Lighter than the tags' inline code, which uses the accent color.
+            gherkin_card(cx.theme().secondary.opacity(0.4), cx)
+        })
+        .block_surface(gherkin::BACKGROUND_CARD, |_, cx| {
+            gherkin_card(cx.theme().info.opacity(0.12), cx)
+        })
+}
+
+/// A card of the feature page (a Background, a Scenario), on `background`.
+fn gherkin_card(background: Hsla, cx: &App) -> Div {
+    div()
+        .p_3()
+        .rounded_md()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(background)
+}
+
 /// The editor for `state`, filling its space without a border of its own.
 fn editable_code_editor(state: &Entity<EditorState>) -> Editor {
     Editor::new(state).bordered(false).readonly(false).h_full()
@@ -1250,11 +1401,14 @@ enum Prepared {
     Json(Result<String, JsonError>),
     /// An SVG drawn from the text at its own size, or `Err` when it does not parse.
     Svg(Result<Arc<RenderImage>, ()>),
+    /// A feature file's page, or why it is shown as written.
+    Gherkin(Result<gherkin::Page, gherkin::Unreadable>),
     /// No rendered view.
     None,
 }
 
-/// Prepare the rendered view of `text`, a file of `kind`: pretty-print JSON, draw an SVG.
+/// Prepare the rendered view of `text`, a file of `kind`: pretty-print JSON, draw an SVG,
+/// read a feature file into its page.
 fn prepare(kind: ViewKind, text: String, svg: &SvgRenderer) -> Prepared {
     match kind {
         ViewKind::Markdown => Prepared::Markdown(text),
@@ -1265,6 +1419,7 @@ fn prepare(kind: ViewKind, text: String, svg: &SvgRenderer) -> Prepared {
                 .map_err(|err| log::debug!("file viewer: SVG not drawn: {err}")),
         ),
         ViewKind::Json => Prepared::Json(file_view::pretty_json(&text)),
+        ViewKind::Gherkin => Prepared::Gherkin(gherkin::page(&text)),
         ViewKind::Source | ViewKind::Image => Prepared::None,
     }
 }
@@ -1278,7 +1433,17 @@ fn rendered_view(
     cx: &mut Context<FileViewer>,
 ) -> Option<Rendered> {
     match prepared {
-        Prepared::Markdown(text) => Some(Rendered::Markdown(markdown_page(&text, previous, cx))),
+        Prepared::Markdown(text) => {
+            let previous = previous.and_then(|previous| match previous {
+                Rendered::Markdown(page) => Some(page),
+                _ => None,
+            });
+            Some(Rendered::Markdown(markdown_page(&text, previous, cx)))
+        }
+        Prepared::Gherkin(Ok(page)) => Some(Rendered::Gherkin(gherkin_page(page, previous, cx))),
+        Prepared::Gherkin(Err(unreadable)) => {
+            Some(Rendered::UnreadableGherkin(unreadable.to_string()))
+        }
         Prepared::Json(Ok(pretty)) => Some(json_view(pretty, previous, window, cx)),
         Prepared::Json(Err(err)) => Some(Rendered::InvalidJson(err)),
         Prepared::Svg(image) => Some(Rendered::Svg(image)),
@@ -1286,14 +1451,30 @@ fn rendered_view(
     }
 }
 
-/// The page showing `text`: the one of `previous` given the new text (it keeps its scroll
-/// position), else a new one.
-fn markdown_page(
-    text: &str,
+/// The feature page of `page`, reusing the one of `previous` (it keeps its scroll position).
+fn gherkin_page(
+    page: gherkin::Page,
     previous: Option<Rendered>,
     cx: &mut Context<FileViewer>,
+) -> GherkinPage {
+    let previous = previous.and_then(|previous| match previous {
+        Rendered::Gherkin(shown) => Some(shown.page),
+        _ => None,
+    });
+    GherkinPage {
+        page: markdown_page(&page.markdown, previous, cx),
+        language: page.language.map(SharedString::from),
+    }
+}
+
+/// The page showing `text`: `previous` given the new text (it keeps its scroll position),
+/// else a new one.
+fn markdown_page(
+    text: &str,
+    previous: Option<MarkdownPage>,
+    cx: &mut Context<FileViewer>,
 ) -> MarkdownPage {
-    if let Some(Rendered::Markdown(page)) = previous {
+    if let Some(page) = previous {
         page.state.update(cx, |state, cx| state.set_text(text, cx));
         return page;
     }
