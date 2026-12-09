@@ -1,7 +1,8 @@
-//! Search in the rendered Markdown view (Ctrl+F): a bar under the header with the query, the
-//! match count, previous / next, the case and whole-word toggles, and every match highlighted
-//! in the page. The matching runs off the UI thread (`workspace_model::text_search`) on the
-//! text the page renders, again whenever that text changes (a reload).
+//! Search in the rendered Markdown view and the feature page (Ctrl+F): a bar under the header
+//! with the query, the match count, previous / next, the case and whole-word toggles, and every
+//! match highlighted in the page. The matching runs off the UI thread
+//! (`workspace_model::text_search`) on the text the page renders, again whenever that text
+//! changes (a reload).
 
 use std::ops::Range;
 
@@ -67,9 +68,9 @@ enum Toggle {
 impl FileViewer {
     /// Ctrl+F: show the bar (a one-line selection in the page becomes the query) and focus its
     /// field with the query selected. `false` when the view has no search (only rendered
-    /// Markdown has one so far).
+    /// Markdown and the feature page have one so far).
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(page) = self.markdown_page() else {
+        let Some(page) = self.searchable_page() else {
             return false;
         };
         let page_state = page.read(cx);
@@ -127,7 +128,7 @@ impl FileViewer {
             return false;
         }
         self.hide_search(cx);
-        if let Some(page) = self.markdown_page() {
+        if let Some(page) = self.searchable_page() {
             let handle = page.read(cx).focus_handle().clone();
             window.focus(&handle, cx);
         }
@@ -147,16 +148,34 @@ impl FileViewer {
         search.searched = None;
         search.searching = None;
         search.running = None;
-        if let Some(page) = self.markdown_page() {
+        if let Some(page) = self.searchable_page() {
             page.update(cx, |page, cx| page.clear_range_highlights(cx));
         }
         cx.notify();
     }
 
+    /// The rendered view was replaced by one without search (a feature file that became
+    /// unreadable): close the bar, the source under the note taking the field's keyboard.
+    pub(super) fn close_search_without_page(
+        &mut self,
+        field_focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.search.shown || self.searchable_page().is_some() {
+            return;
+        }
+        self.hide_search(cx);
+        if let Some(file) = self.open_file().filter(|_| field_focused) {
+            file.editor
+                .update(cx, |editor, cx| editor.focus(window, cx));
+        }
+    }
+
     /// The page notified: search again when its text changed (a reload), keeping the current
     /// match as the nearest one, without scrolling.
     pub(super) fn on_page_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(page) = self.markdown_page().filter(|_| self.search.shown) else {
+        let Some(page) = self.searchable_page().filter(|_| self.search.shown) else {
             return;
         };
         let text = page.read(cx).rendered_text();
@@ -181,7 +200,7 @@ impl FileViewer {
 
     /// Search the page's text for the query off the UI thread, replacing a search running.
     fn run_search(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        let (Some(page), Some(input)) = (self.markdown_page(), &self.search.input) else {
+        let (Some(page), Some(input)) = (self.searchable_page(), &self.search.input) else {
             return;
         };
         let query = input.read(cx).value().to_string();
@@ -211,7 +230,7 @@ impl FileViewer {
         pick: Pick,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = self.markdown_page() else {
+        let Some(page) = self.searchable_page() else {
             return;
         };
         if page.read(cx).rendered_text() != text {
@@ -257,7 +276,7 @@ impl FileViewer {
     /// The page's state when the matches were found in the text it shows now (not between a
     /// reload and the search of its new text).
     fn page_of_matches(&self, cx: &Context<Self>) -> Option<Entity<TextViewState>> {
-        let page = self.markdown_page()?;
+        let page = self.searchable_page()?;
         let searched = self.search.searched.as_ref()?;
         (page.read(cx).rendered_text() == *searched).then_some(page)
     }
@@ -319,14 +338,15 @@ impl FileViewer {
             .collect()
     }
 
-    /// The page's state while the rendered Markdown view shows.
-    fn markdown_page(&self) -> Option<Entity<TextViewState>> {
+    /// The page's state while the rendered Markdown view or the feature page shows.
+    fn searchable_page(&self) -> Option<Entity<TextViewState>> {
         let file = self.open_file()?;
         if file.mode != super::Mode::Rendered {
             return None;
         }
         match &file.rendered {
             Some(super::Rendered::Markdown(page)) => Some(page.state.clone()),
+            Some(super::Rendered::Gherkin(page)) => Some(page.page.state.clone()),
             _ => None,
         }
     }
@@ -356,10 +376,10 @@ impl FileViewer {
         }
     }
 
-    /// The bar, while it shows over rendered Markdown.
+    /// The bar, while it shows over rendered Markdown or the feature page.
     pub(super) fn render_search_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let input = self.search.input.as_ref().filter(|_| self.search.shown)?;
-        self.markdown_page()?;
+        self.searchable_page()?;
         let query = input.read(cx).value();
         let search = &self.search;
         let count = text_search::match_count_label(&query, search.current, search.matches.len());
@@ -466,18 +486,18 @@ impl FileViewer {
             }))
     }
 
-    /// Focus the rendered Markdown page, as a click in it does.
+    /// Focus the rendered Markdown or feature page, as a click in it does.
     #[cfg(test)]
     pub(crate) fn focus_page_for_test(&self, window: &mut Window, cx: &mut gpui_kit::App) {
-        let page = self.markdown_page().expect("rendered Markdown shows");
+        let page = self.searchable_page().expect("a searchable page shows");
         let handle = page.read(cx).focus_handle().clone();
         window.focus(&handle, cx);
     }
 
-    /// Whether the rendered Markdown page has focus.
+    /// Whether the rendered Markdown or feature page has focus.
     #[cfg(test)]
     pub(crate) fn page_focused_for_test(&self, window: &Window, cx: &gpui_kit::App) -> bool {
-        self.markdown_page()
+        self.searchable_page()
             .is_some_and(|page| page.read(cx).focus_handle().is_focused(window))
     }
 

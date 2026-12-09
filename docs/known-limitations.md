@@ -113,12 +113,12 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   only shows Needs attention.
 - Not supported in the file viewer: AVIF images (GPUI's decoder lacks it: "The image could
   not be read."), a `#heading` in a document link (the file opens at the top).
-- Markdown search in the file viewer starts at the top of the page, or at the current match
-  when the query or a toggle changes, not at the first line in view: the rendered page tells
-  where a text offset is drawn but not which text is at the top. Searching the page needs the
-  page to have keyboard focus first (click in it): Ctrl+F in the explorer or the terminal
-  does not reach the viewer. Matches are literal and case is compared one character at a time
-  (`İ` matches only itself). A match in what the page draws outside its text (HTML blocks,
+- Search of the rendered Markdown and Gherkin pages in the file viewer starts at the top of the
+  page, or at the current match when the query or a toggle changes, not at the first line in view:
+  the rendered page tells where a text offset is drawn but not which text is at the top. Searching
+  the page needs the page to have keyboard focus first (click in it): Ctrl+F in the explorer or the
+  terminal does not reach the viewer. Matches are literal and case is compared one character at a
+  time (`İ` matches only itself). A match in what the page draws outside its text (HTML blocks,
   inline objects) counts but is not tinted.
 - Gherkin page in the file viewer: cards don't collapse; a table cell's `\n` shows as a space;
   a `# language:` header counts only among the comments and blank lines that start the file;

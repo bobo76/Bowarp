@@ -11,9 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Search the Gherkin page with Ctrl+F**, like the rendered Markdown view
-  (`file_viewer/search.rs`): matches in step text, names, tables and doc strings (cards don't
-  collapse, docs/ux-decisions.md). Add it to README.md when built.
 - **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
   Move to trash), today it stays open on a file that no longer exists. Also when a deleted
   folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer
@@ -89,7 +86,9 @@ UX item IDs), in order:
   and re-runs the query, docs/ux-decisions.md "File viewer search"); Ctrl+H adds a replace
   field with Replace and Replace all in editable source mode. Replacements update the editor
   buffer and mark it unsaved, using the existing Save and unsaved-edit confirmation flow;
-  read-only and rendered views only get search.
+  read-only and rendered views only get search. Today Ctrl+F in the source editor (Raw, and
+  under the unreadable-file note) opens the editor's own search panel, which
+  docs/ux-decisions.md "File viewer search" says stays off: replace it with the bar.
 - **Add Ctrl+Shift+X to close the file viewer.** From either the terminal or the viewer, using the
   same unsaved-edit confirmation as its close button. Return focus to the terminal after
   closing; do nothing when no viewer is open.
@@ -225,11 +224,6 @@ limitations in [docs/remote.md](../docs/remote.md). In order:
 
 On the Git page.
 
-- **Sort the Git page's repository list by name** (today in the order of the tabs' folders, the
-  selected tab's first, `git::repos_of`). Case-insensitive by `RepoEntry::name`, then by root
-  path for same-named repositories (worktrees); the shown repository is still chosen by
-  `choose_repo` (selected tab's, else the shown one), not by position. Update
-  `lists_each_repository_once_selected_first`.
 - **Let the user discard part of a file's changes**, a hunk or the selected lines (today only
   a whole file), from the diff's unstaged side, with a confirmation naming what is lost, like
   discarding a file.

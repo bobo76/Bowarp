@@ -40,9 +40,8 @@ pub struct RepoEntry {
     pub name: String,
 }
 
-/// The repositories `folders` are in, each once, in the order of the first folder in it (so
-/// the selected tab's folder, given first, gives the first entry). Folders outside a work tree
-/// are left out. Runs `git`: call it off the UI thread.
+/// The repositories `folders` are in, each once, sorted by name ([`sort_by_name`]). Folders
+/// outside a work tree are left out. Runs `git`: call it off the UI thread.
 pub fn repos_of(folders: &[PathBuf]) -> Vec<RepoEntry> {
     let mut repos: Vec<RepoEntry> = Vec::new();
     for (index, folder) in folders.iter().enumerate() {
@@ -58,7 +57,13 @@ pub fn repos_of(folders: &[PathBuf]) -> Vec<RepoEntry> {
             repos.push(repo);
         }
     }
+    sort_by_name(&mut repos);
     repos
+}
+
+/// Sort `repos` by name ignoring case, then by top folder (same-named worktrees).
+fn sort_by_name(repos: &mut [RepoEntry]) {
+    repos.sort_by_cached_key(|repo| (repo.name.to_lowercase(), repo.root.clone()));
 }
 
 /// The repository to show from those `found`: the `selected` tab's, else the one `shown`

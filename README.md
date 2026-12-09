@@ -642,19 +642,21 @@ SVG and Gherkin, checked Raw/Rendered choices. The existing mode buttons and Ctr
 | Keys | Action |
 |---|---|
 | Ctrl+S | Save the file (a `●` after its name marks unsaved edits) |
-| Ctrl+F | Search the rendered Markdown view (click in the page first); again: back to the field with the query selected |
+| Ctrl+F | Search the rendered Markdown or Gherkin page (click in the page first); again: back to the field with the query selected |
 | Enter / Shift+Enter | Next / previous match, wrapping around (in the search field) |
 | Alt+C / Alt+W | Match case / whole word on or off (in the search field) |
 | Esc | Close the search bar and go back to the page (in the field or the page) |
 
-Search (rendered Markdown only so far) shows a bar under the header: the query, "N of M" (or
-"0 matches"), previous / next, close, and the "Aa" (match case) and "W" (whole word) toggles
-at the field's right end, both off by default. Every match is tinted in the page with the
-terminal palette's search colors, the current one stronger, and scrolled to when it is off
-screen. A one-line selection in the page becomes the query. The bar stays while you work in
-the terminal (Esc there is the terminal's); the Raw view, another file or closing the panel
-closes it, and a reload on disk change searches the new text again without scrolling. Each
-tab's panel keeps its query and toggles until it closes; they are never saved.
+Search (rendered Markdown and Gherkin pages only so far; on a Gherkin page card titles, steps,
+tables and doc strings) shows a bar under the header: the query, "N of M" (or "0 matches"),
+previous / next, close, and the "Aa" (match case) and "W" (whole word) toggles at the field's
+right end, both off by default. Every match is tinted in the page with the terminal palette's
+search colors, the current one stronger, and scrolled to when it is off screen. A one-line
+selection in the page becomes the query. The bar stays while you work in the terminal (Esc
+there is the terminal's); the Raw view, a feature file that becomes unreadable on reload,
+another file or closing the panel closes it, and a reload on disk change searches the new text
+again without scrolling. Each tab's panel keeps its query and toggles until it closes; they are
+never saved.
 
 Opening another file, closing the panel or the tab with unsaved edits asks "Save changes?"
 (Save, the default, Discard or Cancel); closing the window asks once for every file with
@@ -672,10 +674,11 @@ repository it showed), and close the row with its × or Ctrl+Shift+W. Ctrl+Shift
 the page shows goes back to the tab; clicking the button again while the page has the
 keyboard does too. The **Git page** switch (Settings → Workspace) turns the page off.
 
-The header's repository picker lists every repository the open tabs are in, the selected
-tab's first. Next to it, the current branch's button opens the branch picker (also `B` in the
-file list or the diff), and a Refresh button reads the status again. The page refreshes by
-itself when the index, HEAD or a changed file's folder changes.
+The header's repository picker lists every repository the open tabs are in, sorted by name
+(ignoring case); the page opens on the selected tab's. Next to it, the current branch's button
+opens the branch picker (also `B` in the file list or the diff), and a Refresh button reads the
+status again. The page refreshes by itself when the index, HEAD or a changed file's folder
+changes.
 
 Drag the edge between the list and the diff to resize the list (170 to 680 px; a narrow window
 narrows the list first, the diff keeping 320 px); double-click it for the default width. The

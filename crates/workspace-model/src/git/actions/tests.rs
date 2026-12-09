@@ -14,7 +14,7 @@ fn committed_repo() -> Option<TempDir> {
 }
 
 #[test]
-fn lists_each_repository_once_selected_first() {
+fn lists_each_repository_once_by_name() {
     let Some(first) = committed_repo() else {
         return;
     };
@@ -34,8 +34,10 @@ fn lists_each_repository_once_selected_first() {
     ]);
 
     let names: Vec<_> = repos.iter().map(|repo| repo.name.as_str()).collect();
-    let expected = |dir: &TempDir| dir.0.file_name().unwrap().to_string_lossy().into_owned();
-    assert_eq!(names, [expected(&second), expected(&first)]);
+    let name = |dir: &TempDir| dir.0.file_name().unwrap().to_string_lossy().into_owned();
+    let mut expected = [name(&second), name(&first)];
+    expected.sort_by_key(|name| name.to_lowercase());
+    assert_eq!(names, expected);
     assert!(repos[0].git_dir.join("HEAD").is_file());
     assert!(repos_of(std::slice::from_ref(&outside.0)).is_empty());
 }
@@ -62,10 +64,38 @@ fn a_linked_worktree_has_its_own_git_dir() {
     let repos = repos_of(&[target.clone(), main.0.clone()]);
 
     assert_eq!(repos.len(), 2);
-    assert_eq!(repos[0].name, "wt");
-    assert!(repos[0].git_dir.join("index").is_file());
-    assert_ne!(repos[0].git_dir, repos[1].git_dir);
-    assert!(repos[0].git_dir.starts_with(&repos[1].git_dir));
+    let (worktree, main) = if repos[0].name == "wt" {
+        (&repos[0], &repos[1])
+    } else {
+        (&repos[1], &repos[0])
+    };
+    assert_eq!(worktree.name, "wt");
+    assert!(worktree.git_dir.join("index").is_file());
+    assert_ne!(worktree.git_dir, main.git_dir);
+    assert!(worktree.git_dir.starts_with(&main.git_dir));
+}
+
+#[test]
+fn sorts_by_name_ignoring_case_then_by_folder() {
+    let entry = |name: &str, root: &str| RepoEntry {
+        root: PathBuf::from(root),
+        git_dir: PathBuf::from(root).join(".git"),
+        name: name.to_string(),
+    };
+    let mut repos = [
+        entry("beta", "/b/beta"),
+        entry("app", "/z/app"),
+        entry("Alpha", "/x/Alpha"),
+        entry("app", "/a/app"),
+    ];
+
+    sort_by_name(&mut repos);
+
+    let roots: Vec<_> = repos
+        .iter()
+        .map(|repo| repo.root.to_str().unwrap())
+        .collect();
+    assert_eq!(roots, ["/x/Alpha", "/a/app", "/z/app", "/b/beta"]);
 }
 
 #[test]

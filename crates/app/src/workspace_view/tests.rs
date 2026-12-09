@@ -974,6 +974,94 @@ fn ctrl_f_searches_the_rendered_markdown_page(cx: &mut gpui_kit::TestAppContext)
 }
 
 #[gpui::test]
+fn ctrl_f_searches_the_feature_page(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("viewer-gherkin-search", cx);
+    let file = h.folder.join("pay.feature");
+    let feature = "Feature: Shop\n  Scenario: Pay by card\n    Given a cart with\n      \
+        | item | price |\n      | apple | 3 |\n    When I pay\n      \"\"\"\n      \
+        card number\n      \"\"\"\n";
+    std::fs::write(&file, feature).unwrap();
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let id = workspace.tabs[0].id;
+            workspace.open_file_in(id, file.clone(), FilePlace::default(), window, cx);
+        });
+    });
+    h.cx.run_until_parked();
+    let viewer = h.state().2.expect("viewer").upgrade().unwrap();
+    let count = |h: &mut PanesHarness| {
+        h.cx.run_until_parked();
+        h.cx.update(|_, cx| viewer.read(cx).search_count_for_test(cx))
+    };
+    let keys = |h: &mut PanesHarness, keys: &str| {
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.cx.simulate_keystrokes(keys);
+    };
+    // The text of each match, the current one first.
+    let found = |h: &mut PanesHarness| {
+        let page =
+            h.cx.update(|_, cx| viewer.read(cx).rendered_gherkin_for_test(cx));
+        let Some(Ok(page)) = page else {
+            panic!("the feature page shows");
+        };
+        let (current, matches) =
+            h.cx.update(|_, cx| viewer.read(cx).search_matches_for_test());
+        let current = current.map(|range| page[range].to_owned());
+        let matches: Vec<String> = matches
+            .into_iter()
+            .map(|range| page[range].to_owned())
+            .collect();
+        (current, matches)
+    };
+    h.cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        viewer.update(cx, |viewer, cx| viewer.focus_page_for_test(window, cx));
+    });
+
+    // A card title and a doc string.
+    keys(&mut h, "ctrl-f");
+    h.cx.simulate_input("card");
+    assert_eq!(count(&mut h).as_deref(), Some("1 of 2"));
+    assert_eq!(
+        found(&mut h),
+        (Some("card".to_owned()), vec!["card".to_owned(); 2])
+    );
+    // A step and a table cell.
+    keys(&mut h, "ctrl-f");
+    h.cx.simulate_input("a");
+    keys(&mut h, "alt-w");
+    assert_eq!(
+        count(&mut h).as_deref(),
+        Some("1 of 1"),
+        "the step's lone a"
+    );
+    keys(&mut h, "ctrl-f");
+    h.cx.simulate_input("apple");
+    assert_eq!(count(&mut h).as_deref(), Some("1 of 1"));
+    assert_eq!(found(&mut h).0.as_deref(), Some("apple"));
+
+    // A reload searches the new text again.
+    std::fs::write(
+        &file,
+        feature.replace("| 3 |", "| 3 |\n      | apple | 4 |"),
+    )
+    .unwrap();
+    h.cx.update(|window, cx| viewer.update(cx, |viewer, cx| viewer.reload_for_test(window, cx)));
+    assert_eq!(count(&mut h).as_deref(), Some("1 of 2"));
+
+    // The file loses its Feature line: the source under the note has no search, so the bar
+    // closes and the source takes the field's keyboard.
+    h.cx.update(|window, _| window.activate_window());
+    std::fs::write(&file, "Scenario: Pay\n  Given an apple\n").unwrap();
+    h.cx.update(|window, cx| viewer.update(cx, |viewer, cx| viewer.reload_for_test(window, cx)));
+    assert_eq!(count(&mut h), None);
+    assert!(h.cx.update(|window, cx| viewer.read(cx).editor_focused_for_test(window, cx)));
+    keys(&mut h, "ctrl-f");
+    assert_eq!(count(&mut h), None, "no search under the note");
+}
+
+#[gpui::test]
 fn edits_typed_while_a_save_writes_stay_unsaved(cx: &mut gpui_kit::TestAppContext) {
     let mut h = PanesHarness::new("viewer-save-race", cx);
     h.open_file();
