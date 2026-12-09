@@ -230,6 +230,10 @@ Git page switch and key:
   the key and the button show the selected tab's repository; the sidebar row returns to the
   one shown. The button's tooltip reads "Git (Ctrl+Shift+G)"; Settings → Keyboard lists
   "Show the Git page, or go back to the tab" and a rebind applies.
+- Repository picker order (Windows, Linux): with tabs in three repositories named e.g.
+  `zeta`, `Alpha`, `beta` and `zeta` selected, the page opens on `zeta` and the picker
+  lists `Alpha`, `beta`, `zeta` with `zeta` checked; two same-named worktrees are listed by
+  folder.
 
 Tab hover card "Changed files" piece:
 

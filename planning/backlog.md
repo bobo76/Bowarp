@@ -224,11 +224,6 @@ limitations in [docs/remote.md](../docs/remote.md). In order:
 
 On the Git page.
 
-- **Sort the Git page's repository list by name** (today in the order of the tabs' folders, the
-  selected tab's first, `git::repos_of`). Case-insensitive by `RepoEntry::name`, then by root
-  path for same-named repositories (worktrees); the shown repository is still chosen by
-  `choose_repo` (selected tab's, else the shown one), not by position. Update
-  `lists_each_repository_once_selected_first`.
 - **Let the user discard part of a file's changes**, a hunk or the selected lines (today only
   a whole file), from the diff's unstaged side, with a confirmation naming what is lost, like
   discarding a file.

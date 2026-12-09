@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Git page: the repository picker lists repositories by name (ignoring case) instead of in tab
+  order; the page still opens on the selected tab's repository.
 - File viewer: Ctrl+F searches the Gherkin page (scenario names, steps, tables and doc strings),
   like rendered Markdown.
 - File viewer: `.feature` files open as a readable Gherkin page (Feature, Rules, a card per

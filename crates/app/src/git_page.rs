@@ -101,9 +101,9 @@ pub fn init(cx: &mut App) {
 
 /// Something to do with `git`, in the order asked.
 enum Op {
-    /// List the repositories of these folders (the selected tab's first) and read the status
-    /// of the chosen one: the repository of `selected` (the selected tab's folder) when given
-    /// and in one, else the one shown when still listed, else the first.
+    /// List the repositories of these folders (sorted by name) and read the status of the
+    /// chosen one: the repository of `selected` (the selected tab's folder) when given and in
+    /// one, else the one shown when still listed, else the first.
     FindRepos {
         folders: Vec<PathBuf>,
         selected: Option<PathBuf>,
@@ -323,9 +323,9 @@ impl GitPage {
         &self.focus
     }
 
-    /// The page shows: list the repositories of `folders` (the tabs' folders, the selected
-    /// tab's first) and read the chosen one's status, then watch it. The one chosen is the
-    /// repository `selected` (the selected tab's folder) is in, when given and in one.
+    /// The page shows: list the repositories of `folders` (the tabs' folders), sorted by name,
+    /// and read the chosen one's status, then watch it. The one chosen is the repository
+    /// `selected` (the selected tab's folder) is in, when given and in one.
     pub fn show(
         &mut self,
         folders: Vec<PathBuf>,

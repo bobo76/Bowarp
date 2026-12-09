@@ -674,10 +674,11 @@ repository it showed), and close the row with its × or Ctrl+Shift+W. Ctrl+Shift
 the page shows goes back to the tab; clicking the button again while the page has the
 keyboard does too. The **Git page** switch (Settings → Workspace) turns the page off.
 
-The header's repository picker lists every repository the open tabs are in, the selected
-tab's first. Next to it, the current branch's button opens the branch picker (also `B` in the
-file list or the diff), and a Refresh button reads the status again. The page refreshes by
-itself when the index, HEAD or a changed file's folder changes.
+The header's repository picker lists every repository the open tabs are in, sorted by name
+(ignoring case); the page opens on the selected tab's. Next to it, the current branch's button
+opens the branch picker (also `B` in the file list or the diff), and a Refresh button reads the
+status again. The page refreshes by itself when the index, HEAD or a changed file's folder
+changes.
 
 Drag the edge between the list and the diff to resize the list (170 to 680 px; a narrow window
 narrows the list first, the diff keeping 320 px); double-click it for the default width. The
