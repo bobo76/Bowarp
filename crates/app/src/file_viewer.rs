@@ -132,7 +132,7 @@ pub struct FileViewer {
     saving: Option<Task<()>>,
     /// For shortening the folder to `~` in the header.
     home: Option<PathBuf>,
-    /// Ctrl+F in the rendered Markdown view.
+    /// Ctrl+F in the rendered Markdown view and the feature page.
     search: ViewerSearch,
 }
 
@@ -777,6 +777,7 @@ impl FileViewer {
     /// rendered view only while it shows invalid JSON or an unreadable feature file; the pretty
     /// view or the feature page that replaces it takes the keyboard over.
     fn show_rendered(&mut self, prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) {
+        let search_focused = self.search_has_focus(window, cx);
         let Some(file) = self.open_file_mut() else {
             return;
         };
@@ -802,6 +803,7 @@ impl FileViewer {
             file.editor
                 .update(cx, |editor, cx| editor.focus(window, cx));
         }
+        self.close_search_without_page(search_focused, window, cx);
     }
 
     /// Render the editor's text again if the rendered view shows the editor, as the invalid

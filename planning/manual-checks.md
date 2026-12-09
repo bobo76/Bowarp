@@ -8,7 +8,8 @@ not what was already tested. Remove an entry once checked; a failed check become
   page, both notes, Raw/Rendered, a French file and a 4 800-line file in dark and light):
   step keywords show in bold (no Markdown bold shows under Xvfb's variable Ubuntu font); the
   cards and tag chips read well in the sepia theme; a 2 MB `.feature` opens without freezing
-  the window.
+  the window. Ctrl+F on the page (Xvfb checked Linux): matches in a card title, a step, a
+  table cell and a doc string are tinted on Windows too, and in the sepia and light themes.
 
 - Git page diff scroll bars (Windows, Linux with a real mouse and trackpad; Xvfb checked
   dragging both bars, Shift+wheel and wheel buttons 6/7 only): on a file with a line wider than
