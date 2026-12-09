@@ -1060,6 +1060,121 @@ fn saving_fixed_json_in_the_rendered_view_shows_it_pretty(cx: &mut gpui_kit::Tes
 }
 
 #[gpui::test]
+fn saving_a_fixed_feature_file_in_the_rendered_view_shows_its_page(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("viewer-gherkin-save", cx);
+    let file = h.folder.join("pay.feature");
+    std::fs::write(&file, "Scenario: Pay\n  Given a cart\n").unwrap();
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let id = workspace.tabs[0].id;
+            workspace.open_file_in(id, file.clone(), FilePlace::default(), window, cx);
+        });
+    });
+    h.cx.run_until_parked();
+    let viewer = h.state().2.expect("viewer").upgrade().unwrap();
+    let rendered = |h: &mut PanesHarness| {
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.cx.run_until_parked();
+        h.cx.update(|_, cx| viewer.read(cx).rendered_gherkin_for_test(cx))
+    };
+    assert_eq!(
+        rendered(&mut h),
+        Some(Err("Not a Gherkin feature: no Feature line.".to_owned())),
+        "opens on the source under the note"
+    );
+
+    // The note shows the editor: add the Feature line there and save.
+    h.cx.update(|window, _| window.activate_window());
+    h.cx.update(|window, cx| {
+        viewer.update(cx, |viewer, cx| viewer.focus_editor_for_test(window, cx))
+    });
+    h.cx.update(|window, cx| {
+        viewer.update(cx, |viewer, cx| {
+            viewer.edit_for_test(
+                "Feature: Shop\nScenario: Pay\n  Given a <cart>\n",
+                window,
+                cx,
+            )
+        })
+    });
+    h.cx.update(|window, cx| viewer.update(cx, |viewer, cx| viewer.save_for_test(window, cx)));
+    let Some(Ok(page)) = rendered(&mut h) else {
+        panic!("the feature page shows");
+    };
+    assert!(page.contains("Feature: Shop"), "{page}");
+    assert!(page.contains("Scenario: Pay"), "{page}");
+    assert!(page.contains("Given a <cart>"), "shown as written: {page}");
+    assert!(!page.contains("[!"), "the card marker is not text: {page}");
+    assert!(
+        h.cx.update(|window, cx| viewer.read(cx).gherkin_page_focused_for_test(window, cx)),
+        "the page takes the keyboard from the raw editor"
+    );
+}
+
+#[gpui::test]
+fn a_feature_page_with_the_keyboard_that_becomes_unreadable_hands_it_to_the_source(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("viewer-gherkin-reload", cx);
+    let file = h.folder.join("pay.feature");
+    std::fs::write(&file, "Feature: Shop\nScenario: Pay\n  Given a cart\n").unwrap();
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let id = workspace.tabs[0].id;
+            workspace.open_file_in(id, file.clone(), FilePlace::default(), window, cx);
+        });
+    });
+    h.cx.run_until_parked();
+    let viewer = h.state().2.expect("viewer").upgrade().unwrap();
+    let rendered = |h: &mut PanesHarness| {
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.cx.run_until_parked();
+        h.cx.update(|_, cx| viewer.read(cx).rendered_gherkin_for_test(cx))
+    };
+    let reload = |h: &mut PanesHarness| {
+        h.cx.update(|window, cx| {
+            viewer.update(cx, |viewer, cx| viewer.reload_for_test(window, cx))
+        });
+        h.cx.run_until_parked();
+    };
+    let Some(Ok(page)) = rendered(&mut h) else {
+        panic!("opens on the page");
+    };
+    assert!(page.contains("Given a cart"), "{page}");
+
+    // The page keeps its place when the file changes; the new text shows.
+    std::fs::write(&file, "Feature: Shop\nScenario: Pay\n  Given a basket\n").unwrap();
+    reload(&mut h);
+    let Some(Ok(page)) = rendered(&mut h) else {
+        panic!("still the page");
+    };
+    assert!(page.contains("Given a basket"), "{page}");
+
+    // The page holds the keyboard when the file loses its Feature line.
+    h.cx.update(|window, _| window.activate_window());
+    h.cx.update(|window, cx| {
+        viewer.update(cx, |viewer, cx| viewer.focus_rendered_for_test(window, cx))
+    });
+    assert!(h.cx.update(|window, cx| viewer.read(cx).gherkin_page_focused_for_test(window, cx)));
+    std::fs::write(&file, "Scenario: Pay\n  Given a basket\n").unwrap();
+    reload(&mut h);
+    assert!(matches!(rendered(&mut h), Some(Err(_))), "the note shows");
+    assert!(
+        h.cx.update(|window, cx| viewer.read(cx).editor_focused_for_test(window, cx)),
+        "the source under the note takes the keyboard"
+    );
+
+    // Fixed, the page is back.
+    std::fs::write(&file, "Feature: Shop\nScenario: Pay\n  Given a cart\n").unwrap();
+    reload(&mut h);
+    assert!(matches!(rendered(&mut h), Some(Ok(_))));
+}
+
+#[gpui::test]
 fn file_panes_switch_off_after_discarding_every_edit(cx: &mut gpui_kit::TestAppContext) {
     let mut h = PanesHarness::new("panes-discard", cx);
     let viewer = h.open_dirty_viewer();

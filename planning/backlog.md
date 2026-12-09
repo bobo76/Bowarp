@@ -11,17 +11,9 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Show `.feature` files as a readable Gherkin page in the file viewer** (today plain text),
-  like the rendered Markdown view, with the Rendered/Source toggle keeping the raw text.
-  - Parser in `workspace-model` (pure, unit-tested; line-based): Feature with its description,
-    Rule, Background, Scenario and Scenario Outline with their tags, steps (Given / When /
-    Then / And / But / `*`), step tables, doc strings, Examples tables and comments;
-    `# language:` headers for other spoken languages' keywords, or plain text when unknown.
-  - `ViewKind::Gherkin` for `.feature` in `file_viewer.rs`, parsed off the UI thread: a
-    Feature header, then a card per Background / Scenario (collapsible) with tags as chips,
-    step keywords in bold, tables as aligned tables and doc strings as code blocks.
-  - Ctrl+F search on the page, like the rendered Markdown view (`file_viewer/search.rs`).
-  - Add it to docs/features.md and README.md when built.
+- **Search the Gherkin page with Ctrl+F**, like the rendered Markdown view
+  (`file_viewer/search.rs`): matches in step text, names, tables and doc strings (cards don't
+  collapse, docs/ux-decisions.md). Add it to README.md when built.
 - **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
   Move to trash), today it stays open on a file that no longer exists. Also when a deleted
   folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer

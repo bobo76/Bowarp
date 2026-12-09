@@ -612,14 +612,22 @@ at least 240 px, the terminal 480 px, about 60 columns, unless the window is too
 both); double-click it for the default 45% of the space the sidebar and explorer leave. The
 width is the same in every tab, follows window resizes and is saved in the settings file.
 
-Markdown, JSON and SVG have two views, picked in the panel's header:
+Markdown, JSON, SVG and Gherkin (`.feature`) have two views, picked in the panel's header:
 
 - **Rendered**: Markdown as a formatted page, whose links to other files open them in the
   panel (folders in the explorer, web links in the browser); JSON laid out one member per
   line, colored, with fold arrows by the line numbers (hover them) to collapse an object or
   array. Keys keep their order and values stay as written. JSON that doesn't parse shows the
   error's line and column above the source, editable: once fixed and saved, it is laid out.
-  SVG drawn as an image.
+  SVG drawn as an image. A Gherkin feature as a page: the Feature's tags, title and
+  description, each Rule as a heading, then a card per Background (tinted apart) and Scenario
+  or Scenario Outline with its tags, title, description and steps (keyword in bold, one per
+  line); tables as tables, doc strings (after a step) as code blocks (colored when their content type is a
+  language the viewer knows), an Outline's `<placeholders>` as code and its Examples inside
+  its card. Comments are left out. A `# language:` header picks the spoken language's
+  keywords, named above the page when not English. A file with an unknown language, or no
+  Feature line, shows its source, editable, under a note saying why; once fixed and saved, it
+  is shown as a page.
 - **Raw**: the file as written, colored and editable.
 
 Other files open in the raw view only, colored for JSON, JavaScript, TypeScript (and TSX),
@@ -628,8 +636,8 @@ ICO, TIFF) are drawn fit to the panel, never larger than their own size, with th
 in the header; one that does not decode (AVIF is not supported) shows "The image could not be
 read." Files over 2 MB, other binary files and files that aren't UTF-8 are not shown.
 
-The header's overflow menu provides Save (enabled for unsaved edits) and, for Markdown, JSON
-and SVG, checked Raw/Rendered choices. The existing mode buttons and Ctrl+S still work.
+The header's overflow menu provides Save (enabled for unsaved edits) and, for Markdown, JSON,
+SVG and Gherkin, checked Raw/Rendered choices. The existing mode buttons and Ctrl+S still work.
 
 | Keys | Action |
 |---|---|

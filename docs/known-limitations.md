@@ -120,6 +120,11 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   does not reach the viewer. Matches are literal and case is compared one character at a time
   (`İ` matches only itself). A match in what the page draws outside its text (HTML blocks,
   inline objects) counts but is not tinted.
+- Gherkin page in the file viewer: cards don't collapse; a table cell's `\n` shows as a space;
+  a `# language:` header counts only among the comments and blank lines that start the file;
+  a step or table outside a Background, Scenario or Outline (or Examples, for tables) shows
+  as description text; a `"""` or ```` ``` ```` line opens a doc string only right after a
+  step (as in Cucumber), elsewhere it is text.
 - File viewer images: still WebP files share animated GIF/WebP's 2 MB limit (other images
   50 MB), and images over 16384 pixels on a side are refused rather than scaled down.
 - An OSC 8 link spanning several lines: only its row is underlined.

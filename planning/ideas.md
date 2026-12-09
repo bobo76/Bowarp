@@ -3,6 +3,9 @@
 Not committed to; not in [docs/features.md](../docs/features.md) until picked, then moved to
 [planning/backlog.md](backlog.md).
 
+- Collapsible scenario cards on the Gherkin page: the page is shown through the rendered
+  Markdown view, whose text view has no per-block folding; folding would also need search to
+  open a folded card holding a match.
 - Variation-selector emoji as real wide characters: today `EmojiWidener` (workspace-model)
   adds a space after a one-column character that U+FE0F widens (`⚙️`), before the terminal
   parses the output, because `alacritty_terminal` keeps such a character one column wide (its
