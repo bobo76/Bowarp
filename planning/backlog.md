@@ -11,6 +11,18 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
+- **Color Gherkin files in the file viewer** like an editor does: the `Scenario:` /
+  `Feature:` / `Background:` lines, the step keywords (`Given`, `When`, `Then`, `And`, `But`,
+  in the file's language) and `"quoted"` values each in their own color.
+  - Rendered view: `workspace_model::gherkin` already splits each step into keyword and text;
+    also split the text into plain and quoted parts (unit-tested: escaped quotes, an unclosed
+    quote, `<placeholders>` in outlines), and color them through `gherkin_extensions()`
+    (`file_viewer.rs`) with theme colors (e.g. `danger` keywords, `info` strings, `primary`
+    headers) so light and dark both read well.
+  - Source view: the same colors while editing, through the editor's highlighter, if
+    gpui-component can take a Gherkin grammar; else leave it plain and note it in
+    docs/known-limitations.md.
+  - Update docs/features.md, README.md and CHANGELOG.md when built.
 - **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
   Move to trash), today it stays open on a file that no longer exists. Also when a deleted
   folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer
