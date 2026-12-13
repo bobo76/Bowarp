@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Git page: the branch picker shows the current branch's name in neon green.
+
 ## 0.4.16
 
 - Git page: the repository picker lists repositories by name (ignoring case) instead of in tab
