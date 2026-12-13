@@ -12,9 +12,10 @@ use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Task, WeakEntity, Window, actions, div, px,
+    ParentElement, SharedString, Styled, Task, WeakEntity, Window, actions, div, px, rgb,
 };
 use workspace_model::git::{self, BranchChoice, Branches, SwitchPlan};
 
@@ -27,6 +28,8 @@ const PICKER_CONTEXT: &str = "GitBranchPicker";
 const PICKER_WIDTH: f32 = 340.;
 /// The most the list grows before it scrolls.
 const PICKER_LIST_HEIGHT: f32 = 320.;
+/// The current branch's name: neon "Matrix" green, the same in every theme.
+const MATRIX_GREEN: u32 = 0x00FF41;
 /// The sections, in order.
 const SECTIONS: [&str; 2] = ["Local", "Remote"];
 
@@ -201,7 +204,13 @@ impl ListDelegate for BranchDelegate {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().min_w_0().truncate().child(name))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .when(current, |name| name.text_color(rgb(MATRIX_GREEN)))
+                                .child(name),
+                        )
                         .children(note.map(|note| div().text_xs().text_color(muted).child(note))),
                 ),
         )
