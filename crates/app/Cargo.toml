@@ -23,6 +23,8 @@ gpui-kit = { workspace = true, features = [
     "tree-sitter-typescript",
     "tree-sitter-yaml",
 ] }
+# The GitLab token lives in the OS credential store (`gitlab_token.rs`), never in a file.
+keyring-core = "1"
 # Only to read an image's dimensions from its header. These are the formats GPUI decodes, so
 # nothing is compiled that GPUI doesn't already build.
 image = { version = "0.25.10", default-features = false, features = [
@@ -68,6 +70,18 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Controls",
 ] }
 raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies.windows-native-keyring-store]
+version = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies.apple-native-keyring-store]
+version = "1"
+features = ["keychain"]
+
+# The Secret Service over zbus (pure Rust, no libdbus to install).
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies.zbus-secret-service-keyring-store]
+version = "1"
+features = ["crypto-rust"]
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

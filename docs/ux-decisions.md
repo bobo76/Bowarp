@@ -376,6 +376,54 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   killed checkout would leave a half-switched tree; the Refresh button's busy state shows it
   runs. [UX agent]
 
+## Merge Requests (GitLab connection)
+
+- **A "Merge Requests" Settings page, after Git**, holding a "GitLab connection" group now
+  and later the page switch on top (as "Git page" heads Settings → Git), subscriptions,
+  polling and reminder delays. Named after the page users will look for, not "GitLab".
+  [UX agent]
+- **Instance URL**: empty means not set (nothing connects), placeholder names gitlab.com as
+  an example. Saved like other text fields (Enter or leaving the field), normalized in
+  `workspace-model` and shown normalized: spaces trimmed, `https://` added when no scheme,
+  trailing slashes and anything from `/-/` or `/api/v4` on dropped. Other paths stay
+  (GitLab under a subpath), so a pasted project URL is caught by Test's "not a GitLab server"
+  hint instead. `http://` is allowed but Test's result warns that the token travels
+  unencrypted. [UX agent]
+- **The token is stored per instance URL** in the OS credential store: a token is never sent
+  to another host after a URL change or typo, and switching back finds it again. A URL with
+  no token reads "No token stored"; tokens of old URLs stay in the store. [UX agent]
+- **Token field**: masked (with the input's show toggle while typing), saved on Enter or
+  leaving the field like other text fields, then emptied; it never shows a stored token back.
+  Once stored, the field stays empty with a placeholder saying a token is stored and pasting
+  replaces it, and a "Remove token" button (no confirmation: pasting again undoes it)
+  appears. An empty field never removes. Store writes run off the UI thread. [UX agent]
+- **The credential store is read once per app run**, lazily when the page first shows (Linux
+  may raise an unlock prompt; never on every page open), and the result kept in memory. Test
+  reads it again, so a token changed by another instance is picked up there. [UX agent]
+- **No credential store** (e.g. Linux without Secret Service): the token field is disabled
+  and its description says the system credential store is unavailable, with its error, and
+  that the token is never written to a file. No file fallback. [UX agent]
+- **A failed read is tried again when the page is shown again** (one new read per page show,
+  never on every frame): a locked store whose unlock prompt was dismissed, or a Secret Service
+  that started after the app, doesn't disable the field for the whole run. The credential store
+  is not kept when it failed to open. The field stays disabled with the error meanwhile.
+  [pipeline]
+- **"Test connection" is a "Connection" row after URL and token**: the result line is its
+  description (icon plus text, never color alone), the button its control. States: "Not
+  tested"; "Testing…" (static, button disabled); "Connected as Name (@username)", plus the
+  token's expiry date when it has one; "Set the GitLab URL first"; "No token stored";
+  "Unreachable:" + the error (host not found, TLS failure; full text in a tooltip); "No answer
+  from <host>" after a fixed timeout; "Token rejected: wrong, expired or revoked" (401);
+  "Token lacks the read_api scope" (403); "Not a GitLab server at <URL>: use the server's
+  address, not a project's" (404 or not GitLab's JSON). The page asks for a `read_api` token
+  in the token row's description. [UX agent]
+- **Test results last for the app run only**, kept when leaving Settings, reset to "Not
+  tested" when the URL or token changes. Saving a token tests once by itself (a single request
+  on the user's gesture); a URL edit doesn't, nor does opening the page. A test going on when
+  the page closes finishes, keyed by URL. [UX agent]
+- **Keyboard**: Tab walks URL, token, Remove token, Test connection. Enter saves the field it
+  is in (in the token field, saves and tests); focus stays in the field. [UX agent]
+
 ## Remote hosts (Settings page)
 
 - **Server state line**: one line at the top of each host's fields, an icon plus text (never

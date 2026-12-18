@@ -143,6 +143,37 @@ directly to model APIs.
 - Change the working tree only to discard or switch branches: otherwise the page changes only
   the index and makes commits.
 
+## Merge Requests Page
+
+- Open a Merge Requests page from the title bar or with a key (pressed again, back to the tab),
+  in place of the selected tab, with its own sidebar row, like the Git page; a switch turns the
+  page off.
+- Connect to a GitLab instance (its URL, self-hosted included) with the user's personal access
+  token, kept out of the settings file.
+- Subscribe to GitLab projects: only the projects a user subscribes to send them alerts and
+  reminders, and all users of the app subscribed to a project are its reviewers (no server, no
+  bot account: each app asks GitLab what waits on its own user).
+- List the open merge requests of the subscribed projects in two groups: the user's own, and
+  the others' to review, each with its state (waiting for review, N threads to address, to
+  re-check) and a link to open it in the browser.
+- Alert the user when someone else opens a merge request in a subscribed project, or moves one
+  out of Draft, and when someone comments on one of the user's merge requests.
+- Remind, while a merge request is open and not a Draft:
+  - nobody has reviewed it yet: every subscriber but its author;
+  - reviewers commented and its author has not started (no reply to a thread, no push since
+    the first review comment): its author;
+  - its author started but threads are still unresolved: the reviewers who commented.
+- Let the user set the delay before the first reminder and between reminders.
+- Keep the GitLab URL, subscriptions, reminder delays and polling interval in the settings
+  file, and the snoozes, clears and what was already seen in a plain JSON file in the config
+  folder (read-modify-write, entries dropped once a merge request is merged or closed); GitLab
+  itself stays the source of the merge requests and their threads.
+- Offer on each reminder: snooze it for a chosen number of hours, or clear it (no more
+  reminders for that merge request until its state changes).
+- Show the alerts and reminders as in-app notifications and as a count on the page's sidebar
+  row; checking GitLab runs off the UI thread, every few minutes, and never while the page is
+  switched off or no project is subscribed.
+
 ## Agent Activity and Attention
 
 - Indicate when an agent is working, idle, waiting for user input or permission,

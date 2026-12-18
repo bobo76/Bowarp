@@ -4,6 +4,15 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- GitLab token in the credential store (Windows Credential Manager; Linux with a Secret
+  Service such as GNOME Keyring or KWallet, and one without; tests use an in-memory store):
+  Settings → Merge Requests, set a GitLab URL, paste a token and press Enter: the field empties,
+  its placeholder and description say a token is stored, Remove token appears, and Windows
+  Credential Manager lists `<url>.agent-workspace-gitlab`. Restart the app: the page still says
+  a token is stored (one read, a Linux unlock prompt at most once per run). Remove token: the
+  entry is gone. Change the URL: "No token stored"; switch back: the token is found again.
+  Linux without a Secret Service: the token field is disabled and names the store's error.
+
 - Gherkin page in the file viewer (Windows, and Linux on a real display; Xvfb checked the
   page, both notes, Raw/Rendered, a French file and a 4 800-line file in dark and light):
   step keywords show in bold (no Markdown bold shows under Xvfb's variable Ubuntu font); the
