@@ -155,6 +155,10 @@ pub struct Settings {
     /// How finely the Git page diff highlights the changed text of a changed line.
     #[serde(deserialize_with = "lenient")]
     pub git_diff_highlight: DiffHighlight,
+    /// The GitLab instance's URL, normalized (`crate::gitlab::normalize_instance_url`); empty
+    /// (the default) when not set. Its token is in the OS credential store, never here.
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_url: String,
     /// Fields this version doesn't know, written back as they were.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

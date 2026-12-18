@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Settings: a new Merge Requests page takes the GitLab instance URL (self-hosted included) and a
+  personal access token, kept in the system's credential store (Windows Credential Manager, the
+  macOS Keychain or the Linux Secret Service), never in the settings file; Remove token deletes it.
 - Git page: the branch picker shows the current branch's name in neon green.
 
 ## 0.4.16

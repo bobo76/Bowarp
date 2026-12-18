@@ -12,6 +12,7 @@ mod file_explorer;
 mod file_viewer;
 mod folder_watcher;
 mod git_page;
+mod gitlab_token;
 mod history;
 mod history_popup;
 mod hooks;

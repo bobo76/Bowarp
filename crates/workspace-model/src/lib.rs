@@ -12,8 +12,8 @@
 //! user, how far the mouse wheel scrolls, the performance readout's figures,
 //! the About dialog's version line, how box-drawing and block characters are drawn, the
 //! user's settings file and keyboard shortcuts, the
-//! command palette's matching, and the window background's opacity and blur. No UI
-//! dependency.
+//! command palette's matching, the GitLab instance URL, and the window background's opacity and
+//! blur. No UI dependency.
 
 // Long test scenarios are exempt from the function length limit (docs/code-quality.md).
 #![cfg_attr(test, allow(clippy::too_many_lines))]
@@ -34,6 +34,7 @@ pub mod file_tree;
 pub mod file_view;
 pub mod gherkin;
 pub mod git;
+pub mod gitlab;
 mod history;
 mod history_features;
 mod history_shells;

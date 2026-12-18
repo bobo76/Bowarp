@@ -927,6 +927,20 @@ attention request goes to the system, and a toast already on screen stays until 
 Toasts that answer something you did (save or delete errors, history cleared, failed starts)
 and the persistent fallback-shell warning always show.
 
+### Merge Requests
+
+Settings → Merge Requests holds the GitLab connection. **GitLab URL** (`gitlab_url`, empty by
+default: not connected) is the server's address, self-hosted included; it is saved with
+`https://` when no scheme is given, without trailing slashes or anything from `/-/` or
+`/api/v4` on. **Personal access token** (a token with the `read_api` scope) is masked, with a
+toggle to show it while typing; Enter or leaving the field saves it to the system credential
+store (Windows Credential Manager, the Secret Service on Linux, the macOS Keychain) for that
+URL and empties the field. The token is never shown back nor written to `settings.json`: once
+one is stored the field says so, pasting another replaces it, and **Remove token** deletes it.
+Each URL keeps its own token, so changing the URL shows "No token stored" until one is saved
+for it. The store is read once per run, when the page first shows; without a usable store
+(Linux without a Secret Service) the field is disabled and names the store's error.
+
 ### Remote hosts
 
 Settings → Remote hosts lists the machines whose shells and agents can open in tabs here

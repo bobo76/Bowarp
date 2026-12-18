@@ -874,7 +874,7 @@ impl TerminalView {
         cx.emit(TabChanged);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_location_for_test(&mut self, location: Location, cx: &mut Context<Self>) {
         self.set_location(location, cx);
     }

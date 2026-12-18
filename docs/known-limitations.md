@@ -381,3 +381,7 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   change or hook event, or when they are selected.
 - Git page merge conflicts are listed (`!`) but can't be resolved, discarded or staged by line
   on the page. No key opens the page (the title bar button does).
+- The GitLab token is kept per instance URL: tokens of URLs no longer set stay in the system
+  credential store until removed by hand there (Remove token removes only the current URL's).
+  On Linux the token needs a Secret Service (GNOME Keyring, KWallet) over D-Bus: without one
+  the token can't be saved, and it is never written to a file instead.
