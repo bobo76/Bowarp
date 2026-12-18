@@ -50,6 +50,7 @@ Retros are about **the pipeline, not the step**: how to make the next run faster
    - for a layout step (new pane, divider, fixed width), decide what happens at the smallest page (window minimum minus sidebar and explorer; GPUI UI entry), and give agent 1 the harness coordinates of the element to drive and the expected pixel numbers at the default geometry.
 
 ## Every agent prompt
+- Restate the agent's own section (and these bullets) in its prompt instead of asking it to read this whole plan.
 - First command: append `begin` with the task; last command, after the commit and the retro: append `end` with the outcome.
 - Stage files by path, never `git add -A`/`.`; leave files the agent didn't change alone. Never stage `pipeline/` (only this plan there is tracked); don't edit `pipeline/PIPELINE.md` (I commit it) or `CHANGELOG.md` (I write it at the squash).
 - "Before anything else, read these memory files:" + absolute paths of the entries for this agent (see "Project memory"), never their text; don't edit them.
