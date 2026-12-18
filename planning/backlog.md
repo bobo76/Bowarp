@@ -9,6 +9,38 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
+### Merge Requests
+
+The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
+
+- **Connect to GitLab.** Settings take the instance URL (self-hosted included) and a personal
+  access token kept in the OS credential store, never in `settings.json`; a "Test connection"
+  button says whether both work. The HTTP crate must pass `cargo deny`; requests run off the
+  UI thread.
+- **Show the merge requests of subscribed GitLab projects on a Merge Requests page.** A title
+  bar button, a key and a sidebar row, like the Git page, and a switch turning it off. Subscribe
+  to projects (kept in the settings file); "Mine" and "To review" lists of open merge requests
+  with their state (waiting for review, N threads to address, to re-check) and a link to open
+  each in the browser. GitLab REST v4 (merge requests, discussions, commits), polled every few
+  minutes (a setting), never while the page is off or nothing is subscribed.
+- **Alert when a merge request opens or gets a comment.** Someone else opening one in a
+  subscribed project, or moving one out of Draft, alerts every other subscriber; a comment on
+  the user's merge request alerts its author. In-app notifications and a count on the page's
+  sidebar row. What was already seen goes in `merge_requests.json` in the config folder, plain
+  JSON written read-modify-write like `tabs.json` (a write racing another instance may lose
+  an entry, accepted; JSON Lines with compaction if that annoys); an entry is dropped once its
+  merge request is merged or closed.
+- **Remind about stuck merge requests.** The rules in `workspace-model`, pure and
+  unit-tested: from a merge request's author, draft flag, discussions (resolvable, resolved,
+  note authors and times), last push and the user, who is reminded and why: nobody reviewed
+  yet, every subscriber but the author; reviewers commented and the author has not started (no
+  reply, no push since the first review comment), the author; the author started but threads
+  are unresolved, the reviewers who commented. Settings for the delay before the first reminder
+  and between reminders.
+- **Snooze or clear a reminder.** Each reminder offers Snooze (a chosen number of hours) or
+  Clear (no reminder for that merge request until its state changes), kept in
+  `merge_requests.json` keyed by merge request and state.
+
 ### General
 
 - **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
@@ -34,6 +66,16 @@ user would notice; the details after it are for whoever builds it. The target is
   command. "Bell and finished-command marks" (on): off means a bell, or a long command ending,
   in a tab that isn't selected leaves no mark. Merge with the planned "Long-command completion
   status" switch below, or keep that one under it; decide when building.
+- **Add a switch so the wheel never types into a program while the window is in the
+  background.** "Background wheel scrolls history only" (`background_wheel_history_only`,
+  off by default; a plain `bool`, so the lenient default fits). Today a wheel over an inactive
+  window (Windows scrolls the window under the pointer) does what it does when focused:
+  wheel reports to a mouse-tracking program, or Up/Down arrows on the alternate screen, which
+  can move a background Copilot or Claude Code through its history or menus. On:
+  `TerminalView::on_scroll` (`terminal_view/pointer.rs`) checks `window.is_window_active()`
+  and, when inactive, scrolls the scrollback (`WheelAction::Scrollback`) or, with none (the
+  alternate screen), does nothing. Never focuses or activates the window. Decide in
+  `mouse::wheel_action` (an `active` flag) so it stays unit-tested.
 
 ### UX review items
 
