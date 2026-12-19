@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 agent-status.workspace = true
 agentws-remote.workspace = true
+chrono = { workspace = true, features = ["clock"] }
 directories.workspace = true
 futures.workspace = true
 gpui-kit = { workspace = true, features = [

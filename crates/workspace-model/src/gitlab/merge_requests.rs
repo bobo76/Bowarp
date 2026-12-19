@@ -1,0 +1,536 @@
+//! The Merge Requests page's lists: the open merge requests of the subscribed projects, read
+//! per project (`GET /projects/:id/merge_requests?state=opened`, page by page) and split
+//! against the current user (`GET /user`) into "Mine" (Drafts included) and "To review"
+//! (others' open merge requests, their Drafts only counted). [`Board`] keeps the last good
+//! list of each project across polls, so a failed poll or project leaves the lists shown.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use serde::de::Deserializer;
+use serde::{Deserialize, Serialize};
+
+use super::connection::{self, HttpOutcome, TestResult};
+use super::projects::Project;
+use crate::time::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
+
+#[cfg(test)]
+mod tests;
+
+/// Merge requests per page asked for: GitLab's maximum.
+pub const PER_PAGE: usize = 100;
+/// The most pages read of one project: past them the list is cut.
+pub const MAX_PAGES: u32 = 20;
+/// Projects asked at once in one poll.
+pub const CONCURRENT_PROJECTS: usize = 4;
+/// The wait after a 429 without a usable `Retry-After`.
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+/// The longest `Retry-After` honored: the longest "Check every" interval.
+const MAX_RETRY_AFTER: u64 = CheckInterval::MAX as u64 * SECONDS_PER_MINUTE;
+const SECONDS_PER_DAY: u64 = 24 * SECONDS_PER_HOUR;
+/// Rows PageUp and PageDown move by.
+pub const PAGE_ROWS: usize = 10;
+const TOO_MANY_REQUESTS: u16 = 429;
+const FORBIDDEN: u16 = 403;
+const NOT_FOUND: u16 = 404;
+
+/// One open merge request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeRequest {
+    pub project_id: u64,
+    /// The subscribed project's path (`group/project`).
+    pub project_path: String,
+    pub iid: u64,
+    pub title: String,
+    pub web_url: String,
+    pub author_id: u64,
+    pub author: String,
+    pub draft: bool,
+    /// When it was opened, in seconds since 1970 (0 when GitLab's text didn't read).
+    pub created: i64,
+    /// GitLab's `updated_at` as written: a note or a push changes it.
+    pub updated_at: String,
+    /// [`Self::updated_at`] in seconds since 1970 (0 when it didn't read).
+    pub updated: i64,
+}
+
+#[derive(Deserialize)]
+struct MergeRequestJson {
+    iid: u64,
+    title: String,
+    web_url: String,
+    author: AuthorJson,
+    #[serde(default)]
+    draft: bool,
+    /// The Draft flag before GitLab 14.
+    #[serde(default)]
+    work_in_progress: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct AuthorJson {
+    id: u64,
+    name: String,
+}
+
+impl MergeRequestJson {
+    fn into_request(self, project: &Project) -> MergeRequest {
+        MergeRequest {
+            project_id: project.id,
+            project_path: project.path.clone(),
+            iid: self.iid,
+            title: self.title,
+            web_url: self.web_url,
+            author_id: self.author.id,
+            author: self.author.name,
+            draft: self.draft || self.work_in_progress,
+            created: seconds(&self.created_at),
+            updated: seconds(&self.updated_at),
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// Whether `url` is a web page's (http or https), as GitLab's `web_url` should be: anything
+/// else (a file, a share, another scheme) is never opened, whatever the server sends.
+pub fn is_web_link(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// An RFC 3339 time (GitLab's) in seconds since 1970; 0 when it doesn't read.
+pub fn seconds(time: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(time).map_or(0, |time| time.timestamp())
+}
+
+/// The request for page `page` (from 1) of `project_id`'s open merge requests.
+pub fn list_path(project_id: u64, page: u32) -> String {
+    format!(
+        "/api/v4/projects/{project_id}/merge_requests?state=opened&per_page={PER_PAGE}&page={page}"
+    )
+}
+
+/// Why a request of a poll failed, and what polling does about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// 401, or a 403 on the user: polling stops until the URL or token changes or the user
+    /// refreshes.
+    Rejected(String),
+    /// 429: the next poll waits this long.
+    RateLimited(Duration),
+    /// Anything else: retried at the next interval.
+    Failed(String),
+}
+
+impl Failure {
+    /// The error as the banner names it.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Rejected(text) | Self::Failed(text) => text.clone(),
+            Self::RateLimited(wait) => {
+                format!(
+                    "GitLab asks to wait {} s (too many requests)",
+                    wait.as_secs()
+                )
+            }
+        }
+    }
+}
+
+/// What an outcome other than a 200 answer means; `url` is the instance (normalized).
+fn failure(outcome: HttpOutcome, url: &str) -> Failure {
+    if let HttpOutcome::Answer {
+        status: TOO_MANY_REQUESTS,
+        headers,
+        ..
+    } = &outcome
+    {
+        return Failure::RateLimited(retry_after(headers.retry_after.as_deref()));
+    }
+    let problem = connection::problem(outcome);
+    let text = connection::result_text(&problem, url);
+    match problem {
+        TestResult::Rejected => Failure::Rejected(text),
+        _ => Failure::Failed(text),
+    }
+}
+
+/// A `Retry-After` in seconds, at most [`MAX_RETRY_AFTER`]; [`RATE_LIMIT_WAIT`] when absent
+/// or a date.
+pub fn retry_after(value: Option<&str>) -> Duration {
+    value
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(RATE_LIMIT_WAIT, |seconds| {
+            Duration::from_secs(seconds.clamp(1, MAX_RETRY_AFTER))
+        })
+}
+
+#[derive(Deserialize)]
+struct UserJson {
+    id: u64,
+}
+
+/// The current user's id from the answer to [`connection::USER_PATH`]: a 403 rejects the
+/// token too.
+pub fn user_answer(outcome: HttpOutcome, url: &str) -> Result<u64, Failure> {
+    match outcome {
+        HttpOutcome::Answer {
+            status: 200, body, ..
+        } => serde_json::from_str::<UserJson>(&body)
+            .map(|user| user.id)
+            .map_err(|_| not_gitlab(url)),
+        HttpOutcome::Answer {
+            status: FORBIDDEN, ..
+        } => Err(Failure::Rejected(connection::result_text(
+            &TestResult::MissingScope,
+            url,
+        ))),
+        other => Err(failure(other, url)),
+    }
+}
+
+fn not_gitlab(url: &str) -> Failure {
+    Failure::Failed(connection::result_text(&TestResult::NotGitLab, url))
+}
+
+/// One page of a project's list, and the next page's number when there is one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListPage {
+    pub merge_requests: Vec<MergeRequest>,
+    pub next_page: Option<u32>,
+}
+
+/// One page of `project`'s open merge requests, or why it couldn't be read: a 403 or 404
+/// fails the project alone (deleted, or no access).
+pub fn list_answer(
+    outcome: HttpOutcome,
+    project: &Project,
+    url: &str,
+) -> Result<ListPage, Failure> {
+    match outcome {
+        HttpOutcome::Answer {
+            status: 200,
+            body,
+            headers,
+        } => parse_page(&body, project, url).map(|merge_requests| ListPage {
+            merge_requests,
+            next_page: next_page(headers.next_page.as_deref()),
+        }),
+        HttpOutcome::Answer {
+            status: FORBIDDEN | NOT_FOUND,
+            ..
+        } => Err(Failure::Failed("not found, or no access".to_owned())),
+        other => Err(failure(other, url)),
+    }
+}
+
+fn parse_page(body: &str, project: &Project, url: &str) -> Result<Vec<MergeRequest>, Failure> {
+    let list: Vec<MergeRequestJson> = serde_json::from_str(body).map_err(|_| not_gitlab(url))?;
+    Ok(list
+        .into_iter()
+        .map(|json| json.into_request(project))
+        .collect())
+}
+
+/// `X-Next-Page` as a page number; empty (the last page) or absent is none.
+fn next_page(value: Option<&str>) -> Option<u32> {
+    value.and_then(|value| value.trim().parse().ok())
+}
+
+/// Whether to ask for `next` after `pages` pages were read: never past [`MAX_PAGES`].
+pub fn wants_page(next: Option<u32>, pages: u32) -> Option<u32> {
+    next.filter(|_| pages < MAX_PAGES)
+}
+
+/// What one poll gave: the user and each subscribed project's list, or a failure of the
+/// poll as a whole (the token, the user, the network).
+pub type PollOutcome = Result<Polled, Failure>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Polled {
+    pub user_id: u64,
+    pub projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>,
+}
+
+/// The lists as the last polls left them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    user_id: Option<u64>,
+    /// The last good list of each project, by id.
+    lists: BTreeMap<u64, Vec<MergeRequest>>,
+    /// The projects whose last list failed: (path, error).
+    project_errors: Vec<(String, String)>,
+    /// The last poll's failure, as a whole or a 429 on a project.
+    failure: Option<Failure>,
+}
+
+impl Board {
+    /// Take a poll's outcome; whether it was good (the lists were read: "Updated" moves on).
+    pub fn apply(&mut self, outcome: PollOutcome) -> bool {
+        match outcome {
+            Err(failure) => {
+                self.failure = Some(failure);
+                false
+            }
+            Ok(polled) => {
+                self.apply_polled(polled);
+                true
+            }
+        }
+    }
+
+    fn apply_polled(&mut self, polled: Polled) {
+        self.user_id = Some(polled.user_id);
+        self.failure = None;
+        self.project_errors.clear();
+        for (project, result) in polled.projects {
+            match result {
+                Ok(list) => {
+                    self.lists.insert(project.id, list);
+                }
+                Err(failure) => self.project_failed(project, failure),
+            }
+        }
+    }
+
+    /// A project's list failed: its last list stays, it is named; a 429 delays the next poll.
+    fn project_failed(&mut self, project: Project, failure: Failure) {
+        self.project_errors.push((project.path, failure.text()));
+        if let Failure::RateLimited(_) = failure {
+            self.failure = Some(failure);
+        }
+    }
+
+    /// Drop the lists of projects no longer subscribed.
+    pub fn retain_projects(&mut self, ids: &[u64]) {
+        self.lists.retain(|id, _| ids.contains(id));
+    }
+
+    /// Whether any poll was good: the lists can show.
+    pub fn listed(&self) -> bool {
+        self.user_id.is_some()
+    }
+
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failure.as_ref()
+    }
+
+    /// Whether polling stopped (the token was rejected) until a change or a refresh.
+    pub fn stopped(&self) -> bool {
+        matches!(self.failure, Some(Failure::Rejected(_)))
+    }
+
+    /// When to poll next, polling every `interval`: none once stopped.
+    pub fn next_delay(&self, interval: Duration) -> Option<Duration> {
+        match &self.failure {
+            Some(Failure::Rejected(_)) => None,
+            Some(Failure::RateLimited(wait)) => Some(*wait),
+            _ => Some(interval),
+        }
+    }
+
+    /// The banner's lines, if any; `updated` is the last good poll's local time (`HH:MM`).
+    pub fn banner(&self, updated: Option<&str>) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .failure
+            .iter()
+            .map(|failure| failure_line(failure, updated))
+            .collect();
+        lines.extend(
+            self.project_errors
+                .iter()
+                .map(|(path, error)| format!("Couldn't list {path}: {error}")),
+        );
+        lines
+    }
+
+    /// The lists split and sorted for the page.
+    pub fn sections(&self) -> Sections {
+        let Some(user_id) = self.user_id else {
+            return Sections::default();
+        };
+        let mut sections = Sections::default();
+        for request in self.lists.values().flatten() {
+            sections.add(request.clone(), user_id);
+        }
+        sections.mine.sort_by(longest_waiting_first);
+        sections.to_review.sort_by(longest_waiting_first);
+        sections
+    }
+}
+
+fn failure_line(failure: &Failure, updated: Option<&str>) -> String {
+    let mut line = match failure {
+        Failure::Rejected(text) => {
+            format!("{text}. Checking stopped: change the token, or Retry.")
+        }
+        other => format!("Couldn't refresh: {}.", other.text()),
+    };
+    if let Some(time) = updated {
+        line.push_str(&format!(" Last updated {time}."));
+    }
+    line
+}
+
+/// The least recently updated first (waiting longest), then by project and !iid.
+fn longest_waiting_first(a: &MergeRequest, b: &MergeRequest) -> Ordering {
+    a.updated
+        .cmp(&b.updated)
+        .then_with(|| a.project_path.cmp(&b.project_path))
+        .then_with(|| a.iid.cmp(&b.iid))
+}
+
+/// "Mine" and "To review", each sorted, and the count of others' Drafts hidden.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sections {
+    pub mine: Vec<MergeRequest>,
+    pub to_review: Vec<MergeRequest>,
+    pub hidden_drafts: usize,
+}
+
+impl Sections {
+    fn add(&mut self, request: MergeRequest, user_id: u64) {
+        if request.author_id == user_id {
+            self.mine.push(request);
+        } else if request.draft {
+            self.hidden_drafts += 1;
+        } else {
+            self.to_review.push(request);
+        }
+    }
+
+    /// The merge requests in list order: Mine, then To review.
+    pub fn requests(&self) -> impl Iterator<Item = &MergeRequest> {
+        self.mine.iter().chain(&self.to_review)
+    }
+
+    pub fn len(&self) -> usize {
+        self.mine.len() + self.to_review.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The merge request at `index` in list order.
+    pub fn get(&self, index: usize) -> Option<&MergeRequest> {
+        self.requests().nth(index)
+    }
+
+    /// Where the merge request `(project_id, iid)` is in list order.
+    pub fn position(&self, key: (u64, u64)) -> Option<usize> {
+        self.requests()
+            .position(|request| (request.project_id, request.iid) == key)
+    }
+}
+
+/// A key moving the selection through the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+/// The selection after `step` from `current` in a list of `count` merge requests: the
+/// first key with nothing selected selects the first (Up and End: the last).
+pub fn step(current: Option<usize>, step: Move, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let next = match (current, step) {
+        (_, Move::Home) => 0,
+        (_, Move::End) | (None, Move::Up) => last,
+        (None, _) => 0,
+        (Some(at), Move::Up) => at.saturating_sub(1),
+        (Some(at), Move::Down) => at + 1,
+        (Some(at), Move::PageUp) => at.saturating_sub(PAGE_ROWS),
+        (Some(at), Move::PageDown) => at + PAGE_ROWS,
+    };
+    Some(next.min(last))
+}
+
+/// The row's age: since the last update, as the rows are sorted ("updated 3 d").
+pub fn updated_age(request: &MergeRequest, now: i64) -> String {
+    format!("updated {}", age(request.updated, now))
+}
+
+/// The age's tooltip: when the merge request was created and last updated (UTC).
+pub fn dates_tooltip(request: &MergeRequest) -> String {
+    format!(
+        "Created {} · Updated {}",
+        utc_minute(request.created),
+        utc_minute(request.updated)
+    )
+}
+
+/// `seconds` since 1970 as "2026-12-01 10:00 UTC"; 0 (a time that didn't read) as "unknown".
+fn utc_minute(seconds: i64) -> String {
+    if seconds == 0 {
+        return "unknown".to_string();
+    }
+    chrono::DateTime::from_timestamp(seconds, 0).map_or_else(
+        || "unknown".to_string(),
+        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
+    )
+}
+
+/// A coarse age ("5 min", "3 h", "2 d") of a time `then` at `now` (seconds since 1970).
+pub fn age(then: i64, now: i64) -> String {
+    let elapsed = u64::try_from(now.saturating_sub(then)).unwrap_or(0);
+    if elapsed < SECONDS_PER_HOUR {
+        return format!("{} min", (elapsed / SECONDS_PER_MINUTE).max(1));
+    }
+    if elapsed < SECONDS_PER_DAY {
+        return format!("{} h", elapsed / SECONDS_PER_HOUR);
+    }
+    format!("{} d", elapsed / SECONDS_PER_DAY)
+}
+
+/// The "Check every" setting: minutes between polls, 1 to 60, 5 by default. A value outside
+/// is clamped when read (rounded to a whole minute), one of the wrong type gives the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CheckInterval(u32);
+
+impl CheckInterval {
+    pub const MIN: u32 = 1;
+    pub const MAX: u32 = 60;
+    pub const DEFAULT: u32 = 5;
+
+    /// `minutes` rounded and clamped to the range; not a number gives the default.
+    pub fn new(minutes: f64) -> Self {
+        if minutes.is_nan() {
+            return Self::default();
+        }
+        let clamped = minutes
+            .round()
+            .clamp(f64::from(Self::MIN), f64::from(Self::MAX));
+        // A whole number within 1..=60: the cast is exact.
+        Self(clamped as u32)
+    }
+
+    pub fn minutes(self) -> u32 {
+        self.0
+    }
+
+    pub fn duration(self) -> Duration {
+        Duration::from_secs(u64::from(self.0) * SECONDS_PER_MINUTE)
+    }
+}
+
+impl Default for CheckInterval {
+    fn default() -> Self {
+        Self(Self::DEFAULT)
+    }
+}
+
+impl<'de> Deserialize<'de> for CheckInterval {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        f64::deserialize(deserializer).map(Self::new)
+    }
+}

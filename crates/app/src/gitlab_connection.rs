@@ -12,7 +12,7 @@ use std::time::Duration;
 use gpui_kit::{App, AppContext, AsyncApp, Global, Task};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use workspace_model::gitlab::connection::{
-    self, HttpOutcome, TOKEN_HEADER, TOKEN_PATH, TestResult, USER_PATH,
+    self, Headers, HttpOutcome, TOKEN_HEADER, TOKEN_PATH, TestResult, USER_PATH,
 };
 use workspace_model::gitlab::proxy;
 
@@ -262,21 +262,31 @@ fn get(agent: &ureq::Agent, url: &str, path: &str, token: &str) -> HttpOutcome {
     call.map_or_else(failure, answer)
 }
 
-/// The status, `Location` and body of a response.
+/// The status, the headers the app reads and the body of a response.
 fn answer(mut response: ureq::http::Response<ureq::Body>) -> HttpOutcome {
     let status = response.status().as_u16();
-    let location = response
-        .headers()
-        .get("location")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let headers = read_headers(response.headers());
     match response.body_mut().read_to_string() {
         Ok(body) => HttpOutcome::Answer {
             status,
             body,
-            location,
+            headers,
         },
         Err(error) => failure(error),
+    }
+}
+
+fn read_headers(headers: &ureq::http::HeaderMap) -> Headers {
+    let read = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    Headers {
+        location: read("location"),
+        next_page: read("x-next-page"),
+        retry_after: read("retry-after"),
     }
 }
 

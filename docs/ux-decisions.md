@@ -438,7 +438,8 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Git switch (shown page closes as with Ctrl+Shift+W, button, row and key gone), polling
   stops, a fetch under way is dropped, and the subscription and polling rows show disabled
   with values kept; the connection group stays usable, Test being an explicit request.
-  [UX agent]
+  [UX agent] On by default confirmed, despite the extra title bar button for users without
+  GitLab. [user]
 - **Empty states are one centered message with one button**, never an empty list: no URL or
   no token stored, "Open GitLab settings" (Settings → Merge Requests); nothing subscribed,
   "Subscribe to projects" (opens the project picker); the first fetch, a static

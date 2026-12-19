@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: lists the open merge requests of subscribed projects in "Mine" and "To
+  review" (others' Drafts hidden behind a count), each with its project, number, author and
+  time since its last update; click or Enter opens it in the browser, right-click offers Copy
+  link. Refreshed every 5 minutes ("Check every" in Settings → Merge Requests) and with Refresh
+  (R); a failed refresh keeps the last lists under a banner with Retry.
 - Merge Requests: subscribe to GitLab projects from Settings → Merge Requests ("Add projects…")
   or the page (its button, or P): search your projects, or paste a project's path, page URL or
   git remote; Enter or a click subscribes or unsubscribes, × in Settings removes one.

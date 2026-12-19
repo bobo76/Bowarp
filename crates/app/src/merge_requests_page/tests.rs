@@ -1,0 +1,239 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui_kit::component::Root;
+use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
+use workspace_model::gitlab::connection::{self, Headers, HttpOutcome};
+use workspace_model::gitlab::projects::Project;
+
+use super::*;
+use crate::gitlab_connection::{Fetch, GitLabFetch};
+use crate::gitlab_token::CredentialStore;
+use crate::gitlab_token::tests::MemoryStore;
+
+const URL: &str = "https://gitlab.example.com";
+const TOKEN: &str = "glpat-secret";
+const USER: &str = r#"{"id":1,"username":"ada","name":"Ada"}"#;
+
+/// GitLab's answers by path (404 otherwise), and how many requests were made.
+#[derive(Clone, Default)]
+struct Server {
+    replies: Arc<Mutex<HashMap<String, HttpOutcome>>>,
+    asked: Arc<Mutex<usize>>,
+}
+
+impl Server {
+    fn reply(&self, path: &str, outcome: HttpOutcome) {
+        self.replies
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), outcome);
+    }
+
+    fn asked(&self) -> usize {
+        *self.asked.lock().unwrap()
+    }
+
+    fn fetch(&self) -> Fetch {
+        let server = self.clone();
+        Arc::new(move |_, path, _| {
+            *server.asked.lock().unwrap() += 1;
+            let replies = server.replies.lock().unwrap();
+            replies
+                .get(path)
+                .cloned()
+                .unwrap_or(HttpOutcome::Failed("refused".to_owned()))
+        })
+    }
+}
+
+fn ok(body: String) -> HttpOutcome {
+    HttpOutcome::Answer {
+        status: 200,
+        body,
+        headers: Headers::default(),
+    }
+}
+
+fn merge_request(iid: u64, author: u64) -> String {
+    format!(
+        r#"{{"iid":{iid},"title":"MR {iid}","web_url":"{URL}/g/a/-/merge_requests/{iid}",
+            "author":{{"id":{author},"name":"User {author}"}},"draft":false,
+            "created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-0{iid}T10:00:00Z"}}"#
+    )
+}
+
+fn lists(server: &Server, requests: &[String]) {
+    server.reply(connection::USER_PATH, ok(USER.to_owned()));
+    let list = format!("[{}]", requests.join(","));
+    server.reply(&merge_requests::list_path(3, 1), ok(list));
+}
+
+struct Harness {
+    cx: VisualTestContext,
+    page: Entity<MergeRequestsPage>,
+    server: Server,
+}
+
+/// The page shown and focused, connected with project 3 subscribed, GitLab answering through
+/// `server`.
+fn open(cx: &mut TestAppContext, server: Server) -> Harness {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        settings_file::init_in_memory(cx);
+        settings_file::update(cx, |settings| {
+            settings.gitlab_url = URL.to_owned();
+            let project = Project {
+                id: 3,
+                path: "group/app".to_owned(),
+            };
+            settings.gitlab_subscriptions.subscribe(URL, project);
+        });
+        let store = Arc::new(MemoryStore::default());
+        store.write(URL, TOKEN).unwrap();
+        cx.set_global(GitLabTokens::with_store(store));
+        cx.set_global(GitLabFetch(server.fetch()));
+    });
+    let page = std::cell::OnceCell::new();
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(MergeRequestsPage::new);
+        page.set(view.clone()).ok();
+        Root::new(view, window, cx)
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let page = page.into_inner().unwrap();
+    cx.update(|window, cx| {
+        window.activate_window();
+        page.update(cx, |page, cx| page.show(cx));
+        let focus = page.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+    Harness { cx, page, server }
+}
+
+impl Harness {
+    fn press(&mut self, keys: &str) {
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        self.cx.simulate_keystrokes(keys);
+        self.cx.run_until_parked();
+    }
+
+    fn selected(&mut self) -> Option<(u64, u64)> {
+        let page = self.page.clone();
+        self.cx.update(|_, cx| page.read(cx).selected)
+    }
+
+    fn drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        self.cx.debug_bounds(selector).is_some()
+    }
+}
+
+#[gpui::test]
+fn the_lists_show_with_the_update_time(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 1), merge_request(2, 2)]);
+    let mut h = open(cx, server);
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    assert!(view.listed);
+    assert_eq!(
+        (view.sections.mine.len(), view.sections.to_review.len()),
+        (1, 1)
+    );
+    if cfg!(debug_assertions) {
+        assert!(h.drawn("merge-request-0") && h.drawn("merge-request-1"));
+        assert!(h.drawn("merge-requests-updated"));
+        assert!(h.drawn("merge-request-age-0") && h.drawn("merge-request-age-1"));
+        assert!(!h.drawn("merge-requests-banner"));
+        assert!(!h.drawn("merge-requests-message"));
+    }
+}
+
+#[gpui::test]
+fn keys_move_through_both_sections_and_enter_opens(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(
+        &server,
+        &[
+            merge_request(1, 1),
+            merge_request(2, 2),
+            merge_request(3, 2),
+        ],
+    );
+    let mut h = open(cx, server);
+    h.press("down");
+    assert_eq!(h.selected(), Some((3, 1)));
+    h.press("down");
+    assert_eq!(h.selected(), Some((3, 2)), "from Mine into To review");
+    h.press("end");
+    assert_eq!(h.selected(), Some((3, 3)));
+    h.press("pageup");
+    assert_eq!(h.selected(), Some((3, 1)));
+    h.press("enter");
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some(&*format!("{URL}/g/a/-/merge_requests/1"))
+    );
+}
+
+#[gpui::test]
+fn r_refreshes_at_once(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[]);
+    let mut h = open(cx, server);
+    let before = h.server.asked();
+    h.press("r");
+    assert_eq!(h.server.asked(), before + 2);
+}
+
+#[gpui::test]
+fn a_click_selects_and_opens_and_a_right_click_selects(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2), merge_request(2, 2)]);
+    let mut h = open(cx, server);
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let second = h.cx.debug_bounds("merge-request-1").unwrap().center();
+    h.cx.simulate_click(second, Modifiers::none());
+    assert_eq!(h.selected(), Some((3, 2)));
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some(&*format!("{URL}/g/a/-/merge_requests/2"))
+    );
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let first = h.cx.debug_bounds("merge-request-0").unwrap().center();
+    h.cx.simulate_mouse_down(first, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert_eq!(h.selected(), Some((3, 1)));
+}
+
+#[gpui::test]
+fn a_failed_first_poll_says_so_with_retry(cx: &mut TestAppContext) {
+    let mut h = open(cx, Server::default());
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    assert!(!view.listed);
+    assert_eq!(view.banner, ["Couldn't refresh: Unreachable: refused."]);
+    if cfg!(debug_assertions) {
+        assert!(h.drawn("merge-requests-message") && h.drawn("merge-requests-button"));
+    }
+}
+
+#[gpui::test]
+fn a_failed_refresh_keeps_the_lists_under_the_banner(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2)]);
+    let mut h = open(cx, server.clone());
+    server.reply(
+        connection::USER_PATH,
+        HttpOutcome::Failed("refused".to_owned()),
+    );
+    h.cx.executor().advance_clock(Duration::from_secs(300));
+    h.cx.run_until_parked();
+    if cfg!(debug_assertions) {
+        assert!(h.drawn("merge-requests-banner") && h.drawn("merge-request-0"));
+    }
+}
