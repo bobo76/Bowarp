@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Settings → Merge Requests: Test connection checks the GitLab URL and token and says who they
+  connect as (and when the token expires), or why not: unreachable, no answer, token rejected,
+  missing read_api scope, not a GitLab server. Saving a token tests it once. TLS is checked by
+  the system, and the Windows proxy setting (with its bypass list) or the proxy environment
+  variables are used.
 - Settings: a new Merge Requests page takes the GitLab instance URL (self-hosted included) and a
   personal access token, kept in the system's credential store (Windows Credential Manager, the
   macOS Keychain or the Linux Secret Service), never in the settings file; Remove token deletes it.

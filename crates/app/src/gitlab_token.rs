@@ -116,6 +116,45 @@ fn finish_read(url: Arc<str>, read: Result<Option<String>, String>, cx: &mut App
         .insert(url, state);
 }
 
+/// Read `url`'s token again off the UI thread once the changes queued before ended, so a test
+/// right after a save sends the saved token. The state follows what was read
+/// ([`note_read`]).
+pub fn read_fresh(url: Arc<str>, cx: &mut App) -> Task<Result<Option<String>, String>> {
+    if !cx.has_global::<GitLabTokens>() {
+        cx.set_global(GitLabTokens::default());
+    }
+    let tokens = cx.global::<GitLabTokens>();
+    let (store, previous) = (tokens.store.clone(), tokens.last_change.clone());
+    cx.spawn(async move |cx| {
+        if let Some(previous) = previous {
+            previous.await;
+        }
+        let read = cx
+            .background_spawn({
+                let url = url.clone();
+                async move { store.read(&url) }
+            })
+            .await;
+        cx.update(|cx| note_read(url, &read, cx));
+        read
+    })
+}
+
+/// Take what a fresh read found as `url`'s state (a token changed by another instance), if it
+/// differs.
+fn note_read(url: Arc<str>, read: &Result<Option<String>, String>, cx: &mut App) {
+    let state = match read {
+        Ok(Some(_)) => TokenState::Stored,
+        Ok(None) => TokenState::Missing,
+        Err(error) => TokenState::Unavailable(error.clone()),
+    };
+    if token_state(&url, cx) != state {
+        cx.default_global::<GitLabTokens>()
+            .states
+            .insert(url, state);
+    }
+}
+
 /// Forget the read errors, so the token control reads those URLs again on its next draw: the
 /// Merge Requests page calls it each time it is shown, giving one new read per page show.
 pub fn retry_unavailable(cx: &mut App) {

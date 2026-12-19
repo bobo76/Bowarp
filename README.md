@@ -940,6 +940,15 @@ one is stored the field says so, pasting another replaces it, and **Remove token
 Each URL keeps its own token, so changing the URL shows "No token stored" until one is saved
 for it. The store is read once per run, when the page first shows; without a usable store
 (Linux without a Secret Service) the field is disabled and names the store's error.
+**Connection** → **Test connection** asks the server who the stored token belongs to (read
+again from the store, so a token saved by another instance counts): "Connected as Name
+(@username)" with the token's expiry date when it has one, or what went wrong (no URL or
+token, unreachable, no answer within 15 s, token rejected, missing the `read_api` scope, not a
+GitLab server, a redirect). Saving a token tests it once, and Enter in the empty token field
+tests the stored one. TLS is checked against the system's certificates (company CAs
+included), `HTTPS_PROXY`/`NO_PROXY` are honored (else Windows' manual proxy setting), and
+an `http://` URL is warned about: the token travels unencrypted. Results last for the run,
+also when leaving Settings; changing the token resets them.
 
 ### Remote hosts
 

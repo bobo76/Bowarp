@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, Context, FocusHandle, IntoElement, Subscription, Wind
 
 use super::WorkspaceView;
 use crate::file_viewer::FilePlace;
+use crate::gitlab_connection::GitLabTests;
 use crate::gitlab_token::GitLabTokens;
 use crate::remote_hosts::HostChecks;
 use crate::settings_file::{self, AppSettings};
@@ -22,7 +23,7 @@ pub(super) struct SettingsPane {
     shown: bool,
     /// The keyboard goes here while the page shows, not to the hidden terminal.
     focus: FocusHandle,
-    _changes: [Subscription; 4],
+    _changes: [Subscription; 5],
 }
 
 impl SettingsPane {
@@ -49,11 +50,17 @@ impl SettingsPane {
                 cx.notify();
             }
         });
+        // A GitLab connection test starts or ends.
+        let tests = cx.observe_global::<GitLabTests>(|workspace, cx| {
+            if workspace.settings.shown {
+                cx.notify();
+            }
+        });
         Self {
             open: false,
             shown: false,
             focus: cx.focus_handle(),
-            _changes: [changes, recorder, checks, tokens],
+            _changes: [changes, recorder, checks, tokens, tests],
         }
     }
 

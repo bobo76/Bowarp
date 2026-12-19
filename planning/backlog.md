@@ -13,10 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Test the GitLab connection.** A Connection row whose "Test connection" button calls
-  `/api/v4/user` (and `personal_access_tokens/self`) off the UI thread with an HTTP crate
-  passing `cargo deny`, showing the result states in docs/ux-decisions.md; saving a token
-  tests once.
 - **Show the merge requests of subscribed GitLab projects on a Merge Requests page.** A title
   bar button, a key and a sidebar row, like the Git page, and a switch turning it off. Subscribe
   to projects (kept in the settings file); "Mine" and "To review" lists of open merge requests
