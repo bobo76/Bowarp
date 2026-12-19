@@ -1,6 +1,7 @@
 mod busy_close;
 mod empty_state;
 mod git_pane;
+mod merge_requests_pane;
 mod open_in_folder;
 mod palette;
 mod reconnect;
@@ -44,6 +45,7 @@ use workspace_model::{
 };
 
 use self::git_pane::GitPane;
+use self::merge_requests_pane::MergeRequestsPane;
 use self::open_in_folder::OpenInFolder;
 use self::palette::OpenPalette;
 use self::settings_pane::SettingsPane;
@@ -69,7 +71,7 @@ use crate::settings_page::{self, SettingsFileButton};
 use crate::shell_integration;
 use crate::shortcuts::{
     self, ATTENTION_KEY, CLOSE_TAB_KEY, COMMAND_PALETTE_KEYS, DUPLICATE_TAB_KEY, EXPLORER_KEY,
-    GIT_PAGE_KEYS, NEW_TAB_KEY, SEARCH_KEY, SIDEBAR_KEY,
+    GIT_PAGE_KEYS, MERGE_REQUESTS_PAGE_KEYS, NEW_TAB_KEY, SEARCH_KEY, SIDEBAR_KEY,
 };
 use crate::sidebar::{self, SIDEBAR_WIDTH, TabStatus};
 use crate::tab_menu::{GroupCommand, GroupMenuState, TabCommand, TabMenuState};
@@ -96,6 +98,7 @@ actions!(
         ToggleSidebar,
         ToggleExplorer,
         ToggleGitPage,
+        ToggleMergeRequestsPage,
         ToggleCommandPalette,
         SearchTabs,
         NextAttention,
@@ -162,6 +165,7 @@ fn default_bindings() -> Vec<Shortcut> {
         bind("ctrl-`", &LastTab),
         bind(&format!("ctrl-{EXPLORER_KEY}"), &ToggleExplorer),
         bind(GIT_PAGE_KEYS, &ToggleGitPage),
+        bind(MERGE_REQUESTS_PAGE_KEYS, &ToggleMergeRequestsPage),
         bind(COMMAND_PALETTE_KEYS, &ToggleCommandPalette),
         bind("ctrl-1", &SelectTab1),
         bind("ctrl-2", &SelectTab2),
@@ -367,6 +371,7 @@ pub struct WorkspaceView {
     hooks: Option<Rc<AgentHooks>>,
     settings: SettingsPane,
     git: GitPane,
+    merge_requests: MergeRequestsPane,
     _hook_messages: Task<()>,
     _explorer_events: Subscription,
     _file_panes_observer: Subscription,
@@ -520,6 +525,7 @@ impl WorkspaceView {
             hooks,
             settings: SettingsPane::new(cx),
             git: GitPane::new(window, cx),
+            merge_requests: MergeRequestsPane::new(window, cx),
             _hook_messages: hook_task,
             _explorer_events: explorer_events,
             _file_panes_observer: file_panes_observer,
@@ -1242,9 +1248,23 @@ impl WorkspaceView {
             .or_else(|| std::env::current_dir().ok())
     }
 
-    /// Whether a page (settings or Git) shows in place of the selected tab.
+    /// Whether a page (settings, Git or Merge Requests) shows in place of the selected tab.
     fn shows_page(&self) -> bool {
-        self.settings.shows_page() || self.git.shows_page()
+        self.settings.shows_page() || self.git.shows_page() || self.merge_requests.shows_page()
+    }
+
+    /// Hide what the terminal area shows before another page takes it: the page shown, else
+    /// the selected tab's terminal.
+    fn hide_shown_content(&mut self, cx: &mut Context<Self>) {
+        if self.settings.shows_page() {
+            self.settings.hide_page();
+        } else if self.git.shows_page() {
+            self.git.hide_page(cx);
+        } else if self.merge_requests.shows_page() {
+            self.merge_requests.hide_page(cx);
+        } else if let Some(tab) = self.active_tab() {
+            tab.view.update(cx, |view, _| view.hide());
+        }
     }
 
     /// Where the keyboard goes while a page shows.
@@ -1252,7 +1272,7 @@ impl WorkspaceView {
         if self.settings.shows_page() {
             return Some(self.settings.focus().clone());
         }
-        self.git.focus(cx)
+        self.git.focus(cx).or_else(|| self.merge_requests.focus(cx))
     }
 
     /// The selected tab's host and its folder there, when it runs on another machine: agents
@@ -1482,6 +1502,7 @@ impl WorkspaceView {
         self.focus_empty_default = false;
         self.settings.hide_page();
         self.git.hide_page(cx);
+        self.merge_requests.hide_page(cx);
         self.layout.reveal(id);
         self.clear_search_hiding(id, window, cx);
         if let Some(previous) = self.active_tab().filter(|_| self.active != index) {
@@ -2014,6 +2035,9 @@ impl WorkspaceView {
         }
         if self.git.shows_page() {
             return TitleSubject::Page("Git");
+        }
+        if self.merge_requests.shows_page() {
+            return TitleSubject::Page("Merge Requests");
         }
         tab_name.map_or(TitleSubject::Nothing, TitleSubject::Tab)
     }
@@ -2561,6 +2585,10 @@ impl WorkspaceView {
             self.close_git(window, cx);
             return;
         }
+        if self.merge_requests.shows_page() {
+            self.close_merge_requests(window, cx);
+            return;
+        }
         self.close_tab(self.active, window, cx);
     }
 
@@ -2625,6 +2653,7 @@ impl Render for WorkspaceView {
             .filter(|_| !self.shows_page())
             .map(|tab| tab.view.clone());
         let git_page = self.git.shown_page();
+        let merge_requests_page = self.merge_requests.shown_page();
         let empty_state = (self.tabs.is_empty() && !self.shows_page())
             .then(|| self.render_empty_state(window, cx));
         let file_button = if self.tabs.is_empty() && settings_file::file_panes(cx).panes_enabled() {
@@ -2683,6 +2712,12 @@ impl Render for WorkspaceView {
                 workspace.toggle_git_page(window, cx);
                 cx.stop_propagation();
             }))
+            .capture_action(
+                cx.listener(|workspace, _: &ToggleMergeRequestsPage, window, cx| {
+                    workspace.toggle_merge_requests_page(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .capture_action(
                 cx.listener(|workspace, _: &ToggleCommandPalette, window, cx| {
                     workspace.toggle_command_palette(window, cx);
@@ -2775,6 +2810,9 @@ impl Render for WorkspaceView {
                             .when(self.git.enabled(), |buttons| {
                                 buttons.child(self.git_button(cx))
                             })
+                            .when(self.merge_requests.enabled(), |buttons| {
+                                buttons.child(self.merge_requests_button(cx))
+                            })
                             .child(self.settings_button(cx)),
                     )
                     .children(self.perf_readout.as_ref().map(PerfReadoutHandle::view)),
@@ -2819,6 +2857,7 @@ impl Render for WorkspaceView {
                                 area.track_focus(self.settings.focus()).child(
                                     settings_page::render(
                                         self.launchers.clone(),
+                                        self.settings.start(),
                                         file_button,
                                         cx.listener(|workspace, _, window, cx| {
                                             workspace.open_settings_file(window, cx)
@@ -2827,7 +2866,8 @@ impl Render for WorkspaceView {
                                     ),
                                 )
                             })
-                            .children(git_page),
+                            .children(git_page)
+                            .children(merge_requests_page),
                     )
                     .when_some(viewer, |content, viewer| {
                         content.child(self.viewer_divider(cx)).child(

@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: a new page opened from the title bar's pull-request button or
+  Ctrl+Shift+M (again, back to the tab), with its own sidebar row like the Git page; it says
+  when GitLab isn't connected yet (with a button to its settings). The "Merge Requests page"
+  switch (Settings → Merge Requests) turns it off. Lists come in later releases.
 - Settings → Merge Requests: Test connection checks the GitLab URL and token and says who they
   connect as (and when the token expires), or why not: unreachable, no answer, token rejected,
   missing read_api scope, not a GitLab server. Saving a token tests it once. TLS is checked by

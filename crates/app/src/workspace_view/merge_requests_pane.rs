@@ -1,0 +1,224 @@
+//! The Merge Requests page's place in the workspace: shown in place of the selected tab like
+//! the Git and settings pages (the three take turns), with its row in the sidebar while open.
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{Icon, Selectable, Sizable};
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, IntoElement, Subscription, Window,
+};
+
+use super::{ToggleMergeRequestsPage, WorkspaceView};
+use crate::assets::PULL_REQUEST_ICON;
+use crate::merge_requests_page::{MergeRequestsPage, MergeRequestsPageEvent};
+use crate::settings_file::{self, AppSettings};
+use crate::settings_page::SettingsStart;
+use crate::{shortcuts, sidebar};
+
+const TITLE: &str = "Merge Requests";
+
+#[derive(Default)]
+pub(super) struct MergeRequestsPane {
+    /// The "Merge Requests page" switch as last applied: off, nothing opens the page.
+    enabled: bool,
+    /// Whether the sidebar shows the Merge Requests row (at most one, not saved in `tabs.json`).
+    open: bool,
+    /// Whether the page shows in place of the selected tab.
+    shown: bool,
+    /// Made the first time the page opens, then kept.
+    page: Option<Entity<MergeRequestsPage>>,
+    /// Follows the page's requests ([`MergeRequestsPageEvent`]).
+    _page_events: Option<Subscription>,
+    /// Follows the "Merge Requests page" switch (`apply_merge_requests_page_setting`).
+    _switch: Option<Subscription>,
+}
+
+impl MergeRequestsPane {
+    pub fn new(window: &mut Window, cx: &mut Context<WorkspaceView>) -> Self {
+        let switch = cx.observe_global_in::<AppSettings>(
+            window,
+            WorkspaceView::apply_merge_requests_page_setting,
+        );
+        Self {
+            enabled: settings_file::merge_requests_page(cx),
+            _switch: Some(switch),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the "Merge Requests page" switch is on (the title-bar button shows).
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn shows_page(&self) -> bool {
+        self.shown
+    }
+
+    /// Give the selected tab its place back; the row stays.
+    pub fn hide_page(&mut self, cx: &mut App) {
+        if !self.shown {
+            return;
+        }
+        self.shown = false;
+        if let Some(page) = &self.page {
+            page.update(cx, |page, _| page.hide());
+        }
+    }
+
+    /// Where the keyboard goes while the page shows.
+    pub fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        let page = self.page.as_ref().filter(|_| self.shown)?;
+        Some(page.read(cx).focus_handle().clone())
+    }
+
+    /// The page, while it shows.
+    pub fn shown_page(&self) -> Option<Entity<MergeRequestsPage>> {
+        self.page.clone().filter(|_| self.shown)
+    }
+}
+
+impl WorkspaceView {
+    /// The title-bar button: back to the tab while the page has the keyboard, else open it.
+    fn toggle_merge_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self
+            .merge_requests
+            .focus(cx)
+            .is_some_and(|focus| focus.contains_focused(window, cx));
+        if focused {
+            self.close_merge_requests(window, cx);
+        } else {
+            self.open_merge_requests(window, cx);
+        }
+    }
+
+    /// The key: back to the tab while the page shows, else open it.
+    pub(super) fn toggle_merge_requests_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.merge_requests.shown {
+            self.close_merge_requests(window, cx);
+        } else {
+            self.open_merge_requests(window, cx);
+        }
+    }
+
+    /// Show the page in place of the selected tab (or the page shown), adding the sidebar's
+    /// row if it isn't there. Nothing while the switch is off.
+    pub(super) fn open_merge_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.merge_requests.enabled {
+            return;
+        }
+        let page = self.merge_requests_page_entity(window, cx);
+        self.merge_requests.open = true;
+        if !self.merge_requests.shown {
+            self.hide_shown_content(cx);
+            self.merge_requests.shown = true;
+        }
+        page.update(cx, |page, cx| page.show(cx));
+        let focus = page.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// The page, made the first time it opens and kept after.
+    fn merge_requests_page_entity(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MergeRequestsPage> {
+        if let Some(page) = &self.merge_requests.page {
+            return page.clone();
+        }
+        let page = cx.new(MergeRequestsPage::new);
+        let events = cx.subscribe_in(&page, window, |workspace, _, event, window, cx| {
+            let MergeRequestsPageEvent::OpenSettings = event;
+            workspace.open_settings_at(SettingsStart::MergeRequests, window, cx);
+        });
+        self.merge_requests._page_events = Some(events);
+        self.merge_requests.page = Some(page.clone());
+        page
+    }
+
+    /// Settings changed: follow the "Merge Requests page" switch. Off closes the page and its
+    /// row like Ctrl+Shift+W on the row; the page entity stays, hidden.
+    pub(super) fn apply_merge_requests_page_setting(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted = settings_file::merge_requests_page(cx);
+        if wanted == self.merge_requests.enabled {
+            return;
+        }
+        self.merge_requests.enabled = wanted;
+        if !wanted {
+            self.close_merge_requests(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Remove the row; if its page showed, the tab selected before shows again (the empty
+    /// state while no tab is open).
+    pub(super) fn close_merge_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.merge_requests.open = false;
+        if self.merge_requests.shown {
+            if self.tabs.is_empty() {
+                self.merge_requests.hide_page(cx);
+                self.focus_active(window, cx);
+            } else {
+                self.activate(self.active, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn merge_requests_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        Button::new("open-merge-requests")
+            .icon(Icon::empty().path(PULL_REQUEST_ICON))
+            .ghost()
+            .small()
+            .selected(self.merge_requests.shown)
+            .tooltip(shortcuts::with_shortcut(
+                TITLE,
+                &ToggleMergeRequestsPage,
+                cx,
+            ))
+            .on_click(cx.listener(|workspace, _, window, cx| {
+                workspace.toggle_merge_requests(window, cx);
+            }))
+    }
+
+    /// The sidebar's Merge Requests row, while it is open. `list_focused`: the tab list has
+    /// the keyboard, so the row shows the focus ring while the page shows.
+    pub(super) fn render_merge_requests_row(
+        &self,
+        list_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.merge_requests.open {
+            return None;
+        }
+        let row = sidebar::page_row(
+            sidebar::PageRow {
+                id: "merge-requests-row",
+                heading: TITLE,
+                label: TITLE.into(),
+                icon: Icon::empty().path(PULL_REQUEST_ICON),
+                selected: self.merge_requests.shown,
+                focused: list_focused && self.merge_requests.shown,
+            },
+            cx.listener(|workspace, _, window, cx| workspace.open_merge_requests(window, cx)),
+            cx.listener(|workspace, _, window, cx| {
+                cx.stop_propagation();
+                workspace.close_merge_requests(window, cx);
+            }),
+            cx,
+        );
+        Some(row.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests;

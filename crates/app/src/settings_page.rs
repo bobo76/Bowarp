@@ -21,7 +21,7 @@ use gpui_kit::component::link::Link;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::setting::{
-    SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsView,
+    SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsView,
 };
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
@@ -61,6 +61,18 @@ mod tests;
 
 pub use keyboard::{KeyRecorder, init as init_keyboard};
 
+/// The settings' page shown when they open (they weren't drawn in the last frame); once shown,
+/// the page the user picked stays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsStart {
+    #[default]
+    First,
+    /// "Open GitLab settings" on the Merge Requests page.
+    MergeRequests,
+}
+
+const MERGE_REQUESTS_PAGE: &str = "Merge Requests";
+
 /// What the page's "Open settings file" button can do right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsFileButton {
@@ -73,6 +85,7 @@ pub enum SettingsFileButton {
 /// is disabled for [`SettingsFileButton::NeedsTab`].
 pub fn render(
     launchers: Rc<[Launcher]>,
+    start: SettingsStart,
     file_button: SettingsFileButton,
     on_open_file: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -90,17 +103,7 @@ pub fn render(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(SettingsView::new("settings-page").pages([
-                    page("Appearance", appearance_groups()),
-                    page("Terminal", terminal_groups(launchers)),
-                    page("Workspace", workspace_groups()),
-                    page("Notifications", notification_groups()),
-                    page("Git", git_groups()),
-                    page("Merge Requests", merge_requests::merge_request_groups(cx)),
-                    page("Remote hosts", remote_hosts::remote_host_groups(cx)),
-                    page("Keyboard", keyboard::keyboard_groups(cx)),
-                    page("About", about_groups(cx)),
-                ])),
+                .child(settings_view(launchers, start, cx)),
         )
         .child(
             div()
@@ -1007,6 +1010,37 @@ fn default_shell_row(launchers: Rc<[Launcher]>) -> SettingItem {
         "new tab",
         "program",
     ])
+}
+
+/// The pages, opening on `start`'s.
+fn settings_view(launchers: Rc<[Launcher]>, start: SettingsStart, cx: &App) -> SettingsView {
+    let pages = [
+        ("Appearance", appearance_groups()),
+        ("Terminal", terminal_groups(launchers)),
+        ("Workspace", workspace_groups()),
+        ("Notifications", notification_groups()),
+        ("Git", git_groups()),
+        (
+            MERGE_REQUESTS_PAGE,
+            merge_requests::merge_request_groups(cx),
+        ),
+        ("Remote hosts", remote_hosts::remote_host_groups(cx)),
+        ("Keyboard", keyboard::keyboard_groups(cx)),
+        ("About", about_groups(cx)),
+    ];
+    let page_ix = match start {
+        SettingsStart::First => 0,
+        SettingsStart::MergeRequests => pages
+            .iter()
+            .position(|(title, _)| *title == MERGE_REQUESTS_PAGE)
+            .unwrap_or_default(),
+    };
+    SettingsView::new("settings-page")
+        .default_selected_index(SelectIndex {
+            page_ix,
+            group_ix: None,
+        })
+        .pages(pages.map(|(title, groups)| page(title, groups)))
 }
 
 /// A page of `groups`. The setting module hides a page without a row: each page needs one.

@@ -12,7 +12,7 @@ use crate::gitlab_connection::GitLabTests;
 use crate::gitlab_token::GitLabTokens;
 use crate::remote_hosts::HostChecks;
 use crate::settings_file::{self, AppSettings};
-use crate::settings_page::KeyRecorder;
+use crate::settings_page::{KeyRecorder, SettingsStart};
 use crate::sidebar;
 
 pub(super) struct SettingsPane {
@@ -23,6 +23,8 @@ pub(super) struct SettingsPane {
     shown: bool,
     /// The keyboard goes here while the page shows, not to the hidden terminal.
     focus: FocusHandle,
+    /// The page the settings open on, when they weren't drawn in the last frame.
+    start: SettingsStart,
     _changes: [Subscription; 5],
 }
 
@@ -60,6 +62,7 @@ impl SettingsPane {
             open: false,
             shown: false,
             focus: cx.focus_handle(),
+            start: SettingsStart::First,
             _changes: [changes, recorder, checks, tokens, tests],
         }
     }
@@ -77,6 +80,10 @@ impl SettingsPane {
     pub fn focus(&self) -> &FocusHandle {
         &self.focus
     }
+
+    pub fn start(&self) -> SettingsStart {
+        self.start
+    }
 }
 
 impl WorkspaceView {
@@ -91,16 +98,23 @@ impl WorkspaceView {
     /// Show the settings page in place of the selected tab (terminal and viewer), adding the
     /// sidebar's Settings row if it isn't there (the title bar button, or selecting the row).
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(SettingsStart::First, window, cx);
+    }
+
+    /// [`Self::open_settings`], on `start`'s page unless the settings already show.
+    pub(super) fn open_settings_at(
+        &mut self,
+        start: SettingsStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The file may have been edited by hand since: the page shows what it holds now.
         settings_file::reload(cx);
         self.settings.open = true;
         if !self.settings.shown {
+            self.hide_shown_content(cx);
             self.settings.shown = true;
-            if self.git.shows_page() {
-                self.git.hide_page(cx);
-            } else if let Some(tab) = self.active_tab() {
-                tab.view.update(cx, |view, _| view.hide());
-            }
+            self.settings.start = start;
         }
         window.focus(&self.settings.focus, cx);
         cx.notify();

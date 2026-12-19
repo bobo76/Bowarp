@@ -116,6 +116,7 @@ fn the_palette_leaves_out_duplicates_and_select_tab_keys() {
         exited: false,
         file_panes_on: true,
         git_page_on: true,
+        merge_requests_page_on: true,
     };
     for action in [
         "terminal::CopyOrSend",
@@ -157,6 +158,11 @@ fn actions_hide_while_they_cannot_apply() {
     assert!(palette_lists("terminal::Paste", true, &shown));
     assert!(!palette_lists("workspace::ToggleExplorer", false, &shown));
     assert!(!palette_lists("workspace::ToggleGitPage", false, &shown));
+    assert!(!palette_lists(
+        "workspace::ToggleMergeRequestsPage",
+        false,
+        &shown
+    ));
     let exited = PaletteState {
         exited: true,
         ..shown
@@ -172,11 +178,17 @@ fn actions_hide_while_they_cannot_apply() {
         clipboard_held: true,
         file_panes_on: true,
         git_page_on: true,
+        merge_requests_page_on: true,
         ..shown
     };
     assert!(palette_lists("terminal::Copy", true, &on));
     assert!(palette_lists("terminal::AllowClipboard", true, &on));
     assert!(palette_lists("workspace::ToggleExplorer", false, &on));
     assert!(palette_lists("workspace::ToggleGitPage", false, &on));
+    assert!(palette_lists(
+        "workspace::ToggleMergeRequestsPage",
+        false,
+        &on
+    ));
     assert!(palette_lists("workspace::RenameTab", false, &on));
 }

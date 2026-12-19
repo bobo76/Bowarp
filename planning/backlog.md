@@ -13,12 +13,25 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show the merge requests of subscribed GitLab projects on a Merge Requests page.** A title
-  bar button, a key and a sidebar row, like the Git page, and a switch turning it off. Subscribe
-  to projects (kept in the settings file); "Mine" and "To review" lists of open merge requests
-  with their state (waiting for review, N threads to address, to re-check) and a link to open
-  each in the browser. GitLab REST v4 (merge requests, discussions, commits), polled every few
-  minutes (a setting), never while the page is off or nothing is subscribed.
+- **Subscribe to GitLab projects.** Settings → Merge Requests lists the subscriptions (path, ×)
+  with "Add projects…"; the picker (the branch picker's filter list) lists
+  `GET /projects?membership=true&simple=true&order_by=last_activity_at&search=` (debounced),
+  resolves a pasted path or URL with `GET /projects/:path`, and toggles a project on Enter or
+  click, staying open. Kept in `settings.json` per instance URL, by id and path; the page's
+  empty-state button and a header "Projects" button (P) open the same picker.
+- **List the open merge requests of subscribed projects in "Mine" and "To review"**, refreshed
+  every few minutes. `GET /projects/:id/merge_requests?state=opened` (paginated) per project,
+  split by author against `GET /user`; others' Drafts hidden behind a muted count. Rows: title,
+  project, !iid, author, age; click or Enter opens it in the browser, right-click offers Open in
+  browser and Copy link; keyboard navigation. Header Refresh (R) and "Updated HH:MM"; a failed
+  refresh keeps the last lists under an error banner with Retry. "Check every N minutes"
+  (default 5, 1-60) in Settings; polled off the UI thread, never while the switch is off, not
+  connected or nothing subscribed.
+- **Show each merge request's review state** (waiting for review, N threads to address, to
+  re-check, ...). A pure `workspace-model` function from discussions
+  (`/merge_requests/:iid/discussions`) and diff versions (`/versions`), fetched only for merge
+  requests whose `updated_at` changed; state chips (icon and text) and sorting by state
+  (docs/ux-decisions.md "Merge Requests page" decision 5).
 - **Alert when a merge request opens or gets a comment.** Someone else opening one in a
   subscribed project, or moving one out of Draft, alerts every other subscriber; a comment on
   the user's merge request alerts its author. In-app notifications and a count on the page's

@@ -155,6 +155,10 @@ impl WorkspaceView {
         }
         rows.extend(self.render_git_row(list_focused, cx).map(|row| (None, row)));
         rows.extend(
+            self.render_merge_requests_row(list_focused, cx)
+                .map(|row| (None, row)),
+        );
+        rows.extend(
             self.render_settings_row(list_focused, cx)
                 .map(|row| (None, row)),
         );

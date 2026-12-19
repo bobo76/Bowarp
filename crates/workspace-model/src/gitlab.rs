@@ -2,6 +2,7 @@
 //! settings page says about the token kept for it in the OS credential store.
 
 pub mod connection;
+pub mod page;
 pub mod proxy;
 
 const DEFAULT_SCHEME: &str = "https";

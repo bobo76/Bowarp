@@ -22,6 +22,7 @@ mod keymap;
 mod keys;
 mod launcher;
 mod light_theme;
+mod merge_requests_page;
 mod mouse;
 mod open_menu;
 mod perf_readout;

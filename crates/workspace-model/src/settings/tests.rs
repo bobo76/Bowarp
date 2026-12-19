@@ -1133,6 +1133,29 @@ fn file_panes_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
 }
 
 #[test]
+fn merge_requests_page_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
+    assert!(Settings::default().merge_requests_page.is_on());
+    let off = Settings {
+        merge_requests_page: FeatureSwitch::new(false),
+        ..Settings::default()
+    };
+    let json = off.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["merge_requests_page"], Value::Bool(false));
+    assert_eq!(Settings::from_json(&json).unwrap(), off);
+    for wrong in ["\"no\"", "0", "null", "[]"] {
+        let json = format!(r#"{{"merge_requests_page": {wrong}}}"#);
+        assert!(
+            Settings::from_json(&json)
+                .unwrap()
+                .merge_requests_page
+                .is_on(),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
 fn git_page_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
     assert!(Settings::default().git_page.is_on());
     let off = Settings {

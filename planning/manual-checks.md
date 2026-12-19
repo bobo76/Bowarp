@@ -4,6 +4,15 @@ Built features waiting for a manual check (Windows included), listing the checks
 not what was already tested. Remove an entry once checked; a failed check becomes a bug in
 [planning/backlog.md](backlog.md).
 
+- Merge Requests page (Windows, macOS for Cmd+Shift+M; Xvfb drove Ctrl+Shift+M, the
+  not-connected message, Enter opening Settings on Merge Requests, and Ctrl+Shift+W): the
+  pull-request button opens and closes the page and its tooltip names the key; the sidebar row
+  selects and closes with its × and the three pages (Settings, Git, Merge Requests) take turns
+  by mouse. With a URL and a stored token, the page says "No project subscribed" with a
+  disabled "Subscribe to projects"; with a URL but no token, it names the URL; on Linux with a
+  locked keyring, opening the page (not the app start) raises the unlock prompt once. The
+  "Merge Requests page" switch off closes a shown page live and hides the button.
+
 - GitLab token in the credential store (Windows Credential Manager; Linux with a Secret
   Service such as GNOME Keyring or KWallet, and one without; tests use an in-memory store):
   Settings → Merge Requests, set a GitLab URL, paste a token and press Enter: the field empties,

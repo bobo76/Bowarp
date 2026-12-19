@@ -187,11 +187,7 @@ fn over_http_an_answer_warns_the_token_is_unencrypted() {
     let url = "http://gitlab.local:8080/gitlab";
     let line = result_line(&TestResult::Connected(ada()), url);
     assert_eq!(line.tone, Tone::Problem);
-    assert!(
-        line.text.ends_with("the token travels unencrypted"),
-        "{}",
-        line.text
-    );
+    assert!(line.text.ends_with("the token travels unencrypted"));
     assert_eq!(
         result_line(&TestResult::NoAnswer, url).text,
         "No answer from gitlab.local:8080"

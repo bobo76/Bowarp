@@ -32,7 +32,7 @@ const NEVER_LISTED: &[&str] = &[
 pub struct PaletteState {
     /// A tab is open.
     pub has_tab: bool,
-    /// The selected tab's terminal shows (no Settings or Git page, not the empty state).
+    /// The selected tab's terminal shows (no page in its place, not the empty state).
     pub terminal_shown: bool,
     /// The selected terminal has a selection.
     pub has_selection: bool,
@@ -44,6 +44,8 @@ pub struct PaletteState {
     pub file_panes_on: bool,
     /// The "Git page" switch is on.
     pub git_page_on: bool,
+    /// The "Merge Requests page" switch is on.
+    pub merge_requests_page_on: bool,
 }
 
 /// Whether the palette lists `action` (a full keymap name, `terminal` when it is bound in
@@ -63,6 +65,7 @@ pub fn palette_lists(action: &str, terminal: bool, state: &PaletteState) -> bool
         "Paste" => !state.exited,
         "ToggleExplorer" => state.file_panes_on,
         "ToggleGitPage" => state.git_page_on,
+        "ToggleMergeRequestsPage" => state.merge_requests_page_on,
         "RenameTab" => state.has_tab,
         _ => true,
     }

@@ -108,13 +108,14 @@ and **Check server**.
 | Ctrl+1..9 | Select tab 1..9 |
 | Ctrl+Shift+T | New tab with the default shell, in the selected tab's folder (no tab: the last closed tab's, at the end) |
 | Ctrl+Shift+D | Duplicate the selected tab: same program, its folder (also in the tab menu) |
-| Ctrl+Shift+W | Close the selected tab (or the Settings row while it is selected); nothing with no tab |
+| Ctrl+Shift+W | Close the selected tab (or the Settings, Git or Merge Requests row while it is selected); nothing with no tab |
 | Ctrl+Shift+B | Hide or show the sidebar (also the title bar button) |
 | Ctrl+Shift+S | Search tabs (shows the sidebar if hidden) |
 | Tab or Down (in the search field) | Move the keyboard into the tab list: Up / Down / Home / End select tabs, Enter, Esc or Tab go to the terminal (clearing the search; see Search and attention) |
 | F2 (in the tab list) | Rename the selected tab; the list gets the keyboard back afterwards. In the terminal, F2 goes to the program |
 | Ctrl+Shift+\| | Hide or show the file explorer (also the title bar button; the key that types `\|`) |
 | Ctrl+Shift+G | Show the Git page on the selected tab's repository; again, back to the tab (Cmd+Shift+G on macOS; also the title bar button) |
+| Ctrl+Shift+M | Show the Merge Requests page; again, back to the tab (Cmd+Shift+M on macOS; also the title bar button) |
 | Ctrl+Shift+P | Command palette: run an action or go to a tab by name (Cmd+Shift+P on macOS); again, close it (see Command palette) |
 | Ctrl+Shift+A | Go to the next tab needing attention; with none, the next one that is Ready for review |
 | F11 | Full screen on or off, also from a dialog (F11 is not sent to the program; on Linux the window manager applies it). Quitting in full screen starts maximized next time |
@@ -458,10 +459,10 @@ let it disappear automatically. A newer notice for the same tab replaces the pre
 There is no sound or OS notification.
 
 When any tab, the selected one included, turns Needs attention or Ready for review (or its
-agent finishes a turn) while the window is not the active one, or while the Settings or Git
-page shows, the window asks the system for attention once: the taskbar button flashes on
-Windows, the window is marked urgent on X11 (nothing on Wayland). Activating the window clears
-it. It follows the In-app notifications switch.
+agent finishes a turn) while the window is not the active one, or while the Settings, Git or
+Merge Requests page shows, the window asks the system for attention once: the taskbar button
+flashes on Windows, the window is marked urgent on X11 (nothing on Wayland). Activating the
+window clears it. It follows the In-app notifications switch.
 
 The window title names what it shows: "<tab name> — Agent Workspace" (the name the sidebar
 shows), "Settings — Agent Workspace" or "Git — Agent Workspace" while those pages show, plain
@@ -666,13 +667,13 @@ unless it has unsaved edits, which are kept.
 
 ## Git page
 
-The branch button in the title bar (before the gear) or Ctrl+Shift+G (Cmd+Shift+G on macOS;
-rebindable on Settings → Keyboard) opens the Git page in place of the selected tab, on the
-selected tab's repository when it is in one, and adds a Git row under the tabs, like the
-Settings page; the two take turns. Select a tab to go back, select the row to return (to the
-repository it showed), and close the row with its × or Ctrl+Shift+W. Ctrl+Shift+G again while
-the page shows goes back to the tab; clicking the button again while the page has the
-keyboard does too. The **Git page** switch (Settings → Workspace) turns the page off.
+The branch button in the title bar (before the pull-request button) or Ctrl+Shift+G (Cmd+Shift+G on
+macOS; rebindable on Settings → Keyboard) opens the Git page in place of the selected tab, on the
+selected tab's repository when it is in one, and adds a Git row under the tabs, like the Settings
+page; the pages take turns. Select a tab to go back, select the row to return (to the repository it
+showed), and close the row with its × or Ctrl+Shift+W. Ctrl+Shift+G again while the page shows goes
+back to the tab; clicking the button again while the page has the keyboard does too. The **Git
+page** switch (Settings → Git) turns the page off.
 
 The header's repository picker lists every repository the open tabs are in, sorted by name
 (ignoring case); the page opens on the selected tab's. Next to it, the current branch's button
@@ -740,9 +741,26 @@ actions that change your files.
 | Diff | PageUp / PageDown, Home / End | Scroll |
 | Diff | Esc | Clear the selection, then back to the file list |
 
+## Merge Requests page
+
+The pull-request button in the title bar (between the branch button and the gear) or
+Ctrl+Shift+M (Cmd+Shift+M on macOS; rebindable on Settings → Keyboard) opens the Merge Requests
+page in place of the selected tab and adds a Merge Requests row under the tabs; it takes turns
+with the Git and Settings pages. Select a tab to go back, select the row to return, and close
+the row with its × or Ctrl+Shift+W. Ctrl+Shift+M again while the page shows goes back to the
+tab; clicking the button again while the page has the keyboard does too. The **Merge Requests
+page** switch (Settings → Merge Requests) turns the page off.
+
+Until it is connected (no GitLab URL, no token stored for it, or a credential store that can't
+be read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on
+the Merge Requests page. Connected, it says no project is subscribed; its **Subscribe to
+projects** button stays disabled until projects can be subscribed. The page makes no network
+call; the stored token is read once per run, the first time the page or the Merge Requests
+settings page shows.
+
 ## Settings
 
-The gear button in the title bar (after the `i` button) opens the settings page in place of the
+The gear button at the right end of the title bar's buttons opens the settings page in place of the
 terminal, the file viewer and the file explorer and adds a Settings row under the tabs (the
 viewer keeps its file and unsaved edits, the explorer its width and expanded folders; both come
 back with the tab); select a tab to go back, select the row to return, and close the row with
@@ -929,7 +947,13 @@ and the persistent fallback-shell warning always show.
 
 ### Merge Requests
 
-Settings → Merge Requests holds the GitLab connection. **GitLab URL** (`gitlab_url`, empty by
+Settings → Merge Requests starts with the **Merge Requests page** switch
+(`merge_requests_page`, on by default; missing or non-boolean means on). Off (applies live): the
+title bar button goes and Ctrl+Shift+M does nothing; a shown Merge Requests page closes with its
+sidebar row (the selected tab shows again). The GitLab connection below stays usable. Turned on
+again, the button returns; the row comes back when the page is opened.
+
+Below it is the GitLab connection. **GitLab URL** (`gitlab_url`, empty by
 default: not connected) is the server's address, self-hosted included; it is saved with
 `https://` when no scheme is given, without trailing slashes or anything from `/-/` or
 `/api/v4` on. **Personal access token** (a token with the `read_api` scope) is masked, with a

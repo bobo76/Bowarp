@@ -47,11 +47,11 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   unknown code still toasts, as do user-action feedback (save, delete, clear history, start
   failures) and the persistent fallback-shell and agent-status-off warnings. Agent toasts are
   keyed per tab, so a new one replaces the tab's earlier one.
-- The window's attention request (taskbar flash, X11 urgency) does nothing on Wayland, and
-  nothing while the app is the active window, also when the Settings or Git page hides the
-  tabs: X11 and Windows ignore a request from the active window. Windows flashes the taskbar
-  button once. Programs that ring the bell in the selected tab, or a tab whose status is
-  already Needs attention, ask nothing new.
+- The window's attention request (taskbar flash, X11 urgency) does nothing on Wayland, and nothing
+  while the app is the active window, also when the Settings, Git or Merge Requests page hides the
+  tabs: X11 and Windows ignore a request from the active window. Windows flashes the taskbar button
+  once. Programs that ring the bell in the selected tab, or a tab whose status is already Needs
+  attention, ask nothing new.
 - The performance readout's CPU and memory are read on Windows and Linux only: other
   platforms (macOS) show `–` for them, frames still count. Its frame time is the UI thread's
   work for the window (render, layout, paint), not the GPU's, and leaves out the popups drawn
