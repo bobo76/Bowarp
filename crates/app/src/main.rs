@@ -27,6 +27,7 @@ mod mouse;
 mod open_menu;
 mod perf_readout;
 mod processes;
+mod project_picker;
 mod remote_hosts;
 mod scrollbar;
 mod settings_file;

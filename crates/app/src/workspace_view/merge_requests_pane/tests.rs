@@ -1,6 +1,8 @@
 use gpui_kit::Focusable;
+use gpui_kit::component::WindowExt;
 use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::TokenState;
+use workspace_model::gitlab::projects::Project;
 
 use super::super::ToggleMergeRequestsPage;
 use super::super::tests::PanesHarness;
@@ -268,14 +270,92 @@ fn enter_while_not_connected_opens_settings_on_merge_requests(cx: &mut gpui_kit:
     }
 }
 
-#[gpui::test]
-fn enter_does_nothing_once_connected(cx: &mut gpui_kit::TestAppContext) {
-    let mut h = PanesHarness::new("mr-page-connected", cx);
-    set_url(&mut h, URL);
+fn connect(h: &mut PanesHarness) {
+    set_url(h, URL);
     h.cx.update(|_, cx| gitlab_token::save(URL, "glpat-secret".into(), cx));
     h.cx.run_until_parked();
+}
+
+fn subscribe(h: &mut PanesHarness) {
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| {
+            let project = Project {
+                id: 1,
+                path: "group/app".to_owned(),
+            };
+            settings.gitlab_subscriptions.subscribe(URL, project);
+        })
+    });
+    h.cx.run_until_parked();
+}
+
+fn picker_open(h: &mut PanesHarness) -> bool {
+    h.cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+#[gpui::test]
+fn enter_with_nothing_subscribed_opens_the_picker_and_escape_gives_the_page_back(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("mr-page-connected", cx);
+    connect(&mut h);
     open(&mut h);
     assert_eq!(token_state(&mut h), TokenState::Stored);
     press(&mut h, "enter");
+    assert!(picker_open(&mut h));
     assert_pages(&mut h, (true, false, false, false), (true, false, false));
+    // The page's key goes nowhere while the picker holds the keyboard.
+    press(&mut h, "ctrl-shift-m");
+    assert!(picker_open(&mut h));
+    assert_pages(&mut h, (true, false, false, false), (true, false, false));
+    press(&mut h, "escape");
+    assert!(!picker_open(&mut h));
+    assert!(page_focused(&mut h));
+}
+
+#[gpui::test]
+fn the_empty_state_button_opens_the_picker(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-subscribe-button", cx);
+    connect(&mut h);
+    open(&mut h);
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let button = h.cx.debug_bounds("merge-requests-button").unwrap();
+    h.cx.simulate_click(button.center(), Default::default());
+    h.cx.run_until_parked();
+    assert!(picker_open(&mut h));
+}
+
+#[gpui::test]
+fn with_subscriptions_the_header_button_and_p_open_the_picker(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-projects", cx);
+    connect(&mut h);
+    subscribe(&mut h);
+    open(&mut h);
+    press(&mut h, "p");
+    assert!(picker_open(&mut h));
+    press(&mut h, "escape");
+    assert!(page_focused(&mut h));
+    // Enter has nothing to press here.
+    press(&mut h, "enter");
+    assert!(!picker_open(&mut h));
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let button = h.cx.debug_bounds("merge-requests-projects").unwrap();
+    h.cx.simulate_click(button.center(), Default::default());
+    h.cx.run_until_parked();
+    assert!(picker_open(&mut h));
+}
+
+#[gpui::test]
+fn p_does_nothing_while_not_connected(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-p-offline", cx);
+    subscribe(&mut h);
+    open(&mut h);
+    press(&mut h, "p");
+    assert!(!picker_open(&mut h));
 }

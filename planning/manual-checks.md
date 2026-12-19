@@ -13,6 +13,19 @@ not what was already tested. Remove an entry once checked; a failed check become
   locked keyring, opening the page (not the app start) raises the unlock prompt once. The
   "Merge Requests page" switch off closes a shown page live and hides the button.
 
+- GitLab project subscriptions (Windows and Linux against a real GitLab; tests used canned
+  answers and a local fake HTTP server, Xvfb drove only the picker opening from Settings, typing
+  in it, its unavailable-store error, Esc, and the × of a subscription): with a stored token,
+  "Add projects…" lists your projects most recently active first; typing searches after a short
+  pause (one request per burst) and shows matches; Enter and a click check and uncheck a
+  project, the picker staying open, and the Settings rows and the page follow. Paste the URL of
+  a project in a group and in a subgroup (also a merge request page of it, and its `git@`
+  remote): it is found, including a project you aren't a member of; a URL of another server
+  says so. With more than 50 projects, typing finds those past the first 50. The page's
+  "Subscribe to projects", its header "Projects" button and P open the same picker, and Esc
+  gives the keyboard back to the page. Rename a subscribed project on GitLab: the next search
+  listing it updates its path in Settings.
+
 - GitLab token in the credential store (Windows Credential Manager; Linux with a Secret
   Service such as GNOME Keyring or KWallet, and one without; tests use an in-memory store):
   Settings → Merge Requests, set a GitLab URL, paste a token and press Enter: the field empties,

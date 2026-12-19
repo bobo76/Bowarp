@@ -1,5 +1,6 @@
 //! What the Merge Requests page shows while it has no merge request to list: one centered
-//! message, read only from what this run already knows (the URL and the token's state).
+//! message, read only from what this run already knows (the URL, the token's state and the
+//! subscriptions).
 
 use super::TokenState;
 
@@ -12,6 +13,8 @@ pub enum PageState {
     ReadingToken,
     /// Connected, but no project is subscribed: "Subscribe to projects".
     NothingSubscribed,
+    /// Connected, with this many projects subscribed: the header's "Projects" button.
+    Subscribed(usize),
 }
 
 /// Why the page is not connected.
@@ -23,9 +26,9 @@ pub enum NotConnected {
     StoreUnavailable(String),
 }
 
-/// What the page shows for `url` (normalized, empty when not set) with its token in `token`.
-/// Projects can't be subscribed yet, so a connection always shows `NothingSubscribed`.
-pub fn page_state(url: &str, token: &TokenState) -> PageState {
+/// What the page shows for `url` (normalized, empty when not set) with its token in `token`
+/// and `subscribed` projects subscribed on it.
+pub fn page_state(url: &str, token: &TokenState, subscribed: usize) -> PageState {
     if url.is_empty() {
         return PageState::NotConnected(NotConnected::NoUrl);
     }
@@ -35,7 +38,8 @@ pub fn page_state(url: &str, token: &TokenState) -> PageState {
         TokenState::Unavailable(error) => {
             PageState::NotConnected(NotConnected::StoreUnavailable(error.clone()))
         }
-        TokenState::Stored => PageState::NothingSubscribed,
+        TokenState::Stored if subscribed == 0 => PageState::NothingSubscribed,
+        TokenState::Stored => PageState::Subscribed(subscribed),
     }
 }
 
@@ -46,7 +50,13 @@ impl PageState {
             Self::NotConnected(_) => "Not connected to GitLab",
             Self::ReadingToken => "Reading the stored token…",
             Self::NothingSubscribed => "No project subscribed",
+            Self::Subscribed(_) => "Merge requests aren't listed yet",
         }
+    }
+
+    /// Whether the page is connected: the project picker can open (P).
+    pub fn connected(&self) -> bool {
+        matches!(self, Self::NothingSubscribed | Self::Subscribed(_))
     }
 
     /// The muted line under the heading, if any; `url` as in [`page_state`].
@@ -67,6 +77,8 @@ impl PageState {
             Self::NothingSubscribed => {
                 "Subscribe to GitLab projects to list their open merge requests.".to_owned()
             }
+            Self::Subscribed(1) => "1 project subscribed on this server.".to_owned(),
+            Self::Subscribed(count) => format!("{count} projects subscribed on this server."),
         };
         Some(detail)
     }
@@ -82,7 +94,7 @@ mod tests {
     fn no_url_is_not_connected_whatever_the_token() {
         for token in [TokenState::Unread, TokenState::Stored] {
             assert_eq!(
-                page_state("", &token),
+                page_state("", &token, 0),
                 PageState::NotConnected(NotConnected::NoUrl)
             );
         }
@@ -91,25 +103,43 @@ mod tests {
     #[test]
     fn the_token_state_decides_once_a_url_is_set() {
         assert_eq!(
-            page_state(URL, &TokenState::Unread),
+            page_state(URL, &TokenState::Unread, 0),
             PageState::ReadingToken
         );
         assert_eq!(
-            page_state(URL, &TokenState::Reading),
+            page_state(URL, &TokenState::Reading, 0),
             PageState::ReadingToken
         );
         assert_eq!(
-            page_state(URL, &TokenState::Missing),
+            page_state(URL, &TokenState::Missing, 0),
             PageState::NotConnected(NotConnected::NoToken)
         );
         assert_eq!(
-            page_state(URL, &TokenState::Unavailable("locked".into())),
+            page_state(URL, &TokenState::Unavailable("locked".into()), 0),
             PageState::NotConnected(NotConnected::StoreUnavailable("locked".into()))
         );
         assert_eq!(
-            page_state(URL, &TokenState::Stored),
+            page_state(URL, &TokenState::Stored, 0),
             PageState::NothingSubscribed
         );
+    }
+
+    #[test]
+    fn subscriptions_show_once_connected() {
+        assert_eq!(
+            page_state(URL, &TokenState::Stored, 2),
+            PageState::Subscribed(2)
+        );
+        assert_eq!(
+            page_state(URL, &TokenState::Missing, 2),
+            PageState::NotConnected(NotConnected::NoToken)
+        );
+        assert_eq!(
+            PageState::Subscribed(1).detail(URL).unwrap(),
+            "1 project subscribed on this server."
+        );
+        assert!(PageState::Subscribed(2).connected());
+        assert!(!PageState::ReadingToken.connected());
     }
 
     #[test]
