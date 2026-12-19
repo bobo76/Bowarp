@@ -3,6 +3,7 @@
 //! is in `connection`, project subscriptions in `projects`.
 
 pub mod connection;
+pub mod merge_requests;
 pub mod page;
 pub mod projects;
 pub mod proxy;

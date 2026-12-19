@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::thread;
 
 use gpui_kit::TestAppContext;
-use workspace_model::gitlab::connection::Account;
+use workspace_model::gitlab::connection::{Account, Headers};
 
 use super::*;
 use crate::gitlab_token::CredentialStore;
@@ -148,7 +148,7 @@ fn fetch_sends_the_path_with_its_query_and_the_token() {
         HttpOutcome::Answer {
             status: 200,
             body: "[]".to_owned(),
-            location: None,
+            headers: Headers::default(),
         }
     );
     assert_eq!(server.tokens(), vec![Some(TOKEN.to_owned())]);

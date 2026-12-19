@@ -138,6 +138,7 @@ dependencies = [
  "agent-status",
  "agentws-remote",
  "apple-native-keyring-store",
+ "chrono",
  "directories",
  "futures",
  "gpui-kit",
@@ -8964,6 +8965,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "workspace-model"
 version = "0.4.16"
 dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "unicode-width",

@@ -13,6 +13,21 @@ not what was already tested. Remove an entry once checked; a failed check become
   locked keyring, opening the page (not the app start) raises the unlock prompt once. The
   "Merge Requests page" switch off closes a shown page live and hides the button.
 
+- Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
+  with projects subscribed, the page shows "Loading merge requests…", then Mine and To review
+  with their counts, your Drafts with a Draft chip and others' Drafts counted; rows read the
+  title, project, !iid, author (To review) and age, long titles cut with an ellipsis. Click and
+  Enter open the merge request in the default browser; right-click → Open in browser and Copy
+  link work, and after the menu closes the keyboard is back on the page (arrows move the
+  selection); Up/Down/Home/End/PageUp/PageDown scroll the selected row into view in a long
+  list. "Updated HH:MM" shows the local time. R and the Refresh button show the busy icon, then
+  a new time. Unplug the network: the next check keeps the lists under the banner with the last
+  update time; Retry after plugging back clears it. Unsubscribe a project: its rows go at once.
+  Revoke the token: the banner says checking stopped; saving a new token lists again. A project
+  you lose access to is named in the banner while the others list. Set Check every to 1 minute
+  and watch a new merge request appear within a minute; with the page closed (row closed),
+  checks go on (a proxy log or GitLab's access log shows them); the switch off stops them.
+
 - GitLab project subscriptions (Windows and Linux against a real GitLab; tests used canned
   answers and a local fake HTTP server, Xvfb drove only the picker opening from Settings, typing
   in it, its unavailable-store error, Esc, and the × of a subscription): with a stored token,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::gitlab::connection::Headers;
 
 const URL: &str = "https://gitlab.example.com";
 
@@ -124,7 +125,7 @@ fn answer(status: u16, body: &str) -> HttpOutcome {
     HttpOutcome::Answer {
         status,
         body: body.to_owned(),
-        location: None,
+        headers: Headers::default(),
     }
 }
 

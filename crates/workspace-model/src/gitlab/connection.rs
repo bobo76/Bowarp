@@ -23,13 +23,23 @@ pub enum HttpOutcome {
     Answer {
         status: u16,
         body: String,
-        /// The `Location` header of a redirect.
-        location: Option<String>,
+        headers: Headers,
     },
     /// No answer within [`TIMEOUT`].
     TimedOut,
     /// No answer: host not found, connection refused, TLS failure..., with its error.
     Failed(String),
+}
+
+/// The response headers the app reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Headers {
+    /// `Location`, on a redirect.
+    pub location: Option<String>,
+    /// `X-Next-Page`: the next page of a paginated list, empty or absent on the last one.
+    pub next_page: Option<String>,
+    /// `Retry-After`, on a 429.
+    pub retry_after: Option<String>,
 }
 
 /// Who the token belongs to.
@@ -80,8 +90,8 @@ pub fn user_answer(outcome: HttpOutcome) -> Result<Account, TestResult> {
 pub fn problem(outcome: HttpOutcome) -> TestResult {
     let (status, location) = match outcome {
         HttpOutcome::Answer {
-            status, location, ..
-        } => (status, location),
+            status, headers, ..
+        } => (status, headers.location),
         HttpOutcome::TimedOut => return TestResult::NoAnswer,
         HttpOutcome::Failed(error) => return TestResult::Unreachable(error),
     };

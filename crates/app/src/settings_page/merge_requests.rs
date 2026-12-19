@@ -16,14 +16,23 @@ use gpui_kit::{
 };
 use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::connection::{self, ResultLine, TestResult, Tone};
+use workspace_model::gitlab::merge_requests::CheckInterval;
 use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::{self, TokenState};
 
-use super::{SettingsField, switch_row, text_row};
+use super::{SettingsField, SliderRange, gated_slider_row, switch_row, text_row};
 use crate::{gitlab_connection, gitlab_token, project_picker, settings_file};
 
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
+const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
+/// "Check every": whole minutes, 1 to 60.
+const CHECK_SLIDER: SliderRange = SliderRange {
+    min: CheckInterval::MIN as f32,
+    max: CheckInterval::MAX as f32,
+    step: 1.,
+    unit: " min",
+};
 
 pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
     vec![
@@ -54,6 +63,25 @@ fn subscriptions_group(cx: &App) -> SettingGroup {
         .description("The projects of this GitLab server whose open merge requests the page lists.")
         .items(rows)
         .item(add_projects_row())
+        .item(check_every_row())
+}
+
+/// "Check every" N minutes: how often the subscribed projects' merge requests are listed.
+fn check_every_row() -> SettingItem {
+    gated_slider_row(
+        "Check every",
+        "Minutes between checks of the subscribed projects' open merge requests, from the first \
+         time the page opens in a run. Refresh (R) on the page checks at once.",
+        CHECK_SLIDER,
+        SettingsField::new(
+            |settings| settings.gitlab_check_minutes.minutes() as f32,
+            |settings, minutes| {
+                settings.gitlab_check_minutes = CheckInterval::new(f64::from(minutes));
+            },
+        ),
+        subscriptions_editable,
+    )
+    .keywords(CHECK_KEYWORDS)
 }
 
 /// Whether subscriptions can change: the page's switch is on.

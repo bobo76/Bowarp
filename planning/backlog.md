@@ -13,14 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **List the open merge requests of subscribed projects in "Mine" and "To review"**, refreshed
-  every few minutes. `GET /projects/:id/merge_requests?state=opened` (paginated) per project,
-  split by author against `GET /user`; others' Drafts hidden behind a muted count. Rows: title,
-  project, !iid, author, age; click or Enter opens it in the browser, right-click offers Open in
-  browser and Copy link; keyboard navigation. Header Refresh (R) and "Updated HH:MM"; a failed
-  refresh keeps the last lists under an error banner with Retry. "Check every N minutes"
-  (default 5, 1-60) in Settings; polled off the UI thread, never while the switch is off, not
-  connected or nothing subscribed.
 - **Show each merge request's review state** (waiting for review, N threads to address, to
   re-check, ...). A pure `workspace-model` function from discussions
   (`/merge_requests/:iid/discussions`) and diff versions (`/versions`), fetched only for merge
