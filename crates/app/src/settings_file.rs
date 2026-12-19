@@ -130,6 +130,12 @@ pub fn git_page(cx: &App) -> bool {
         .is_none_or(|settings| settings.0.settings().git_page.is_on())
 }
 
+/// Whether the "Merge Requests page" switch is on. On while settings aren't loaded (unit tests).
+pub fn merge_requests_page(cx: &App) -> bool {
+    cx.try_global::<AppSettings>()
+        .is_none_or(|settings| settings.0.settings().merge_requests_page.is_on())
+}
+
 /// Whether the "Git status in tabs and explorer" switch is on. On while settings aren't loaded
 /// (unit tests).
 pub fn git_status(cx: &App) -> bool {

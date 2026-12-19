@@ -121,6 +121,10 @@ pub struct Settings {
     /// stay in memory) and runs no `git` for it.
     #[serde(deserialize_with = "lenient")]
     pub git_page: FeatureSwitch<true>,
+    /// The Merge Requests page, its title-bar button, its key and its sidebar row. Off closes
+    /// the page; the GitLab connection settings stay usable.
+    #[serde(deserialize_with = "lenient")]
+    pub merge_requests_page: FeatureSwitch<true>,
     /// Git status outside the Git page: each tab's branch, the explorer's changed-file colors
     /// and git-ignored dimming, and the hover card's `+N`. Off reads no branch and runs no
     /// `git` for them (the folder shows instead); the Git page is unaffected.

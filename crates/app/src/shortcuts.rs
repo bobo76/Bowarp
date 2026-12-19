@@ -36,6 +36,13 @@ pub const GIT_PAGE_KEYS: &str = if cfg!(target_os = "macos") {
     "ctrl-shift-g"
 };
 
+/// Ctrl+Shift+M (Cmd+Shift+M on macOS): show the Merge Requests page, or go back to the tab.
+pub const MERGE_REQUESTS_PAGE_KEYS: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-m"
+} else {
+    "ctrl-shift-m"
+};
+
 /// Ctrl+Shift+P (Cmd+Shift+P on macOS): open or close the command palette.
 pub const COMMAND_PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
     "cmd-shift-p"

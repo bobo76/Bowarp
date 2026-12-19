@@ -1,0 +1,281 @@
+use gpui_kit::Focusable;
+use workspace_model::FeatureSwitch;
+use workspace_model::gitlab::TokenState;
+
+use super::super::ToggleMergeRequestsPage;
+use super::super::tests::PanesHarness;
+use crate::settings_page::SettingsStart;
+use crate::shortcuts::{self, MERGE_REQUESTS_PAGE_KEYS};
+use crate::{gitlab_token, settings_file};
+
+const URL: &str = "https://gitlab.example.com";
+
+/// Which of (Merge Requests, Git, Settings) shows, whether the selected tab shows, and which of
+/// their rows are drawn. `debug_bounds` needs debug assertions: a release run skips the rows.
+#[track_caller]
+fn assert_pages(h: &mut PanesHarness, shown: (bool, bool, bool, bool), rows: (bool, bool, bool)) {
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let actual = h.cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        (
+            workspace.merge_requests.shows_page(),
+            workspace.git.shows_page(),
+            workspace.settings.shows_page(),
+            workspace.current_index().is_some(),
+        )
+    });
+    assert_eq!(actual, shown);
+    if cfg!(debug_assertions) {
+        let drawn = (
+            h.cx.debug_bounds("merge-requests-row").is_some(),
+            h.cx.debug_bounds("git-row").is_some(),
+            h.cx.debug_bounds("settings-row").is_some(),
+        );
+        assert_eq!(drawn, rows);
+    }
+}
+
+fn open(h: &mut PanesHarness) {
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_merge_requests(window, cx)));
+    h.cx.run_until_parked();
+}
+
+fn page_focused(h: &mut PanesHarness) -> bool {
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace
+            .read(cx)
+            .merge_requests
+            .focus(cx)
+            .is_some_and(|focus| focus.is_focused(window))
+    })
+}
+
+fn terminal_focused(h: &mut PanesHarness) -> bool {
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.read(cx).tabs[0]
+            .view
+            .focus_handle(cx)
+            .is_focused(window)
+    })
+}
+
+fn press(h: &mut PanesHarness, keys: &str) {
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    h.cx.simulate_keystrokes(keys);
+    h.cx.run_until_parked();
+}
+
+fn set_switch(h: &mut PanesHarness, on: bool) {
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| {
+            settings.merge_requests_page = FeatureSwitch::new(on);
+        });
+    });
+    h.cx.run_until_parked();
+}
+
+fn set_url(h: &mut PanesHarness, url: &str) {
+    h.cx.update(|_, cx| settings_file::update(cx, |settings| settings.gitlab_url = url.into()));
+    h.cx.run_until_parked();
+}
+
+fn token_state(h: &mut PanesHarness) -> TokenState {
+    h.cx.update(|_, cx| gitlab_token::token_state(URL, cx))
+}
+
+#[gpui::test]
+fn the_page_replaces_the_tab_and_the_button_gives_it_back(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-toggle", cx);
+    open(&mut h);
+    assert_pages(&mut h, (true, false, false, false), (true, false, false));
+    assert!(page_focused(&mut h));
+
+    // The button again, with the page focused, closes it and its row.
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.toggle_merge_requests(window, cx)));
+    h.cx.run_until_parked();
+    assert_pages(&mut h, (false, false, false, true), (false, false, false));
+    assert!(terminal_focused(&mut h));
+}
+
+#[gpui::test]
+fn the_three_pages_take_turns(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-turns", cx);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_git(window, cx)));
+    open(&mut h);
+    assert_pages(&mut h, (true, false, false, false), (true, true, false));
+    assert!(page_focused(&mut h));
+
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_settings(window, cx)));
+    h.cx.run_until_parked();
+    assert_pages(&mut h, (false, false, true, false), (true, true, true));
+
+    open(&mut h);
+    assert_pages(&mut h, (true, false, false, false), (true, true, true));
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_git(window, cx)));
+    h.cx.run_until_parked();
+    assert_pages(&mut h, (false, true, false, false), (true, true, true));
+
+    // Selecting the tab hides the page; the rows stay, and selecting the row comes back.
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.activate(0, window, cx)));
+    h.cx.run_until_parked();
+    assert_pages(&mut h, (false, false, false, true), (true, true, true));
+    open(&mut h);
+    assert_pages(&mut h, (true, false, false, false), (true, true, true));
+}
+
+#[gpui::test]
+fn ctrl_shift_w_closes_the_row_and_without_tabs_shows_the_empty_state(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("mr-page-close", cx);
+    open(&mut h);
+    press(&mut h, "ctrl-shift-w");
+    assert_pages(&mut h, (false, false, false, true), (false, false, false));
+    assert!(terminal_focused(&mut h));
+
+    let workspace = h.workspace.clone();
+    open(&mut h);
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_tab(0, window, cx)));
+    h.cx.run_until_parked();
+    assert!(h.cx.update(|_, cx| workspace.read(cx).merge_requests.shows_page()));
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_active(window, cx)));
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    h.cx.run_until_parked();
+    h.cx.update(|window, cx| {
+        let workspace = workspace.read(cx);
+        assert!(!workspace.shows_page() && !workspace.merge_requests.open);
+        assert!(workspace.empty_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn the_key_opens_the_page_and_goes_back_to_the_tab(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-key", cx);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_active(window, cx)));
+    press(&mut h, MERGE_REQUESTS_PAGE_KEYS);
+    assert_pages(&mut h, (true, false, false, false), (true, false, false));
+    assert!(page_focused(&mut h));
+
+    // Even after the tab list took the keyboard, the key goes back to the tab.
+    h.cx.update(|window, cx| {
+        let list = workspace.read(cx).tab_list.focus.clone();
+        window.focus(&list, cx);
+    });
+    press(&mut h, MERGE_REQUESTS_PAGE_KEYS);
+    assert_pages(&mut h, (false, false, false, true), (false, false, false));
+    assert!(terminal_focused(&mut h));
+}
+
+#[gpui::test]
+fn nothing_opens_the_page_while_the_switch_is_off(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-off", cx);
+    let workspace = h.workspace.clone();
+    set_switch(&mut h, false);
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_active(window, cx)));
+    press(&mut h, MERGE_REQUESTS_PAGE_KEYS);
+    assert!(terminal_focused(&mut h));
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| {
+            w.toggle_merge_requests(window, cx);
+            w.open_merge_requests(window, cx);
+        })
+    });
+    assert_pages(&mut h, (false, false, false, true), (false, false, false));
+    assert!(h.cx.update(|_, cx| workspace.read(cx).merge_requests.page.is_none()));
+}
+
+#[gpui::test]
+fn switching_off_closes_the_page_live_and_keeps_it(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-switch-off", cx);
+    let workspace = h.workspace.clone();
+    open(&mut h);
+    let page =
+        h.cx.update(|_, cx| workspace.read(cx).merge_requests.page.clone().unwrap());
+    // The title bar draws the button while `enabled` (Buttons record no debug bounds).
+    let button = |h: &mut PanesHarness| {
+        h.cx.update(|_, cx| workspace.read(cx).merge_requests.enabled())
+    };
+    assert!(button(&mut h));
+
+    set_switch(&mut h, false);
+    assert_pages(&mut h, (false, false, false, true), (false, false, false));
+    assert!(terminal_focused(&mut h));
+    assert!(!button(&mut h));
+    let kept =
+        h.cx.update(|_, cx| workspace.read(cx).merge_requests.page.clone().unwrap());
+    assert_eq!(kept, page);
+
+    // Back on: the button returns, the row only once the page opens.
+    set_switch(&mut h, true);
+    assert_pages(&mut h, (false, false, false, true), (false, false, false));
+    assert!(button(&mut h));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_button_tooltip_names_the_key(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-tooltip", cx);
+    let tooltip = h
+        .cx
+        .update(|_, cx| shortcuts::with_shortcut("Merge Requests", &ToggleMergeRequestsPage, cx));
+    assert_eq!(tooltip.as_ref(), "Merge Requests (Ctrl+Shift+M)");
+}
+
+#[gpui::test]
+fn the_token_is_read_only_once_the_page_opens(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-token", cx);
+    set_url(&mut h, URL);
+    assert_eq!(token_state(&mut h), TokenState::Unread);
+    open(&mut h);
+    assert_eq!(token_state(&mut h), TokenState::Missing);
+}
+
+#[gpui::test]
+fn enter_while_not_connected_opens_settings_on_merge_requests(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-open-settings", cx);
+    let workspace = h.workspace.clone();
+    open(&mut h);
+    press(&mut h, "enter");
+    assert_pages(&mut h, (false, false, true, false), (true, false, true));
+    h.cx.update(|window, cx| {
+        let workspace = workspace.read(cx);
+        assert_eq!(workspace.settings.start(), SettingsStart::MergeRequests);
+        assert!(workspace.settings.focus().is_focused(window));
+    });
+    // The Merge Requests settings page is the one drawn (its Connection row).
+    if cfg!(debug_assertions) {
+        assert!(h.cx.debug_bounds("gitlab-connection-result").is_some());
+    }
+
+    // Settings opened from their button, after a frame without them, start on the first page.
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_settings(window, cx)));
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_settings(window, cx)));
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        h.cx.update(|_, cx| workspace.read(cx).settings.start()),
+        SettingsStart::First
+    );
+    if cfg!(debug_assertions) {
+        assert!(h.cx.debug_bounds("gitlab-connection-result").is_none());
+    }
+}
+
+#[gpui::test]
+fn enter_does_nothing_once_connected(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-page-connected", cx);
+    set_url(&mut h, URL);
+    h.cx.update(|_, cx| gitlab_token::save(URL, "glpat-secret".into(), cx));
+    h.cx.run_until_parked();
+    open(&mut h);
+    assert_eq!(token_state(&mut h), TokenState::Stored);
+    press(&mut h, "enter");
+    assert_pages(&mut h, (true, false, false, false), (true, false, false));
+}

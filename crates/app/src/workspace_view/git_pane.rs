@@ -114,7 +114,7 @@ impl WorkspaceView {
         self.show_git(selected, window, cx);
     }
 
-    /// Show the Git page in place of the selected tab (or the settings page), adding the
+    /// Show the Git page in place of the selected tab (or the page shown), adding the
     /// sidebar's Git row if it isn't there, and read the repositories of the open tabs again,
     /// choosing `selected`'s repository when given, else keeping the one shown. Nothing while
     /// the switch is off.
@@ -125,11 +125,7 @@ impl WorkspaceView {
         let page = self.git_page_entity(window, cx);
         self.git.open = true;
         if !self.git.shown {
-            if self.settings.shows_page() {
-                self.settings.hide_page();
-            } else if let Some(tab) = self.active_tab() {
-                tab.view.update(cx, |view, _| view.hide());
-            }
+            self.hide_shown_content(cx);
             self.git.shown = true;
         }
         let folders = self.tab_folders(cx);

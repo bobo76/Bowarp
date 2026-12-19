@@ -175,7 +175,9 @@ fn a_terminal_action_runs_on_the_selected_terminal(cx: &mut gpui_kit::TestAppCon
 #[gpui::test]
 fn actions_that_cannot_apply_are_hidden(cx: &mut gpui_kit::TestAppContext) {
     use crate::terminal_view::{AllowClipboard, Copy, CopyOrSend, Find, Paste};
-    use crate::workspace_view::{SelectTab1, ToggleExplorer, ToggleGitPage};
+    use crate::workspace_view::{
+        SelectTab1, ToggleExplorer, ToggleGitPage, ToggleMergeRequestsPage,
+    };
 
     let (mut h, _) = harness("palette-hidden", cx);
     h.set_panes(false);
@@ -197,6 +199,13 @@ fn actions_that_cannot_apply_are_hidden(cx: &mut gpui_kit::TestAppContext) {
         .workspace
         .read_with(&h.cx, |workspace, _| workspace.git.enabled());
     assert_eq!(has_action(&choices, &ToggleGitPage), git_on);
+    let merge_requests_on = h
+        .workspace
+        .read_with(&h.cx, |workspace, _| workspace.merge_requests.enabled());
+    assert_eq!(
+        has_action(&choices, &ToggleMergeRequestsPage),
+        merge_requests_on
+    );
     press(&mut h, "escape");
     h.set_panes(true);
     press(&mut h, "ctrl-shift-p");

@@ -1,7 +1,7 @@
-//! The Merge Requests page: the GitLab connection, with the instance URL (`gitlab_url` in
-//! `settings.json`) and the personal access token, kept per URL in the OS credential store
-//! (`gitlab_token`) and never shown back, and the Connection row testing them
-//! (`gitlab_connection`).
+//! The Merge Requests settings page: the page's switch, then the GitLab connection, with the
+//! instance URL (`gitlab_url` in `settings.json`) and the personal access token, kept per URL
+//! in the OS credential store (`gitlab_token`) and never shown back, and the Connection row
+//! testing them (`gitlab_connection`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -13,10 +13,11 @@ use gpui_kit::{
     AnyElement, App, AppContext, Axis, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
+use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::connection::{self, ResultLine, TestResult, Tone};
 use workspace_model::gitlab::{self, TokenState};
 
-use super::{SettingsField, text_row};
+use super::{SettingsField, switch_row, text_row};
 use crate::{gitlab_connection, gitlab_token, settings_file};
 
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
@@ -24,10 +25,28 @@ const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "r
 pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
     vec![
         SettingGroup::new()
+            .title("Merge Requests")
+            .item(page_switch_row()),
+        SettingGroup::new()
             .title("GitLab connection")
             .description("The GitLab server whose merge requests the app follows, and your access.")
             .items([url_row(), token_row(cx), connection_row()]),
     ]
+}
+
+/// The page's switch. Off leaves the connection below usable: Test is an explicit request.
+fn page_switch_row() -> SettingItem {
+    switch_row(
+        "Merge Requests page",
+        "Show the Merge Requests page (Ctrl+Shift+M, the title bar button). Off: the button is \
+         hidden and the shortcut does nothing, and the page and its sidebar row close. The \
+         connection below stays usable.",
+        SettingsField::new(
+            |settings| settings.merge_requests_page.is_on(),
+            |settings, value| settings.merge_requests_page = FeatureSwitch::new(value),
+        ),
+    )
+    .keywords(KEYWORDS)
 }
 
 fn url_row() -> SettingItem {

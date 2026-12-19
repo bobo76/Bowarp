@@ -424,6 +424,78 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
 - **Keyboard**: Tab walks URL, token, Remove token, Test connection. Enter saves the field it
   is in (in the token field, saves and tests); focus stays in the field. [UX agent]
 
+## Merge Requests page
+
+- **Opens like the Git page**: a pull-request icon (Lucide, as the other app icons) in the
+  title bar between the branch button and the gear, Ctrl+Shift+M (Cmd+Shift+M on macOS,
+  rebindable, M for merge requests; free in the app, and a Ctrl+Shift letter reaches no
+  common terminal program) toggling on the page being shown, and a "Merge Requests" sidebar
+  row after the Git row, closed with its × or Ctrl+Shift+W. The three pages take turns. A
+  key is given despite the performance readout's "no free Ctrl+Shift letter" rule: the spec
+  asks for one and this is a page, like Git. [UX agent]
+- **The "Merge Requests page" switch heads Settings → Merge Requests**, above the connection,
+  on by default (the page costs nothing until a project is subscribed). Off, live: like the
+  Git switch (shown page closes as with Ctrl+Shift+W, button, row and key gone), polling
+  stops, a fetch under way is dropped, and the subscription and polling rows show disabled
+  with values kept; the connection group stays usable, Test being an explicit request.
+  [UX agent]
+- **Empty states are one centered message with one button**, never an empty list: no URL or
+  no token stored, "Open GitLab settings" (Settings → Merge Requests); nothing subscribed,
+  "Subscribe to projects" (opens the project picker); the first fetch, a static
+  "Loading merge requests…". With subscriptions, both sections always show with their counts
+  and a muted line when empty ("No open merge request of yours", "Nothing to review").
+  [UX agent]
+- **A failed refresh keeps the last lists** under a banner naming the error and the time of
+  the last good refresh, with Retry; a project that fails alone (deleted, no access) is named
+  in the banner and its subscription row, the other projects still listed. The header shows
+  "Updated HH:MM", an absolute time: a relative one would need a redraw timer. A rejected
+  token (401/403) stops polling until the URL or token changes or the user refreshes.
+  [UX agent]
+- **Subscriptions are listed in Settings → Merge Requests** (path, ×, no confirmation) with
+  "Add projects…"; the same picker opens from the page header's "Projects" button and its
+  empty state. The picker is the branch picker's filter list: projects the user is a member
+  of, most recently active first, searched on GitLab as the user types (debounced, never
+  while closed); subscribed ones are checked and Enter or a click toggles, the picker staying
+  open. A pasted project path or URL of this instance is looked up directly, so a project
+  the user isn't a member of can be subscribed. [UX agent]
+- **Subscriptions are stored per instance URL**, each by project id (survives renames) with
+  its path for display, refreshed when GitLab reports a new one: ids of one instance mean
+  other projects on another, as tokens are kept per URL. [UX agent]
+- **Two sections in one keyboard list**: "Mine" (authored by the user, Drafts included with
+  a Draft chip) then "To review" (everyone else's open merge requests in subscribed
+  projects: all subscribers are reviewers). Others' Drafts are hidden, with a muted count
+  line at the end of To review; no toggle in v1. [UX agent]
+- **Rows**: title (one line, ellipsis) with the state chip right-aligned (icon plus text,
+  never color alone); a muted second line with project path, !iid, the author (To review
+  only) and a coarse age ("3 d") recomputed when the page renders, no timer. Sorted by state,
+  what waits on the user first, then longest waiting first. Click or Enter opens it in the
+  browser; right-click offers Open in browser and Copy link. [UX agent]
+- **Keys on the page** (plain letters, like Git's S / U / B): Up/Down/Home/End/PageUp/PageDown
+  move through both sections, Enter opens, R refreshes, P opens the project picker; Tab walks
+  header buttons and the list. [UX agent]
+- **States come from GitLab's timestamps only** (never the local clock), computed by a pure
+  workspace-model function from the merge request, its discussions (system notes ignored)
+  and its diff versions (each a push; commit dates lie after a rebase). A reviewer note is a
+  note by anyone but the author. Mine: "N threads to address" (unresolved resolvable threads
+  started by someone else whose last note isn't the user's), else "Waiting for review" (no
+  reviewer note yet), else "Waiting on reviewers" (unresolved threads, the user replied
+  last), else "No open threads". To review: "Waiting for review" (no reviewer note yet),
+  "To re-check" (the author pushed, or replied in a thread the user wrote in, after the
+  user's last note), "Waiting on author" (the user commented, nothing since), "Reviewed by
+  others" (others commented, the user didn't). Only the first state of each list and "To
+  re-check" draw as accented chips; the passive ones are muted. Approvals are not read in v1.
+  [UX agent]
+- **Polling**: "Check every" N minutes on Settings → Merge Requests, default 5, 1 to 60.
+  Polls run off the UI thread while the switch is on, a URL and token are set and a project is
+  subscribed, whether the page shows or not (the alert steps need it), starting the first
+  time the page opens in a run, since reading the token may raise the Linux unlock prompt;
+  starting at launch is the alert step's call. Refresh (button or R) resets the timer and
+  shows a static busy state. Each instance polls on its own. [UX agent]
+- **Request budget**: per poll, one open-merge-requests list per project, then discussions and
+  versions only for merge requests whose update time changed since the last poll (a note or a
+  push changes it), a few requests at a time. A 429 waits for its Retry-After; a network error
+  keeps the lists and retries at the next interval. [UX agent]
+
 ## Remote hosts (Settings page)
 
 - **Server state line**: one line at the top of each host's fields, an icon plus text (never

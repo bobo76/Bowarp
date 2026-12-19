@@ -282,6 +282,7 @@ impl WorkspaceView {
             exited: terminal.is_some_and(|view| view.has_exited()),
             file_panes_on: settings_file::file_panes(cx).panes_enabled(),
             git_page_on: self.git.enabled(),
+            merge_requests_page_on: self.merge_requests.enabled(),
         }
     }
 }
