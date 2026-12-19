@@ -5,6 +5,7 @@ use gpui_kit::TestAppContext;
 use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::connection::{Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::CheckInterval;
+use workspace_model::gitlab::review_state::ReviewState;
 
 use super::*;
 use crate::gitlab_connection::GitLabFetch;
@@ -31,8 +32,16 @@ impl Server {
             .insert(path.to_owned(), outcome);
     }
 
-    /// The paths asked since the last call.
+    /// The paths asked since the last call, but the merge requests' discussions and versions.
     fn take(&self) -> Vec<String> {
+        self.take_all()
+            .into_iter()
+            .filter(|path| !path.contains("/merge_requests/"))
+            .collect()
+    }
+
+    /// Every path asked since the last call.
+    fn take_all(&self) -> Vec<String> {
         std::mem::take(&mut *self.requests.lock().unwrap())
     }
 
@@ -85,6 +94,25 @@ fn project(id: u64) -> Project {
 fn path(id: u64) -> String {
     merge_requests::list_path(id, 1)
 }
+
+/// The discussions and versions asked for merge request `iid` of project 3.
+fn review_paths(iid: u64) -> [String; 2] {
+    [
+        review_state::discussions_path((3, iid), 1),
+        review_state::versions_path((3, iid), 1),
+    ]
+}
+
+/// Merge request `iid` of project 3 answers `discussions` and one push.
+fn reply_review(server: &Server, iid: u64, discussions: &str) {
+    let [notes, versions] = review_paths(iid);
+    server.reply(&notes, ok(discussions));
+    server.reply(&versions, ok(r#"[{"created_at":"2026-12-01T10:00:00Z"}]"#));
+}
+
+/// Bob's open thread on a merge request.
+const BOB_THREAD: &str = r#"[{"notes":[{"author":{"id":2},"created_at":"2026-12-05T10:00:00Z",
+    "system":false,"resolvable":true,"resolved":false}]}]"#;
 
 /// Settings with `URL`, the switch on and `projects` subscribed; the token stored and read;
 /// GitLab answering the user and an empty list for each project.
@@ -362,5 +390,90 @@ fn another_url_drops_the_lists(cx: &mut TestAppContext) {
     assert!(
         server.take().is_empty(),
         "no token for the other URL: no request"
+    );
+}
+
+#[gpui::test]
+fn review_states_are_read_only_for_merge_requests_that_changed(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let lists = |second_updated: &str| {
+        let changed = merge_request(2, 2, false).replace("2026-12-02T10:00:00Z", second_updated);
+        list(&[
+            merge_request(1, 1, false),
+            changed,
+            merge_request(3, 2, true),
+        ])
+    };
+    server.reply(&path(3), lists("2026-12-02T10:00:00Z"));
+    reply_review(&server, 1, BOB_THREAD);
+    reply_review(&server, 2, "[]");
+    start_polling(cx);
+    let mut asked = server.take_all()[2..].to_vec();
+    asked.sort();
+    let mut expected = [review_paths(1), review_paths(2)].concat();
+    expected.sort();
+    assert_eq!(asked, expected, "both, not the hidden Draft (3)");
+    let sections = shown(cx).sections;
+    assert_eq!(sections.mine[0].review, ReviewState::ThreadsToAddress(1));
+    assert_eq!(sections.to_review[0].review, ReviewState::WaitingForReview);
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(
+        server.take_all()[2..],
+        review_paths(1),
+        "nothing changed: only my own merge request (1) is read again"
+    );
+    server.reply(&path(3), lists("2026-12-09T10:00:00Z"));
+    advance(cx, FIVE_MINUTES);
+    let mut asked = server.take_all()[2..].to_vec();
+    asked.sort();
+    assert_eq!(asked, expected, "mine, and the one that changed");
+}
+
+#[gpui::test]
+fn a_failed_review_read_leaves_the_state_unknown_and_is_read_again(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    start_polling(cx);
+    let view = shown(cx);
+    assert_eq!(view.sections.to_review[0].review, ReviewState::Unknown);
+    assert!(
+        view.banner.is_empty(),
+        "the list still shows, with no banner"
+    );
+    server.take_all();
+    reply_review(&server, 1, "[]");
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(server.take_all()[2..], review_paths(1));
+    let state = shown(cx).sections.to_review[0].review;
+    assert_eq!(state, ReviewState::WaitingForReview);
+}
+
+#[gpui::test]
+fn a_429_on_a_review_read_stops_the_reads_and_waits(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let requests: Vec<String> = (1..=CONCURRENT_REVIEWS as u64 + 1)
+        .map(|iid| merge_request(iid, 2, false))
+        .collect();
+    server.reply(&path(3), list(&requests));
+    for iid in 2..=CONCURRENT_REVIEWS as u64 + 1 {
+        reply_review(&server, iid, "[]");
+    }
+    let limited = HttpOutcome::Answer {
+        status: 429,
+        body: String::new(),
+        headers: Headers {
+            retry_after: Some("600".to_owned()),
+            ..Headers::default()
+        },
+    };
+    server.reply(&review_paths(1)[0], limited);
+    start_polling(cx);
+    let asked = server.take_all();
+    let last = review_paths(CONCURRENT_REVIEWS as u64 + 1);
+    assert!(!asked.contains(&last[0]), "the next batch is not asked");
+    advance(cx, FIVE_MINUTES);
+    assert!(
+        server.take_all().is_empty(),
+        "Retry-After is longer than the interval"
     );
 }

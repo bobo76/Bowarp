@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: each merge request shows its review state (Waiting for review, N threads
+  to address, To re-check, Waiting on reviewers or author, ...) as a chip, and each list puts
+  first what waits on you, then the longest waiting.
 - Merge Requests page: lists the open merge requests of subscribed projects in "Mine" and "To
   review" (others' Drafts hidden behind a count), each with its project, number, author and
   time since its last update; click or Enter opens it in the browser, right-click offers Copy

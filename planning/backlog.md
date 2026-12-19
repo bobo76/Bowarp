@@ -13,11 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show each merge request's review state** (waiting for review, N threads to address, to
-  re-check, ...). A pure `workspace-model` function from discussions
-  (`/merge_requests/:iid/discussions`) and diff versions (`/versions`), fetched only for merge
-  requests whose `updated_at` changed; state chips (icon and text) and sorting by state
-  (docs/ux-decisions.md "Merge Requests page" decision 5).
 - **Alert when a merge request opens or gets a comment.** Someone else opening one in a
   subscribed project, or moving one out of Draft, alerts every other subscriber; a comment on
   the user's merge request alerts its author. In-app notifications and a count on the page's

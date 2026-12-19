@@ -11,7 +11,7 @@ publish = false
 
 [workspace.dependencies]
 # Merge request times: RFC 3339 parsing (workspace-model), the local "Updated HH:MM" (app).
-chrono = { version = "0.4.45", default-features = false }
+jiff = "0.2"
 # Pinned: `term-core/src/prompt.rs` mirrors its crate-private pty poll key
 # (`READ_WRITE_TOKEN`); check it on every bump (`session::tests` fails when it is wrong).
 alacritty_terminal = "=0.26.0"

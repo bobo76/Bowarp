@@ -1,0 +1,433 @@
+//! A merge request's review state on the Merge Requests page, from GitLab's timestamps only
+//! (docs/ux-decisions.md "Merge Requests page"): its discussions
+//! (`GET /projects/:id/merge_requests/:iid/discussions`, system notes ignored) and its diff
+//! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
+//! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
+//! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use super::connection::HttpOutcome;
+use super::merge_requests::{self, Failure, MergeRequest};
+
+#[cfg(test)]
+mod tests;
+
+/// Notes or versions per page asked for: GitLab's maximum.
+const PER_PAGE: usize = 100;
+/// Merge requests whose discussions and versions are read at once in one poll.
+pub const CONCURRENT_REVIEWS: usize = 4;
+
+/// A merge request by project id and !iid.
+pub type Key = (u64, u64);
+
+/// Where a merge request's review stands for the user, in sort order: what waits on the user
+/// first. Mine uses the threads to address, Waiting for review, Waiting on reviewers and No
+/// open threads; To review uses Waiting for review, To re-check, Waiting on author and
+/// Reviewed by others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReviewState {
+    /// Mine: unresolved threads started by someone else whose last note isn't the user's.
+    ThreadsToAddress(usize),
+    /// No reviewer note yet.
+    WaitingForReview,
+    /// To review: the author pushed, or replied in a thread the user wrote in, after the
+    /// user's last note.
+    ToRecheck,
+    /// Mine: reviewers commented and threads are open, the user replied last in each.
+    WaitingOnReviewers,
+    /// To review: the user commented, nothing from the author since.
+    WaitingOnAuthor,
+    /// To review: others commented, the user didn't.
+    ReviewedByOthers,
+    /// Mine: reviewers commented, no thread left open.
+    NoOpenThreads,
+    /// Not read yet, or its discussions or versions couldn't be read.
+    #[default]
+    Unknown,
+}
+
+/// The icon drawn before a state's text (the chip is never color alone).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateIcon {
+    Threads,
+    Eye,
+    Recheck,
+    Clock,
+    Check,
+    Users,
+    Unknown,
+}
+
+impl ReviewState {
+    /// The chip's text.
+    pub fn text(self) -> String {
+        match self {
+            Self::ThreadsToAddress(1) => "1 thread to address".to_owned(),
+            Self::ThreadsToAddress(count) => format!("{count} threads to address"),
+            Self::WaitingForReview => "Waiting for review".to_owned(),
+            Self::ToRecheck => "To re-check".to_owned(),
+            Self::WaitingOnReviewers => "Waiting on reviewers".to_owned(),
+            Self::WaitingOnAuthor => "Waiting on author".to_owned(),
+            Self::ReviewedByOthers => "Reviewed by others".to_owned(),
+            Self::NoOpenThreads => "No open threads".to_owned(),
+            Self::Unknown => "State unknown".to_owned(),
+        }
+    }
+
+    pub fn icon(self) -> StateIcon {
+        match self {
+            Self::ThreadsToAddress(_) => StateIcon::Threads,
+            Self::WaitingForReview => StateIcon::Eye,
+            Self::ToRecheck => StateIcon::Recheck,
+            Self::WaitingOnReviewers | Self::WaitingOnAuthor => StateIcon::Clock,
+            Self::ReviewedByOthers => StateIcon::Users,
+            Self::NoOpenThreads => StateIcon::Check,
+            Self::Unknown => StateIcon::Unknown,
+        }
+    }
+
+    /// Whether the chip draws accented in Mine: its first state only, the others are passive.
+    pub fn accented_in_mine(self) -> bool {
+        matches!(self, Self::ThreadsToAddress(_))
+    }
+
+    /// Whether the chip draws accented in To review: its first state and To re-check.
+    pub fn accented_in_to_review(self) -> bool {
+        matches!(self, Self::WaitingForReview | Self::ToRecheck)
+    }
+
+    /// Its place in the sort: what waits on the user first.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::ThreadsToAddress(_) => 0,
+            Self::WaitingForReview => 1,
+            Self::ToRecheck => 2,
+            Self::WaitingOnReviewers => 3,
+            Self::WaitingOnAuthor => 4,
+            Self::ReviewedByOthers => 5,
+            Self::NoOpenThreads => 6,
+            Self::Unknown => 7,
+        }
+    }
+}
+
+/// A note other than a system one: who wrote it and when (seconds since 1970).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub author_id: u64,
+    pub created: i64,
+}
+
+/// A discussion with its system notes left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thread {
+    /// Whether it can be resolved (a diff or a "start a thread" comment).
+    pub resolvable: bool,
+    pub resolved: bool,
+    /// Oldest first.
+    pub notes: Vec<Note>,
+}
+
+impl Thread {
+    /// A resolvable thread not resolved yet.
+    fn open(&self) -> bool {
+        self.resolvable && !self.resolved
+    }
+
+    fn last_by(&self, user_id: u64) -> bool {
+        self.notes
+            .last()
+            .is_some_and(|note| note.author_id == user_id)
+    }
+
+    fn written_in_by(&self, user_id: u64) -> bool {
+        self.notes.iter().any(|note| note.author_id == user_id)
+    }
+
+    /// Whether `author_id` wrote in it after `time`.
+    fn written_after(&self, author_id: u64, time: i64) -> bool {
+        self.notes
+            .iter()
+            .any(|note| note.author_id == author_id && note.created > time)
+    }
+}
+
+/// What a merge request's state is read from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub threads: Vec<Thread>,
+    /// When each diff version was made (each push, the first one included).
+    pub pushes: Vec<i64>,
+}
+
+impl Activity {
+    fn notes(&self) -> impl Iterator<Item = &Note> {
+        self.threads.iter().flat_map(|thread| &thread.notes)
+    }
+
+    /// Whether anyone but `author_id` wrote a note.
+    fn reviewed(&self, author_id: u64) -> bool {
+        self.notes().any(|note| note.author_id != author_id)
+    }
+
+    fn last_note_by(&self, user_id: u64) -> Option<i64> {
+        self.notes()
+            .filter(|note| note.author_id == user_id)
+            .map(|note| note.created)
+            .max()
+    }
+
+    /// Whether `author_id` pushed, or replied in a thread `user_id` wrote in, after `time`.
+    fn author_moved_since(&self, author_id: u64, user_id: u64, time: i64) -> bool {
+        self.pushes.iter().any(|&push| push > time)
+            || self.threads.iter().any(|thread| {
+                thread.written_in_by(user_id) && thread.written_after(author_id, time)
+            })
+    }
+}
+
+/// `request`'s state for `user_id`: Mine's states when the user wrote it, else To review's.
+pub fn review_state(request: &MergeRequest, activity: &Activity, user_id: u64) -> ReviewState {
+    if request.author_id == user_id {
+        mine_state(activity, user_id)
+    } else {
+        to_review_state(activity, request.author_id, user_id)
+    }
+}
+
+fn mine_state(activity: &Activity, user_id: u64) -> ReviewState {
+    let to_address = activity
+        .threads
+        .iter()
+        .filter(|thread| thread.open() && !thread.last_by(user_id))
+        .count();
+    if to_address > 0 {
+        return ReviewState::ThreadsToAddress(to_address);
+    }
+    if !activity.reviewed(user_id) {
+        return ReviewState::WaitingForReview;
+    }
+    if activity.threads.iter().any(Thread::open) {
+        ReviewState::WaitingOnReviewers
+    } else {
+        ReviewState::NoOpenThreads
+    }
+}
+
+fn to_review_state(activity: &Activity, author_id: u64, user_id: u64) -> ReviewState {
+    if !activity.reviewed(author_id) {
+        return ReviewState::WaitingForReview;
+    }
+    let Some(last) = activity.last_note_by(user_id) else {
+        return ReviewState::ReviewedByOthers;
+    };
+    if activity.author_moved_since(author_id, user_id, last) {
+        ReviewState::ToRecheck
+    } else {
+        ReviewState::WaitingOnAuthor
+    }
+}
+
+/// The request for page `page` (from 1) of a merge request's discussions.
+pub fn discussions_path(key: Key, page: u32) -> String {
+    list_path(key, "discussions", page)
+}
+
+/// The request for page `page` (from 1) of a merge request's diff versions.
+pub fn versions_path(key: Key, page: u32) -> String {
+    list_path(key, "versions", page)
+}
+
+fn list_path((project_id, iid): Key, list: &str, page: u32) -> String {
+    format!(
+        "/api/v4/projects/{project_id}/merge_requests/{iid}/{list}?per_page={PER_PAGE}&page={page}"
+    )
+}
+
+/// One page of a list, and the next page's number when there is one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub next_page: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct DiscussionJson {
+    #[serde(default)]
+    notes: Vec<NoteJson>,
+}
+
+#[derive(Deserialize)]
+struct NoteJson {
+    author: AuthorJson,
+    created_at: String,
+    #[serde(default)]
+    system: bool,
+    #[serde(default)]
+    resolvable: bool,
+    #[serde(default)]
+    resolved: bool,
+}
+
+#[derive(Deserialize)]
+struct AuthorJson {
+    id: u64,
+}
+
+#[derive(Deserialize)]
+struct VersionJson {
+    created_at: String,
+}
+
+impl DiscussionJson {
+    /// The thread without its system notes; none when only system notes are left. GitLab
+    /// marks resolvability on the notes: resolvable when one is, resolved when all those are.
+    fn into_thread(self) -> Option<Thread> {
+        let notes: Vec<NoteJson> = self.notes.into_iter().filter(|note| !note.system).collect();
+        let resolvable = notes.iter().any(|note| note.resolvable);
+        let resolved = resolvable
+            && notes
+                .iter()
+                .filter(|note| note.resolvable)
+                .all(|note| note.resolved);
+        let notes: Vec<Note> = notes
+            .iter()
+            .map(|note| Note {
+                author_id: note.author.id,
+                created: merge_requests::seconds(&note.created_at),
+            })
+            .collect();
+        (!notes.is_empty()).then_some(Thread {
+            resolvable,
+            resolved,
+            notes,
+        })
+    }
+}
+
+/// One page of a merge request's threads, or why it couldn't be read.
+pub fn discussions_answer(outcome: HttpOutcome, url: &str) -> Result<Page<Thread>, Failure> {
+    let page = page_answer::<DiscussionJson>(outcome, url)?;
+    Ok(Page {
+        items: page
+            .items
+            .into_iter()
+            .filter_map(DiscussionJson::into_thread)
+            .collect(),
+        next_page: page.next_page,
+    })
+}
+
+/// One page of a merge request's pushes (diff versions' times), or why it couldn't be read.
+pub fn versions_answer(outcome: HttpOutcome, url: &str) -> Result<Page<i64>, Failure> {
+    let page = page_answer::<VersionJson>(outcome, url)?;
+    Ok(Page {
+        items: page
+            .items
+            .iter()
+            .map(|version| merge_requests::seconds(&version.created_at))
+            .collect(),
+        next_page: page.next_page,
+    })
+}
+
+fn page_answer<T: DeserializeOwned>(outcome: HttpOutcome, url: &str) -> Result<Page<T>, Failure> {
+    let (body, headers) = merge_requests::ok_answer(outcome, url)?;
+    let items = serde_json::from_str(&body).map_err(|_| merge_requests::not_gitlab(url))?;
+    Ok(Page {
+        items,
+        next_page: merge_requests::next_page(headers.next_page.as_deref()),
+    })
+}
+
+/// A merge request's state, and the `updated_at` it was read at (none after a failed read:
+/// read again at the next poll).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    updated_at: Option<String>,
+    state: ReviewState,
+}
+
+/// The review states the last polls read, for one user.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewStates {
+    user_id: Option<u64>,
+    entries: BTreeMap<Key, Entry>,
+}
+
+impl ReviewStates {
+    /// Whether `request`'s activity is read this poll: it changed since it was last read, or
+    /// the user did. Others' Drafts are hidden, so never read. The user's own merge requests
+    /// are read every poll (2+ requests each): resolving a thread may not bump `updated_at`.
+    pub fn needs_reading(&self, request: &MergeRequest, user_id: u64) -> bool {
+        if request.draft && request.author_id != user_id {
+            return false;
+        }
+        let known = self
+            .entries
+            .get(&(request.project_id, request.iid))
+            .and_then(|entry| entry.updated_at.as_deref());
+        let unchanged = known == Some(request.updated_at.as_str());
+        self.user_id != Some(user_id) || request.author_id == user_id || !unchanged
+    }
+
+    pub fn state(&self, key: Key) -> ReviewState {
+        self.entries
+            .get(&key)
+            .map_or(ReviewState::Unknown, |entry| entry.state)
+    }
+
+    /// Take the activities a poll read for `user_id`; `request` finds a merge request by key.
+    /// A failed read keeps the last state; a 429 is returned (that merge request is read
+    /// again at the next poll).
+    pub fn apply<'a>(
+        &mut self,
+        user_id: u64,
+        read: Vec<(Key, Result<Activity, Failure>)>,
+        request: impl Fn(Key) -> Option<&'a MergeRequest>,
+    ) -> Option<Failure> {
+        if self.user_id != Some(user_id) {
+            self.entries.clear();
+            self.user_id = Some(user_id);
+        }
+        let mut limited = None;
+        for (key, result) in read {
+            match (result, request(key)) {
+                (Err(failure @ Failure::RateLimited(_)), _) => limited = Some(failure),
+                (_, None) => {}
+                (Ok(activity), Some(request)) => self.read(request, &activity, user_id),
+                (Err(_), Some(_)) => self.failed(key),
+            }
+        }
+        limited
+    }
+
+    fn read(&mut self, request: &MergeRequest, activity: &Activity, user_id: u64) {
+        let entry = Entry {
+            updated_at: Some(request.updated_at.clone()),
+            state: review_state(request, activity, user_id),
+        };
+        self.entries
+            .insert((request.project_id, request.iid), entry);
+    }
+
+    fn failed(&mut self, key: Key) {
+        let state = self.state(key);
+        self.entries.insert(
+            key,
+            Entry {
+                updated_at: None,
+                state,
+            },
+        );
+    }
+
+    /// Drop the states of merge requests no longer listed.
+    pub fn retain(&mut self, listed: impl Fn(Key) -> bool) {
+        self.entries.retain(|key, _| listed(*key));
+    }
+}

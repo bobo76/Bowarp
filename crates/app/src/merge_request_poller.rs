@@ -4,7 +4,9 @@
 //! first time the page opens in a run ([`start`]: reading the token may raise the Linux
 //! keyring's unlock prompt) and polls only while the page's switch is on, a URL and a token are
 //! set and a project is subscribed; a change of those restarts it at once, dropping a poll
-//! under way. One poll asks for the user, then each project's list, a few at a time.
+//! under way. One poll asks for the user, then each project's list, a few at a time, then the
+//! discussions and diff versions of the merge requests whose `updated_at` changed since they
+//! were read (their review states), a few at a time; a failed read keeps that state.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
@@ -14,11 +16,12 @@ use std::time::Duration;
 use futures::future::join_all;
 use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Task};
 use workspace_model::gitlab::TokenState;
-use workspace_model::gitlab::connection::{self, TestResult};
+use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::merge_requests::{
     self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, Sections,
 };
 use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
 
 use crate::gitlab_connection::{self, Fetch};
 use crate::gitlab_token::{self, GitLabTokens};
@@ -252,7 +255,7 @@ fn finish_poll(outcome: PollOutcome, time: SharedString, cx: &mut App) -> Option
 async fn poll(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> (PollOutcome, SharedString) {
     let outcome = poll_lists(target, fetch, cx).await;
     let time = cx
-        .background_spawn(async { chrono::Local::now().format(UPDATED_FORMAT).to_string() })
+        .background_spawn(async { jiff::Zoned::now().strftime(UPDATED_FORMAT).to_string() })
         .await;
     (outcome, time.into())
 }
@@ -266,7 +269,56 @@ async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcom
     };
     let user_id = merge_requests::user_answer(user, &target.url)?;
     let projects = list_projects(target, &token, fetch, cx).await;
-    Ok(Polled { user_id, projects })
+    let stale = cx.update(|cx| stale_reviews(user_id, &projects, cx));
+    let reviews = read_reviews(target, &token, stale, fetch, cx).await;
+    Ok(Polled {
+        user_id,
+        projects,
+        reviews,
+    })
+}
+
+/// The merge requests of the lists just read whose activity changed since it was read.
+fn stale_reviews(
+    user_id: u64,
+    projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
+    cx: &App,
+) -> Vec<Key> {
+    cx.try_global::<MergeRequestPoller>()
+        .map(|poller| poller.board.stale_reviews(user_id, projects))
+        .unwrap_or_default()
+}
+
+/// Each stale merge request's discussions and versions, [`CONCURRENT_REVIEWS`] at a time;
+/// none after a batch that hit a 429.
+async fn read_reviews(
+    target: &Target,
+    token: &Arc<str>,
+    stale: Vec<Key>,
+    fetch: &Fetch,
+    cx: &AsyncApp,
+) -> Vec<(Key, Result<Activity, Failure>)> {
+    let mut reviews = Vec::with_capacity(stale.len());
+    for batch in stale.chunks(CONCURRENT_REVIEWS) {
+        let batch = batch.iter().map(|&key| {
+            let request = ReviewRequest {
+                url: target.url.clone(),
+                key,
+                token: token.clone(),
+                fetch: fetch.clone(),
+            };
+            cx.background_spawn(async move { request.run() })
+        });
+        reviews.extend(join_all(batch).await);
+        if reviews
+            .iter()
+            .any(|(_, read)| matches!(read, Err(Failure::RateLimited(_))))
+        {
+            // The rest keep their last states and are read at the poll after the wait.
+            break;
+        }
+    }
+    reviews
 }
 
 /// The stored token, read again (another instance may have changed it).
@@ -321,6 +373,49 @@ struct ProjectRequest {
     index: usize,
     token: Arc<str>,
     fetch: Fetch,
+}
+
+/// One merge request's discussions then diff versions, page by page off the UI thread.
+struct ReviewRequest {
+    url: Arc<str>,
+    key: Key,
+    token: Arc<str>,
+    fetch: Fetch,
+}
+
+/// Reads one page of a merge request's list: `review_state::discussions_answer` or
+/// `versions_answer`.
+type PageAnswer<T> = fn(HttpOutcome, &str) -> Result<Page<T>, Failure>;
+
+impl ReviewRequest {
+    fn run(self) -> (Key, Result<Activity, Failure>) {
+        (self.key, self.read())
+    }
+
+    fn read(&self) -> Result<Activity, Failure> {
+        let threads = self.read_pages(
+            review_state::discussions_path,
+            review_state::discussions_answer,
+        )?;
+        let pushes = self.read_pages(review_state::versions_path, review_state::versions_answer)?;
+        Ok(Activity { threads, pushes })
+    }
+
+    fn read_pages<T>(
+        &self,
+        path: fn(Key, u32) -> String,
+        answer: PageAnswer<T>,
+    ) -> Result<Vec<T>, Failure> {
+        let (mut items, mut page, mut read) = (Vec::new(), Some(1), 0);
+        while let Some(number) = page {
+            let outcome = (self.fetch)(&self.url, &path(self.key, number), &self.token);
+            let answer = answer(outcome, &self.url)?;
+            items.extend(answer.items);
+            read += 1;
+            page = merge_requests::wants_page(answer.next_page, read);
+        }
+        Ok(items)
+    }
 }
 
 impl ProjectRequest {

@@ -11,8 +11,9 @@ use std::time::Duration;
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
-use super::connection::{self, HttpOutcome, TestResult};
+use super::connection::{self, Headers, HttpOutcome, TestResult};
 use super::projects::Project;
+use super::review_state::{Activity, Key, ReviewState, ReviewStates};
 use crate::time::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 
 #[cfg(test)]
@@ -53,6 +54,8 @@ pub struct MergeRequest {
     pub updated_at: String,
     /// [`Self::updated_at`] in seconds since 1970 (0 when it didn't read).
     pub updated: i64,
+    /// Its review state, set by [`Board::sections`] (unknown until read).
+    pub review: ReviewState,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +93,7 @@ impl MergeRequestJson {
             created: seconds(&self.created_at),
             updated: seconds(&self.updated_at),
             updated_at: self.updated_at,
+            review: ReviewState::Unknown,
         }
     }
 }
@@ -103,7 +107,8 @@ pub fn is_web_link(url: &str) -> bool {
 
 /// An RFC 3339 time (GitLab's) in seconds since 1970; 0 when it doesn't read.
 pub fn seconds(time: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(time).map_or(0, |time| time.timestamp())
+    time.parse::<jiff::Timestamp>()
+        .map_or(0, |time| time.as_second())
 }
 
 /// The request for page `page` (from 1) of `project_id`'s open merge requests.
@@ -192,7 +197,7 @@ pub fn user_answer(outcome: HttpOutcome, url: &str) -> Result<u64, Failure> {
     }
 }
 
-fn not_gitlab(url: &str) -> Failure {
+pub(super) fn not_gitlab(url: &str) -> Failure {
     Failure::Failed(connection::result_text(&TestResult::NotGitLab, url))
 }
 
@@ -210,15 +215,22 @@ pub fn list_answer(
     project: &Project,
     url: &str,
 ) -> Result<ListPage, Failure> {
+    let (body, headers) = ok_answer(outcome, url)?;
+    parse_page(&body, project, url).map(|merge_requests| ListPage {
+        merge_requests,
+        next_page: next_page(headers.next_page.as_deref()),
+    })
+}
+
+/// A 200 answer's body and headers, or why a project's request failed: a 403 or 404 fails
+/// that project alone (deleted, or no access).
+pub(super) fn ok_answer(outcome: HttpOutcome, url: &str) -> Result<(String, Headers), Failure> {
     match outcome {
         HttpOutcome::Answer {
             status: 200,
             body,
             headers,
-        } => parse_page(&body, project, url).map(|merge_requests| ListPage {
-            merge_requests,
-            next_page: next_page(headers.next_page.as_deref()),
-        }),
+        } => Ok((body, headers)),
         HttpOutcome::Answer {
             status: FORBIDDEN | NOT_FOUND,
             ..
@@ -236,7 +248,7 @@ fn parse_page(body: &str, project: &Project, url: &str) -> Result<Vec<MergeReque
 }
 
 /// `X-Next-Page` as a page number; empty (the last page) or absent is none.
-fn next_page(value: Option<&str>) -> Option<u32> {
+pub(super) fn next_page(value: Option<&str>) -> Option<u32> {
     value.and_then(|value| value.trim().parse().ok())
 }
 
@@ -245,14 +257,17 @@ pub fn wants_page(next: Option<u32>, pages: u32) -> Option<u32> {
     next.filter(|_| pages < MAX_PAGES)
 }
 
-/// What one poll gave: the user and each subscribed project's list, or a failure of the
-/// poll as a whole (the token, the user, the network).
+/// What one poll gave: the user, each subscribed project's list and the activity read of the
+/// merge requests that changed, or a failure of the poll as a whole (the token, the user, the
+/// network).
 pub type PollOutcome = Result<Polled, Failure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Polled {
     pub user_id: u64,
     pub projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>,
+    /// The discussions and versions read, by merge request ([`Board::stale_reviews`]).
+    pub reviews: Vec<(Key, Result<Activity, Failure>)>,
 }
 
 /// The lists as the last polls left them.
@@ -263,8 +278,9 @@ pub struct Board {
     lists: BTreeMap<u64, Vec<MergeRequest>>,
     /// The projects whose last list failed: (path, error).
     project_errors: Vec<(String, String)>,
-    /// The last poll's failure, as a whole or a 429 on a project.
+    /// The last poll's failure, as a whole or a 429 on a project or a merge request.
     failure: Option<Failure>,
+    reviews: ReviewStates,
 }
 
 impl Board {
@@ -294,6 +310,40 @@ impl Board {
                 Err(failure) => self.project_failed(project, failure),
             }
         }
+        self.apply_reviews(polled.user_id, polled.reviews);
+    }
+
+    /// Take the activities read: a 429 delays the next poll; merge requests no longer listed
+    /// lose their states.
+    fn apply_reviews(&mut self, user_id: u64, read: Vec<(Key, Result<Activity, Failure>)>) {
+        let lists = &self.lists;
+        let limited = self.reviews.apply(user_id, read, |key| find(lists, key));
+        if let Some(limited) = limited {
+            self.failure.get_or_insert(limited);
+        }
+        self.reviews.retain(|key| find(lists, key).is_some());
+    }
+
+    /// The merge requests among `projects` (a poll's lists) whose activity to read for
+    /// `user_id`: those that changed since read; none when a list hit a 429.
+    pub fn stale_reviews(
+        &self,
+        user_id: u64,
+        projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
+    ) -> Vec<Key> {
+        let lists = projects.iter().map(|(_, list)| list);
+        if lists
+            .clone()
+            .any(|list| matches!(list, Err(Failure::RateLimited(_))))
+        {
+            return Vec::new();
+        }
+        lists
+            .filter_map(|list| list.as_ref().ok())
+            .flatten()
+            .filter(|request| self.reviews.needs_reading(request, user_id))
+            .map(|request| (request.project_id, request.iid))
+            .collect()
     }
 
     /// A project's list failed: its last list stays, it is named; a 429 delays the next poll.
@@ -307,6 +357,8 @@ impl Board {
     /// Drop the lists of projects no longer subscribed.
     pub fn retain_projects(&mut self, ids: &[u64]) {
         self.lists.retain(|id, _| ids.contains(id));
+        self.reviews
+            .retain(|(project_id, _)| ids.contains(&project_id));
     }
 
     /// Whether any poll was good: the lists can show.
@@ -354,12 +406,22 @@ impl Board {
         };
         let mut sections = Sections::default();
         for request in self.lists.values().flatten() {
-            sections.add(request.clone(), user_id);
+            let mut request = request.clone();
+            request.review = self.reviews.state((request.project_id, request.iid));
+            sections.add(request, user_id);
         }
-        sections.mine.sort_by(longest_waiting_first);
-        sections.to_review.sort_by(longest_waiting_first);
+        sections.mine.sort_by(by_state);
+        sections.to_review.sort_by(by_state);
         sections
     }
+}
+
+/// The merge request `key` in `lists`.
+fn find(lists: &BTreeMap<u64, Vec<MergeRequest>>, (project_id, iid): Key) -> Option<&MergeRequest> {
+    lists
+        .get(&project_id)?
+        .iter()
+        .find(|request| request.iid == iid)
 }
 
 fn failure_line(failure: &Failure, updated: Option<&str>) -> String {
@@ -373,6 +435,14 @@ fn failure_line(failure: &Failure, updated: Option<&str>) -> String {
         line.push_str(&format!(" Last updated {time}."));
     }
     line
+}
+
+/// What waits on the user first, then the longest waiting.
+fn by_state(a: &MergeRequest, b: &MergeRequest) -> Ordering {
+    a.review
+        .rank()
+        .cmp(&b.review.rank())
+        .then_with(|| longest_waiting_first(a, b))
 }
 
 /// The least recently updated first (waiting longest), then by project and !iid.
@@ -473,9 +543,9 @@ fn utc_minute(seconds: i64) -> String {
     if seconds == 0 {
         return "unknown".to_string();
     }
-    chrono::DateTime::from_timestamp(seconds, 0).map_or_else(
-        || "unknown".to_string(),
-        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
+    jiff::Timestamp::from_second(seconds).map_or_else(
+        |_| "unknown".to_string(),
+        |time| time.strftime("%Y-%m-%d %H:%M UTC").to_string(),
     )
 }
 

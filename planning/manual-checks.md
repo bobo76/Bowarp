@@ -28,6 +28,19 @@ not what was already tested. Remove an entry once checked; a failed check become
   and watch a new merge request appear within a minute; with the page closed (row closed),
   checks go on (a proxy log or GitLab's access log shows them); the switch off stops them.
 
+- Merge request review states (Windows and Linux against a real GitLab; tests used canned
+  answers, nothing drove the page with real merge requests): each row shows a chip at the right
+  with an icon and text, readable in light and dark themes, the accented ones ("N threads to
+  address", "Waiting for review" in To review, "To re-check") standing out. With real merge
+  requests in each state: yours with no comment (Waiting for review), with a reviewer's open
+  thread (1 thread to address), after replying in it (Waiting on reviewers), after it is
+  resolved (No open threads); someone else's with no comment (Waiting for review), commented by
+  another reviewer only (Reviewed by others), after your comment (Waiting on author), after the
+  author pushes or answers your thread (To re-check). A comment or push shows the new state at
+  the next check; a check with nothing changed asks no discussions or versions for others' merge
+  requests (proxy or GitLab access log; yours are read every check). Each section lists the
+  states that wait on you first. A long title still ends in an ellipsis before the chip.
+
 - GitLab project subscriptions (Windows and Linux against a real GitLab; tests used canned
   answers and a local fake HTTP server, Xvfb drove only the picker opening from Settings, typing
   in it, its unavailable-store error, Esc, and the × of a subscription): with a stored token,

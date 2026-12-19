@@ -146,6 +146,7 @@ fn the_lists_show_with_the_update_time(cx: &mut TestAppContext) {
         assert!(h.drawn("merge-request-0") && h.drawn("merge-request-1"));
         assert!(h.drawn("merge-requests-updated"));
         assert!(h.drawn("merge-request-age-0") && h.drawn("merge-request-age-1"));
+        assert!(h.drawn("merge-request-state-0") && h.drawn("merge-request-state-1"));
         assert!(!h.drawn("merge-requests-banner"));
         assert!(!h.drawn("merge-requests-message"));
     }

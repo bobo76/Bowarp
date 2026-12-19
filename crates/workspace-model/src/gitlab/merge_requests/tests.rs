@@ -1,5 +1,6 @@
 use super::*;
 use crate::gitlab::connection::Headers;
+use crate::gitlab::review_state::{Note, Thread};
 
 const URL: &str = "https://gitlab.example.com";
 const ADA: u64 = 1;
@@ -33,6 +34,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool, updated: i64)
         created: updated,
         updated_at: updated.to_string(),
         updated,
+        review: ReviewState::Unknown,
     }
 }
 
@@ -40,6 +42,7 @@ fn polled(projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>) -> PollO
     Ok(Polled {
         user_id: ADA,
         projects,
+        reviews: Vec::new(),
     })
 }
 
@@ -274,6 +277,123 @@ fn unsubscribed_projects_leave_the_lists() {
     board.retain_projects(&[4]);
     let left: Vec<u64> = board.sections().requests().map(|r| r.project_id).collect();
     assert_eq!(left, vec![4]);
+}
+
+fn reviewed(key: (u64, u64), threads: Vec<Thread>) -> ((u64, u64), Result<Activity, Failure>) {
+    let activity = Activity {
+        threads,
+        pushes: vec![1],
+    };
+    (key, Ok(activity))
+}
+
+fn note(author_id: u64, created: i64) -> Thread {
+    Thread {
+        resolvable: true,
+        resolved: false,
+        notes: vec![Note { author_id, created }],
+    }
+}
+
+#[test]
+fn sections_sort_by_state_then_longest_waiting_with_unread_ones_last() {
+    let mut board = Board::default();
+    let list = vec![
+        request(3, 1, BOB, false, 10),
+        request(3, 2, BOB, false, 20),
+        request(3, 3, BOB, false, 30),
+        request(3, 4, ADA, false, 40),
+        request(3, 5, ADA, false, 50),
+    ];
+    let outcome = Ok(Polled {
+        user_id: ADA,
+        projects: vec![(project(3, "group/p3"), Ok(list))],
+        reviews: vec![
+            reviewed((3, 2), vec![note(ADA, 5)]),
+            reviewed((3, 3), Vec::new()),
+            reviewed((3, 4), Vec::new()),
+            reviewed((3, 5), vec![note(BOB, 5)]),
+        ],
+    });
+    board.apply(outcome);
+    let sections = board.sections();
+    let order = |list: &[MergeRequest]| list.iter().map(|r| (r.iid, r.review)).collect::<Vec<_>>();
+    assert_eq!(
+        order(&sections.mine),
+        vec![
+            (5, ReviewState::ThreadsToAddress(1)),
+            (4, ReviewState::WaitingForReview)
+        ]
+    );
+    assert_eq!(
+        order(&sections.to_review),
+        vec![
+            (3, ReviewState::WaitingForReview),
+            (2, ReviewState::WaitingOnAuthor),
+            (1, ReviewState::Unknown)
+        ]
+    );
+}
+
+#[test]
+fn only_changed_merge_requests_are_read_and_none_after_a_429() {
+    let mut board = Board::default();
+    let list = || vec![request(3, 1, BOB, false, 10), request(3, 2, BOB, false, 20)];
+    let lists = |list| vec![(project(3, "group/p3"), Ok(list))];
+    assert_eq!(
+        board.stale_reviews(ADA, &lists(list())),
+        vec![(3, 1), (3, 2)]
+    );
+    board.apply(Ok(Polled {
+        user_id: ADA,
+        projects: lists(list()),
+        reviews: vec![reviewed((3, 1), Vec::new())],
+    }));
+    assert_eq!(board.stale_reviews(ADA, &lists(list())), vec![(3, 2)]);
+    let mut changed = list();
+    changed[0].updated_at = "later".to_owned();
+    assert_eq!(
+        board.stale_reviews(ADA, &lists(changed)),
+        vec![(3, 1), (3, 2)]
+    );
+    let mut limited = lists(list());
+    limited.push((
+        project(4, "a/b"),
+        Err(Failure::RateLimited(Duration::from_secs(5))),
+    ));
+    assert!(board.stale_reviews(ADA, &limited).is_empty());
+}
+
+#[test]
+fn a_429_on_a_merge_request_delays_the_next_poll_and_closed_ones_lose_their_state() {
+    let mut board = Board::default();
+    let wait = Duration::from_secs(45);
+    board.apply(Ok(Polled {
+        user_id: ADA,
+        projects: vec![(
+            project(3, "group/p3"),
+            Ok(vec![request(3, 1, BOB, false, 10)]),
+        )],
+        reviews: vec![
+            reviewed((3, 1), Vec::new()),
+            ((3, 9), Err(Failure::RateLimited(wait))),
+        ],
+    }));
+    assert_eq!(board.next_delay(Duration::from_secs(300)), Some(wait));
+    assert_eq!(
+        board.sections().to_review[0].review,
+        ReviewState::WaitingForReview
+    );
+    board.apply(polled(vec![(project(3, "group/p3"), Ok(Vec::new()))]));
+    board.apply(polled(vec![(
+        project(3, "group/p3"),
+        Ok(vec![request(3, 1, BOB, false, 10)]),
+    )]));
+    assert_eq!(
+        board.sections().to_review[0].review,
+        ReviewState::Unknown,
+        "closed then listed again: read anew"
+    );
 }
 
 #[test]

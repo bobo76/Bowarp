@@ -1,7 +1,7 @@
 //! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under
 //! the banner of a failed refresh. Each row reads the merge request's title (a Draft chip in
-//! Mine) over its project, !iid, author (To review only) and the age since its last update,
-//! recomputed on each render.
+//! Mine) and its review state's chip at the right, over its project, !iid, author (To review
+//! only) and the age since its last update, recomputed on each render.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,8 +15,10 @@ use gpui_kit::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use workspace_model::gitlab::merge_requests::{self, MergeRequest};
+use workspace_model::gitlab::review_state::{ReviewState, StateIcon};
 
 use super::MergeRequestsPage;
+use crate::assets::{CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
 use crate::merge_request_poller::{self, PollView};
 use crate::{sidebar, window_background};
 
@@ -24,6 +26,8 @@ const MINE: &str = "Mine";
 const TO_REVIEW: &str = "To review";
 const NO_MINE: &str = "No open merge request of yours";
 const NOTHING_TO_REVIEW: &str = "Nothing to review";
+/// The accented chip's background: its color, faint.
+const CHIP_TINT: f32 = 0.15;
 
 /// Where the merge request at `index` (in list order) is among the list's children: Mine's
 /// header, its rows (or its empty line), To review's header, its rows.
@@ -164,7 +168,7 @@ impl MergeRequestsPage {
                 page.select(key, cx);
                 super::open_in_browser(&url, cx);
             }))
-            .child(title_line(request, section, cx))
+            .child(title_line(index, request, section, cx))
             .child(detail_line(index, request, section, rows.now, cx))
             .context_menu(move |menu, _, _| request_menu(menu, menu_url.clone()))
             .into_any_element()
@@ -190,8 +194,8 @@ fn request_menu(menu: PopupMenu, url: SharedString) -> PopupMenu {
     }))
 }
 
-/// The title, cut with an ellipsis, and in Mine a Draft's chip.
-fn title_line(request: &MergeRequest, section: Section, cx: &App) -> Div {
+/// The title, cut with an ellipsis, then in Mine a Draft's chip, and the review state's chip.
+fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) -> Div {
     let theme = cx.theme();
     let chip = (request.draft && section == Section::Mine).then(|| {
         div()
@@ -218,6 +222,48 @@ fn title_line(request: &MergeRequest, section: Section, cx: &App) -> Div {
                 .child(request.title.clone()),
         )
         .children(chip)
+        .child(state_chip(index, request.review, section, cx))
+}
+
+/// The review state's icon and text: accented when it waits on the user, else muted.
+fn state_chip(index: usize, state: ReviewState, section: Section, cx: &App) -> Div {
+    let theme = cx.theme();
+    let accented = match section {
+        Section::Mine => state.accented_in_mine(),
+        Section::ToReview => state.accented_in_to_review(),
+    };
+    let color = if accented {
+        theme.info
+    } else {
+        theme.muted_foreground
+    };
+    div()
+        .debug_selector(move || format!("merge-request-state-{index}"))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(if accented { theme.info } else { theme.border })
+        .when(accented, |chip| chip.bg(theme.info.opacity(CHIP_TINT)))
+        .text_xs()
+        .text_color(color)
+        .child(state_icon(state.icon()).xsmall().text_color(color))
+        .child(state.text())
+}
+
+fn state_icon(icon: StateIcon) -> Icon {
+    match icon {
+        StateIcon::Threads => Icon::empty().path(MESSAGE_ICON),
+        StateIcon::Eye => Icon::new(IconName::Eye),
+        StateIcon::Recheck => Icon::new(IconName::RotateCw),
+        StateIcon::Clock => Icon::empty().path(CLOCK_ICON),
+        StateIcon::Check => Icon::new(IconName::CircleCheck),
+        StateIcon::Users => Icon::empty().path(USERS_ICON),
+        StateIcon::Unknown => Icon::empty().path(QUESTION_ICON),
+    }
 }
 
 /// The project path, !iid and the author (To review only), then the age since the last update
