@@ -1,20 +1,23 @@
 //! The Merge Requests page: the GitLab connection, with the instance URL (`gitlab_url` in
 //! `settings.json`) and the personal access token, kept per URL in the OS credential store
-//! (`gitlab_token`) and never shown back.
+//! (`gitlab_token`) and never shown back, and the Connection row testing them
+//! (`gitlab_connection`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
-use gpui_kit::component::{IconName, Sizable};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
-    Subscription, Window, div,
+    AnyElement, App, AppContext, Axis, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
+use workspace_model::gitlab::connection::{self, ResultLine, TestResult, Tone};
 use workspace_model::gitlab::{self, TokenState};
 
 use super::{SettingsField, text_row};
-use crate::{gitlab_token, settings_file};
+use crate::{gitlab_connection, gitlab_token, settings_file};
 
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 
@@ -23,7 +26,7 @@ pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
         SettingGroup::new()
             .title("GitLab connection")
             .description("The GitLab server whose merge requests the app follows, and your access.")
-            .items([url_row(), token_row(cx)]),
+            .items([url_row(), token_row(cx), connection_row()]),
     ]
 }
 
@@ -91,7 +94,73 @@ fn remove_button(url: String) -> Button {
         .label("Remove token")
         .ghost()
         .xsmall()
-        .on_click(move |_, _, cx| gitlab_token::remove(&url, cx))
+        .on_click(move |_, _, cx| {
+            gitlab_token::remove(&url, cx);
+            gitlab_connection::forget(&url, cx);
+        })
+}
+
+fn connection_row() -> SettingItem {
+    SettingItem::new(
+        "Connection",
+        SettingField::render(|_, _, cx| connection_control(cx)),
+    )
+    .description("Asks the GitLab server who the stored token belongs to.")
+    // Under the title: the result line can be long (an error, an expiry).
+    .layout(Axis::Vertical)
+    .keywords(KEYWORDS)
+}
+
+/// The last test's result line and the Test connection button, off while a test runs.
+fn connection_control(cx: &mut App) -> AnyElement {
+    let url = settings_file::settings(cx).gitlab_url.clone();
+    let result = gitlab_connection::result(&url, cx);
+    let line = connection::result_line(&result, &url);
+    let button = Button::new("gitlab-test-connection")
+        .icon(IconName::RefreshCw)
+        .label("Test connection")
+        .ghost()
+        .xsmall()
+        .disabled(result == TestResult::Testing)
+        .on_click(move |_, _, cx| gitlab_connection::test(&url, cx));
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(result_text(line, cx))
+        .child(
+            div()
+                .flex_none()
+                .debug_selector(|| "gitlab-test-connection".into())
+                .child(button),
+        )
+        .into_any_element()
+}
+
+/// An icon and the text (never color alone), cut to fit with the whole text in a tooltip.
+fn result_text(line: ResultLine, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (icon, color) = match line.tone {
+        Tone::Fine => (IconName::CircleCheck, theme.success),
+        Tone::Neutral => (IconName::Info, theme.muted_foreground),
+        Tone::Busy => (IconName::LoaderCircle, theme.muted_foreground),
+        Tone::Problem => (IconName::TriangleAlert, theme.warning),
+    };
+    let text = div()
+        .id("gitlab-connection-result")
+        .debug_selector(|| "gitlab-connection-result".into())
+        .min_w_0()
+        .flex_shrink(1.)
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .child(Icon::new(icon).small().text_color(color).flex_none())
+        .child(div().min_w_0().truncate().child(line.text));
+    text.when_some(line.details, |text, details| {
+        text.tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx))
+    })
+    .into_any_element()
 }
 
 /// The token field's input, kept across renders.
@@ -116,8 +185,9 @@ fn token_input(state: &TokenState, window: &mut Window, cx: &mut App) -> Entity<
     input
 }
 
-/// Enter or leaving the field saves what was typed and empties it; so does removing the page,
-/// which drops this state before the input can deliver Blur.
+/// Enter or leaving the field saves what was typed and empties it, and a save tests the
+/// connection; so does removing the page, which drops this state before the input can deliver
+/// Blur. Enter with nothing typed tests the stored token.
 fn new_token_field(window: &mut Window, cx: &mut Context<TokenField>) -> TokenField {
     // Made when the page is shown (released when it is removed), so a failed read gets one new try.
     cx.defer(gitlab_token::retry_unavailable);
@@ -130,9 +200,14 @@ fn new_token_field(window: &mut Window, cx: &mut Context<TokenField>) -> TokenFi
         &input,
         window,
         |_, input, event: &InputEvent, window, cx| {
-            let commits = matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. });
-            if commits && save_typed(input, cx) {
+            let enter = matches!(event, InputEvent::PressEnter { .. });
+            if !enter && !matches!(event, InputEvent::Blur) {
+                return;
+            }
+            if save_typed(input, cx) {
                 input.update(cx, |input, cx| input.set_value("", window, cx));
+            } else if enter {
+                test_current(cx);
             }
         },
     );
@@ -143,7 +218,16 @@ fn new_token_field(window: &mut Window, cx: &mut Context<TokenField>) -> TokenFi
     }
 }
 
-/// Store the token typed in `input` for the current URL; whether there was one to store.
+/// Test the current URL's stored token, unless no URL is set (the field is disabled then).
+fn test_current(cx: &mut App) {
+    let url = settings_file::settings(cx).gitlab_url.clone();
+    if !url.is_empty() {
+        gitlab_connection::test(&url, cx);
+    }
+}
+
+/// Store the token typed in `input` for the current URL and test it once stored; whether
+/// there was one to store.
 fn save_typed(input: &Entity<InputState>, cx: &mut App) -> bool {
     let token = input.read(cx).value().trim().to_owned();
     let url = settings_file::settings(cx).gitlab_url.clone();
@@ -151,6 +235,7 @@ fn save_typed(input: &Entity<InputState>, cx: &mut App) -> bool {
         return false;
     }
     gitlab_token::save(&url, token, cx);
+    gitlab_connection::test(&url, cx);
     true
 }
 
@@ -184,7 +269,10 @@ mod tests {
             let field: Entity<TokenField> =
                 window.use_keyed_state(key, cx, |_, _| unreachable!("token_control made it"));
             self.input = Some(field.read(cx).input.clone());
-            div().track_focus(&self.focus).child(control)
+            div()
+                .track_focus(&self.focus)
+                .child(control)
+                .child(connection_control(cx))
         }
     }
 
@@ -193,11 +281,16 @@ mod tests {
             gpui_kit::init(cx);
             settings_file::init_in_memory(cx);
             settings_file::update(cx, |settings| settings.gitlab_url = url.to_owned());
+            let connected: gitlab_connection::Request =
+                Arc::new(|_, token| TestResult::Connected(account(token)));
+            cx.set_global(gitlab_connection::GitLabTests::with_request(connected));
         });
         let captured = std::cell::OnceCell::new();
         let window = cx.add_window(|window, cx| {
             let page = cx.new(|cx| {
                 cx.observe_global::<gitlab_token::GitLabTokens>(|_, cx| cx.notify())
+                    .detach();
+                cx.observe_global::<gitlab_connection::GitLabTests>(|_, cx| cx.notify())
                     .detach();
                 TokenPage {
                     focus: cx.focus_handle(),
@@ -226,6 +319,74 @@ mod tests {
 
     fn state(cx: &mut VisualTestContext) -> TokenState {
         cx.update(|_, cx| gitlab_token::token_state(URL, cx))
+    }
+
+    /// The account the test request reports, named after the token it was sent.
+    fn account(token: &str) -> connection::Account {
+        connection::Account {
+            name: "Ada".to_owned(),
+            username: token.to_owned(),
+            expires: None,
+        }
+    }
+
+    fn tested(cx: &mut VisualTestContext) -> TestResult {
+        cx.update(|_, cx| gitlab_connection::result(URL, cx))
+    }
+
+    #[gpui::test]
+    fn enter_in_the_token_field_saves_then_tests_the_saved_token(cx: &mut TestAppContext) {
+        let (page, mut cx) = open_page(cx, URL);
+        assert_eq!(tested(&mut cx), TestResult::NotTested);
+        focus_input(&mut cx, &page);
+        cx.simulate_input("glpat-secret");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            tested(&mut cx),
+            TestResult::Connected(account("glpat-secret"))
+        );
+    }
+
+    #[gpui::test]
+    fn enter_with_nothing_typed_tests_the_stored_token(cx: &mut TestAppContext) {
+        let (page, mut cx) = open_page(cx, URL);
+        cx.update(|_, cx| gitlab_token::save(URL, "glpat-old".to_owned(), cx));
+        cx.run_until_parked();
+        focus_input(&mut cx, &page);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(tested(&mut cx), TestResult::Connected(account("glpat-old")));
+    }
+
+    #[gpui::test]
+    fn removing_the_token_goes_back_to_not_tested(cx: &mut TestAppContext) {
+        let (page, mut cx) = open_page(cx, URL);
+        focus_input(&mut cx, &page);
+        cx.simulate_input("glpat-secret");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            gitlab_token::remove(URL, cx);
+            gitlab_connection::forget(URL, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(tested(&mut cx), TestResult::NotTested);
+        assert_eq!(state(&mut cx), TokenState::Missing);
+    }
+
+    #[gpui::test]
+    fn the_test_button_tests_and_the_result_line_is_drawn(cx: &mut TestAppContext) {
+        let (_page, mut cx) = open_page(cx, URL);
+        // `debug_bounds` needs debug assertions: release test runs skip the drawn checks.
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        assert!(cx.debug_bounds("gitlab-connection-result").is_some());
+        let button = cx.debug_bounds("gitlab-test-connection").unwrap();
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(tested(&mut cx), TestResult::NoToken);
     }
 
     #[gpui::test]

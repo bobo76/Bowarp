@@ -25,6 +25,15 @@ gpui-kit = { workspace = true, features = [
 ] }
 # The GitLab token lives in the OS credential store (`gitlab_token.rs`), never in a file.
 keyring-core = "1"
+# Test connection (`gitlab_connection.rs`): TLS checked by the OS verifier (company CAs), with
+# ring, which needs no cmake or nasm on Windows (ureq's `rustls` feature brings aws-lc-rs).
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+# Windows' own proxy setting is read in `gitlab_connection.rs` (ureq's `win-system-proxy` ignores
+# its bypass list).
+ureq = { version = "3.6", default-features = false, features = [
+    "platform-verifier",
+    "rustls-no-provider",
+] }
 # Only to read an image's dimensions from its header. These are the formats GPUI decodes, so
 # nothing is compiled that GPUI doesn't already build.
 image = { version = "0.25.10", default-features = false, features = [

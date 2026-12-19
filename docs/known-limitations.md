@@ -385,3 +385,12 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   credential store until removed by hand there (Remove token removes only the current URL's).
   On Linux the token needs a Secret Service (GNOME Keyring, KWallet) over D-Bus: without one
   the token can't be saved, and it is never written to a file instead.
+- GitLab Test connection: the proxy comes from `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY` and
+  `NO_PROXY`, else on Windows from the system's manual proxy setting (its per-protocol `https=` or
+  `http=` entry, and its bypass list); a PAC/WPAD file (automatic configuration) is not
+  followed, and a proxy asking for NTLM or Kerberos authentication is not supported.
+  Redirects are never followed (the token would go
+  with them): a URL that redirects reads "redirects to ...". Results last for the run and
+  are kept per URL, so going back to an earlier URL shows its earlier result. A test replaced
+  by a newer one (a token saved during a test) still waits for its request to end in the
+  background, up to its 15 s timeout, without showing it.

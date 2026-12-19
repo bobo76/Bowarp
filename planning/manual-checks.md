@@ -13,6 +13,19 @@ not what was already tested. Remove an entry once checked; a failed check become
   entry is gone. Change the URL: "No token stored"; switch back: the token is found again.
   Linux without a Secret Service: the token field is disabled and names the store's error.
 
+- GitLab Test connection (Windows and Linux; tests used a local fake HTTP server, Xvfb drove
+  only "Set the GitLab URL first" and the unavailable store): against gitlab.com with a
+  `read_api` token, "Connected as Name (@username)" plus the expiry date; a token with an
+  expiry removed shows none. A self-hosted instance behind a company CA (installed in the
+  Windows store / the Linux system bundle): connects, no TLS error. Behind a proxy set in
+  `HTTPS_PROXY` (and a host listed in `NO_PROXY` going direct): connects. An expired or
+  revoked token: "Token rejected"; a `read_user`-only token: "Token lacks the read_api
+  scope". A project URL as the GitLab URL: "Not a GitLab server"; `http://` to an instance
+  redirecting to https: "redirects to https://...: use that address". A host that drops
+  packets: "No answer from <host>" after about 15 s, the button disabled meanwhile; a long
+  "Unreachable" error cut with an ellipsis shows whole in its tooltip. Pasting a token and
+  pressing Enter tests once; leaving Settings during a test and coming back shows its result.
+
 - Gherkin page in the file viewer (Windows, and Linux on a real display; Xvfb checked the
   page, both notes, Raw/Rendered, a French file and a 4 800-line file in dark and light):
   step keywords show in bold (no Markdown bold shows under Xvfb's variable Ubuntu font); the

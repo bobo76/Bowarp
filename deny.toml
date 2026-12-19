@@ -28,6 +28,12 @@ allow = [
 ]
 confidence-threshold = 0.8
 
+# Mozilla's root certificates as data, a dependency of rustls-platform-verifier on wasm32 only
+# (never built here; the app verifies TLS with the OS).
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 # Workspace crates set `publish = false` and carry no license.
 ignore = true

@@ -1,6 +1,9 @@
 //! The GitLab connection's pure parts: the instance URL as saved, and what the Merge Requests
 //! settings page says about the token kept for it in the OS credential store.
 
+pub mod connection;
+pub mod proxy;
+
 const DEFAULT_SCHEME: &str = "https";
 const SCHEME_SEPARATOR: &str = "://";
 /// Path parts that start a GitLab page or API address, not the instance's own.
