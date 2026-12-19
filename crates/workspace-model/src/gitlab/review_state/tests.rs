@@ -1,0 +1,419 @@
+use std::time::Duration;
+
+use super::*;
+use crate::gitlab::connection::Headers;
+
+const URL: &str = "https://gitlab.example.com";
+const ADA: u64 = 1;
+const BOB: u64 = 2;
+const CAROL: u64 = 3;
+const KEY: Key = (3, 7);
+
+fn answer(status: u16, body: &str) -> HttpOutcome {
+    HttpOutcome::Answer {
+        status,
+        body: body.to_owned(),
+        headers: Headers::default(),
+    }
+}
+
+fn request(author_id: u64, draft: bool, updated_at: &str) -> MergeRequest {
+    MergeRequest {
+        project_id: KEY.0,
+        project_path: "group/app".to_owned(),
+        iid: KEY.1,
+        title: "Fix the login".to_owned(),
+        web_url: format!("{URL}/group/app/-/merge_requests/7"),
+        author_id,
+        author: "Someone".to_owned(),
+        draft,
+        created: 0,
+        updated_at: updated_at.to_owned(),
+        updated: 0,
+        review: ReviewState::Unknown,
+    }
+}
+
+/// A thread of `notes` (author, time), oldest first.
+fn thread(resolvable: bool, resolved: bool, notes: &[(u64, i64)]) -> Thread {
+    Thread {
+        resolvable,
+        resolved,
+        notes: notes
+            .iter()
+            .map(|&(author_id, created)| Note { author_id, created })
+            .collect(),
+    }
+}
+
+fn open(notes: &[(u64, i64)]) -> Thread {
+    thread(true, false, notes)
+}
+
+fn comment(author_id: u64, created: i64) -> Thread {
+    thread(false, false, &[(author_id, created)])
+}
+
+fn activity(threads: Vec<Thread>, pushes: &[i64]) -> Activity {
+    Activity {
+        threads,
+        pushes: pushes.to_vec(),
+    }
+}
+
+/// The state of Ada's merge request (Mine, Ada polling).
+fn mine(threads: Vec<Thread>) -> ReviewState {
+    review_state(&request(ADA, false, "t"), &activity(threads, &[10]), ADA)
+}
+
+/// The state of Bob's merge request as Ada sees it (To review).
+fn to_review(threads: Vec<Thread>, pushes: &[i64]) -> ReviewState {
+    review_state(&request(BOB, false, "t"), &activity(threads, pushes), ADA)
+}
+
+const DISCUSSIONS: &str = r#"[
+  {"id":"a","individual_note":false,"notes":[
+    {"id":1,"type":"DiffNote","author":{"id":2,"username":"bob"},
+     "created_at":"2026-12-01T10:00:00Z","system":false,"resolvable":true,"resolved":false},
+    {"id":2,"author":{"id":1},"created_at":"2026-12-01T11:00:00Z","system":false,
+     "resolvable":true,"resolved":false}]},
+  {"id":"b","individual_note":true,"notes":[
+    {"id":3,"author":{"id":1},"created_at":"2026-12-02T10:00:00Z","system":true,
+     "resolvable":false}]},
+  {"id":"c","individual_note":true,"notes":[
+    {"id":4,"author":{"id":3},"created_at":"2026-12-02T12:00:00Z","system":false,
+     "resolvable":false,"resolved":false}]},
+  {"id":"d","individual_note":false,"notes":[
+    {"id":5,"author":{"id":3},"created_at":"2026-12-03T10:00:00Z","system":false,
+     "resolvable":true,"resolved":true},
+    {"id":6,"author":{"id":1},"created_at":"2026-12-03T11:00:00Z","system":true,
+     "resolvable":false}]}
+]"#;
+
+#[test]
+fn discussions_read_without_system_notes_and_resolvability_comes_from_the_notes() {
+    let page = discussions_answer(answer(200, DISCUSSIONS), URL).unwrap();
+    assert_eq!(page.next_page, None);
+    let at = merge_requests::seconds;
+    assert_eq!(
+        page.items,
+        vec![
+            open(&[
+                (BOB, at("2026-12-01T10:00:00Z")),
+                (ADA, at("2026-12-01T11:00:00Z"))
+            ]),
+            comment(CAROL, at("2026-12-02T12:00:00Z")),
+            thread(true, true, &[(CAROL, at("2026-12-03T10:00:00Z"))]),
+        ],
+        "a thread of system notes only goes"
+    );
+}
+
+#[test]
+fn versions_read_as_push_times_page_by_page() {
+    let body = r#"[{"id":2,"head_commit_sha":"b","created_at":"2026-12-02T10:00:00Z"},
+                   {"id":1,"head_commit_sha":"a","created_at":"2026-12-01T10:00:00Z"}]"#;
+    let outcome = HttpOutcome::Answer {
+        status: 200,
+        body: body.to_owned(),
+        headers: Headers {
+            next_page: Some("2".to_owned()),
+            ..Headers::default()
+        },
+    };
+    let page = versions_answer(outcome, URL).unwrap();
+    assert_eq!(page.next_page, Some(2));
+    assert_eq!(
+        page.items,
+        vec![
+            merge_requests::seconds("2026-12-02T10:00:00Z"),
+            merge_requests::seconds("2026-12-01T10:00:00Z")
+        ]
+    );
+}
+
+#[test]
+fn failed_reads_say_why() {
+    assert_eq!(
+        discussions_answer(answer(404, ""), URL),
+        Err(Failure::Failed("not found, or no access".to_owned()))
+    );
+    assert!(matches!(
+        versions_answer(answer(200, "<html>"), URL),
+        Err(Failure::Failed(_))
+    ));
+    assert!(matches!(
+        versions_answer(answer(429, ""), URL),
+        Err(Failure::RateLimited(_))
+    ));
+}
+
+#[test]
+fn the_paths_ask_for_the_largest_pages() {
+    assert_eq!(
+        discussions_path(KEY, 2),
+        "/api/v4/projects/3/merge_requests/7/discussions?per_page=100&page=2"
+    );
+    assert_eq!(
+        versions_path(KEY, 1),
+        "/api/v4/projects/3/merge_requests/7/versions?per_page=100&page=1"
+    );
+}
+
+#[test]
+fn mine_waits_for_review_until_someone_else_writes() {
+    assert_eq!(mine(Vec::new()), ReviewState::WaitingForReview);
+    let own = vec![comment(ADA, 20), open(&[(ADA, 30)])];
+    assert_eq!(
+        mine(own),
+        ReviewState::WaitingForReview,
+        "only the author's notes"
+    );
+}
+
+#[test]
+fn mine_counts_open_threads_whose_last_note_is_not_the_users() {
+    let one = vec![open(&[(BOB, 20)]), thread(true, true, &[(BOB, 21)])];
+    assert_eq!(
+        mine(one),
+        ReviewState::ThreadsToAddress(1),
+        "a resolved one is not counted"
+    );
+    let two = vec![
+        open(&[(BOB, 20)]),
+        open(&[(CAROL, 21), (ADA, 22), (CAROL, 23)]),
+    ];
+    assert_eq!(
+        mine(two),
+        ReviewState::ThreadsToAddress(2),
+        "the reviewer answered back"
+    );
+}
+
+#[test]
+fn mine_waits_on_reviewers_once_the_user_replied_last_in_each_open_thread() {
+    let replied = vec![open(&[(BOB, 20), (ADA, 21)]), comment(CAROL, 22)];
+    assert_eq!(mine(replied), ReviewState::WaitingOnReviewers);
+    let own_note_to_self = vec![open(&[(ADA, 20)]), comment(BOB, 21)];
+    assert_eq!(
+        mine(own_note_to_self),
+        ReviewState::WaitingOnReviewers,
+        "a thread only the user wrote in is not one to address"
+    );
+    let own_answered = vec![open(&[(ADA, 20), (BOB, 21)])];
+    assert_eq!(
+        mine(own_answered),
+        ReviewState::ThreadsToAddress(1),
+        "a reviewer's reply in a thread the user started counts"
+    );
+}
+
+#[test]
+fn mine_has_no_open_threads_once_reviewed_and_resolved() {
+    let resolved = vec![thread(true, true, &[(BOB, 20)]), comment(BOB, 21)];
+    assert_eq!(mine(resolved), ReviewState::NoOpenThreads);
+}
+
+#[test]
+fn a_draft_of_mine_gets_the_same_states() {
+    let draft = request(ADA, true, "t");
+    let threads = activity(vec![open(&[(BOB, 20)])], &[10]);
+    assert_eq!(
+        review_state(&draft, &threads, ADA),
+        ReviewState::ThreadsToAddress(1)
+    );
+    let quiet = activity(Vec::new(), &[10]);
+    assert_eq!(
+        review_state(&draft, &quiet, ADA),
+        ReviewState::WaitingForReview
+    );
+}
+
+#[test]
+fn to_review_waits_for_review_until_someone_but_the_author_writes() {
+    assert_eq!(
+        to_review(Vec::new(), &[10, 50]),
+        ReviewState::WaitingForReview
+    );
+    let author_only = vec![comment(BOB, 20), open(&[(BOB, 21)])];
+    assert_eq!(to_review(author_only, &[10]), ReviewState::WaitingForReview);
+}
+
+#[test]
+fn to_review_is_reviewed_by_others_while_the_user_wrote_nothing() {
+    let others = vec![comment(CAROL, 20)];
+    assert_eq!(
+        to_review(others, &[10, 30]),
+        ReviewState::ReviewedByOthers,
+        "a bot's or a CI note counts as a reviewer's too"
+    );
+}
+
+#[test]
+fn to_review_waits_on_the_author_until_a_push_after_the_users_last_note() {
+    let noted = || vec![open(&[(ADA, 20)]), comment(ADA, 30)];
+    assert_eq!(to_review(noted(), &[10]), ReviewState::WaitingOnAuthor);
+    assert_eq!(
+        to_review(noted(), &[10, 30]),
+        ReviewState::WaitingOnAuthor,
+        "a push in the same second is not after"
+    );
+    assert_eq!(to_review(noted(), &[10, 31]), ReviewState::ToRecheck);
+    assert_eq!(
+        to_review(noted(), &[10, 25]),
+        ReviewState::WaitingOnAuthor,
+        "pushed between the user's notes"
+    );
+}
+
+#[test]
+fn to_review_is_to_recheck_when_the_author_replied_in_a_thread_the_user_wrote_in() {
+    let replied = vec![open(&[(ADA, 20), (BOB, 25)])];
+    assert_eq!(to_review(replied, &[10]), ReviewState::ToRecheck);
+    let elsewhere = vec![open(&[(ADA, 20)]), open(&[(CAROL, 21), (BOB, 25)])];
+    assert_eq!(
+        to_review(elsewhere, &[10]),
+        ReviewState::WaitingOnAuthor,
+        "a reply in another reviewer's thread"
+    );
+    let before = vec![open(&[(ADA, 20), (BOB, 25)]), comment(ADA, 30)];
+    assert_eq!(
+        to_review(before, &[10]),
+        ReviewState::WaitingOnAuthor,
+        "the user wrote again after the reply"
+    );
+}
+
+#[test]
+fn system_notes_count_for_nobody() {
+    let body = r#"[{"notes":[{"author":{"id":1},"created_at":"2026-12-01T10:00:00Z",
+        "system":false}]},{"notes":[{"author":{"id":2},"created_at":"2026-12-02T10:00:00Z",
+        "system":true}]}]"#;
+    let threads = discussions_answer(answer(200, body), URL).unwrap().items;
+    let pushes = [merge_requests::seconds("2026-11-30T10:00:00Z")];
+    assert_eq!(
+        to_review(threads, &pushes),
+        ReviewState::WaitingOnAuthor,
+        "the author's system note (a commit added, a label) is not a reply"
+    );
+}
+
+#[test]
+fn chips_read_as_text_with_an_icon_and_only_the_first_states_and_recheck_are_accented() {
+    assert_eq!(
+        ReviewState::ThreadsToAddress(1).text(),
+        "1 thread to address"
+    );
+    assert_eq!(
+        ReviewState::ThreadsToAddress(3).text(),
+        "3 threads to address"
+    );
+    assert_eq!(ReviewState::Unknown.text(), "State unknown");
+    assert_eq!(ReviewState::ToRecheck.icon(), StateIcon::Recheck);
+    assert!(ReviewState::ThreadsToAddress(2).accented_in_mine());
+    assert!(ReviewState::WaitingForReview.accented_in_to_review());
+    assert!(
+        !ReviewState::WaitingForReview.accented_in_mine(),
+        "second in Mine"
+    );
+    assert!(ReviewState::ToRecheck.accented_in_to_review());
+    assert!(!ReviewState::WaitingOnAuthor.accented_in_to_review());
+    assert!(!ReviewState::NoOpenThreads.accented_in_mine());
+}
+
+#[test]
+fn states_rank_what_waits_on_the_user_first() {
+    let mine = [
+        ReviewState::ThreadsToAddress(1),
+        ReviewState::WaitingForReview,
+        ReviewState::WaitingOnReviewers,
+        ReviewState::NoOpenThreads,
+        ReviewState::Unknown,
+    ];
+    let to_review = [
+        ReviewState::WaitingForReview,
+        ReviewState::ToRecheck,
+        ReviewState::WaitingOnAuthor,
+        ReviewState::ReviewedByOthers,
+        ReviewState::Unknown,
+    ];
+    for order in [&mine[..], &to_review[..]] {
+        assert!(order.windows(2).all(|pair| pair[0].rank() < pair[1].rank()));
+    }
+}
+
+fn read(
+    states: &mut ReviewStates,
+    mr: &MergeRequest,
+    result: Result<Activity, Failure>,
+) -> Option<Failure> {
+    states.apply(ADA, vec![(KEY, result)], |key| (key == KEY).then_some(mr))
+}
+
+#[test]
+fn a_merge_request_is_read_again_only_once_it_or_the_user_changed() {
+    let mut states = ReviewStates::default();
+    let mr = request(BOB, false, "2026-12-01T10:00:00Z");
+    assert!(states.needs_reading(&mr, ADA), "never read");
+    read(
+        &mut states,
+        &mr,
+        Ok(activity(vec![comment(CAROL, 20)], &[10])),
+    );
+    assert_eq!(states.state(KEY), ReviewState::ReviewedByOthers);
+    assert!(!states.needs_reading(&mr, ADA));
+    assert!(states.needs_reading(&mr, CAROL), "another user");
+    let changed = request(BOB, false, "2026-12-02T10:00:00Z");
+    assert!(states.needs_reading(&changed, ADA));
+    assert!(
+        !states.needs_reading(&request(BOB, true, "new"), ADA),
+        "others' Drafts are hidden"
+    );
+    assert!(
+        states.needs_reading(&request(ADA, true, "new"), ADA),
+        "own Drafts list"
+    );
+}
+
+#[test]
+fn my_own_merge_requests_are_read_every_poll() {
+    let mut states = ReviewStates::default();
+    let mine = request(ADA, false, "2026-12-01T10:00:00Z");
+    read(
+        &mut states,
+        &mine,
+        Ok(activity(vec![open(&[(BOB, 20)])], &[10])),
+    );
+    assert_eq!(states.state(KEY), ReviewState::ThreadsToAddress(1));
+    assert!(
+        states.needs_reading(&mine, ADA),
+        "resolving a thread may leave updated_at as it was"
+    );
+}
+
+#[test]
+fn a_failed_read_keeps_the_last_state_and_is_read_again() {
+    let mut states = ReviewStates::default();
+    let mr = request(BOB, false, "a");
+    read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
+    let failed = Err(Failure::Failed("not found, or no access".to_owned()));
+    assert_eq!(read(&mut states, &mr, failed), None);
+    assert_eq!(states.state(KEY), ReviewState::WaitingForReview);
+    assert!(states.needs_reading(&mr, ADA));
+    let wait = Failure::RateLimited(Duration::from_secs(30));
+    let mut fresh = ReviewStates::default();
+    assert_eq!(read(&mut fresh, &mr, Err(wait.clone())), Some(wait));
+    assert_eq!(fresh.state(KEY), ReviewState::Unknown);
+}
+
+#[test]
+fn another_user_forgets_the_states_and_unlisted_ones_go() {
+    let mut states = ReviewStates::default();
+    let mr = request(BOB, false, "a");
+    read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
+    states.apply(CAROL, Vec::new(), |_| None);
+    assert_eq!(states.state(KEY), ReviewState::Unknown);
+    read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
+    states.retain(|key| key != KEY);
+    assert_eq!(states.state(KEY), ReviewState::Unknown);
+}

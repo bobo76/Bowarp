@@ -13,6 +13,34 @@ not what was already tested. Remove an entry once checked; a failed check become
   locked keyring, opening the page (not the app start) raises the unlock prompt once. The
   "Merge Requests page" switch off closes a shown page live and hides the button.
 
+- Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
+  with projects subscribed, the page shows "Loading merge requests…", then Mine and To review
+  with their counts, your Drafts with a Draft chip and others' Drafts counted; rows read the
+  title, project, !iid, author (To review) and age, long titles cut with an ellipsis. Click and
+  Enter open the merge request in the default browser; right-click → Open in browser and Copy
+  link work, and after the menu closes the keyboard is back on the page (arrows move the
+  selection); Up/Down/Home/End/PageUp/PageDown scroll the selected row into view in a long
+  list. "Updated HH:MM" shows the local time. R and the Refresh button show the busy icon, then
+  a new time. Unplug the network: the next check keeps the lists under the banner with the last
+  update time; Retry after plugging back clears it. Unsubscribe a project: its rows go at once.
+  Revoke the token: the banner says checking stopped; saving a new token lists again. A project
+  you lose access to is named in the banner while the others list. Set Check every to 1 minute
+  and watch a new merge request appear within a minute; with the page closed (row closed),
+  checks go on (a proxy log or GitLab's access log shows them); the switch off stops them.
+
+- Merge request review states (Windows and Linux against a real GitLab; tests used canned
+  answers, nothing drove the page with real merge requests): each row shows a chip at the right
+  with an icon and text, readable in light and dark themes, the accented ones ("N threads to
+  address", "Waiting for review" in To review, "To re-check") standing out. With real merge
+  requests in each state: yours with no comment (Waiting for review), with a reviewer's open
+  thread (1 thread to address), after replying in it (Waiting on reviewers), after it is
+  resolved (No open threads); someone else's with no comment (Waiting for review), commented by
+  another reviewer only (Reviewed by others), after your comment (Waiting on author), after the
+  author pushes or answers your thread (To re-check). A comment or push shows the new state at
+  the next check; a check with nothing changed asks no discussions or versions for others' merge
+  requests (proxy or GitLab access log; yours are read every check). Each section lists the
+  states that wait on you first. A long title still ends in an ellipsis before the chip.
+
 - GitLab project subscriptions (Windows and Linux against a real GitLab; tests used canned
   answers and a local fake HTTP server, Xvfb drove only the picker opening from Settings, typing
   in it, its unavailable-store error, Esc, and the × of a subscription): with a stored token,

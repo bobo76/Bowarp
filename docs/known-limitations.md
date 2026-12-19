@@ -397,3 +397,18 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 - GitLab project picker: it lists the first 50 projects a search finds (most recently active
   first) with no "more" row: type to narrow. A pasted URL must be of the GitLab URL set (the
   token is that server's). A subscribed project's path is refreshed only when a search lists it.
+- Merge request lists: a project lists at most 2,000 open merge requests (20 pages of 100);
+  pages are followed through GitLab's `X-Next-Page` header. "Mine" is matched by the token's
+  user id, so a merge request you opened under another account lists in To review. Ages and
+  "Updated HH:MM" are recomputed only when the page redraws (a refresh, a key, a click), not on
+  a timer. A `Retry-After` given as a date (not seconds) waits 60 s. Checks start only once
+  the page has opened in a run.
+- Merge request review states: any note by someone other than the author counts as a reviewer's,
+  bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
+  Approvals are not read, so an approved merge request with no comment still waits for review.
+  Pushes come from diff versions: a rebase or a force-push counts as a push (To re-check) even
+  when nothing changed. Only the first 2,000 threads and versions of a merge request are read
+  (20 pages of 100). A state that couldn't be read shows "State unknown" until the next check
+  reads it. Others' Drafts are never read (they are hidden). Your own merge requests are read at
+  every check (2+ requests each, as resolving a thread may not change their update time), others'
+  only once updated.

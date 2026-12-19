@@ -284,7 +284,7 @@ impl Render for SliderPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let control = slider_field(
             OPACITY_SLIDER.max,
-            OPACITY_SLIDER,
+            (OPACITY_SLIDER, false),
             &self.binding,
             window,
             cx,

@@ -35,6 +35,9 @@ pub struct GitLabTokens {
     failures: HashMap<Arc<str>, String>,
     /// The last save or removal queued: the next one waits for it.
     last_change: Option<Shared<Task<()>>>,
+    /// Saves and removals that succeeded this run: the merge request poller starts again on
+    /// a change.
+    changes: u64,
 }
 
 impl Global for GitLabTokens {}
@@ -52,6 +55,7 @@ impl GitLabTokens {
             states: HashMap::new(),
             failures: HashMap::new(),
             last_change: None,
+            changes: 0,
         }
     }
 }
@@ -72,6 +76,12 @@ pub fn token_state(url: &str, cx: &App) -> TokenState {
     cx.try_global::<GitLabTokens>()
         .and_then(|tokens| tokens.states.get(url).cloned())
         .unwrap_or_default()
+}
+
+/// How many saves and removals succeeded this run, whatever their URL.
+pub fn changes(cx: &App) -> u64 {
+    cx.try_global::<GitLabTokens>()
+        .map_or(0, |tokens| tokens.changes)
 }
 
 /// The error of the last save or removal of `url`'s token, while no later one succeeded.
@@ -220,6 +230,7 @@ fn finish_change(url: Arc<str>, result: Result<(), String>, done: TokenState, cx
     let tokens = cx.default_global::<GitLabTokens>();
     match result {
         Ok(()) => {
+            tokens.changes += 1;
             tokens.failures.remove(&url);
             tokens.states.insert(url, done);
         }

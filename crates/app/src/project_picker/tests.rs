@@ -8,6 +8,7 @@ use gpui_kit::{
 use super::*;
 use crate::gitlab_token::tests::MemoryStore;
 use crate::gitlab_token::{CredentialStore, GitLabTokens};
+use workspace_model::gitlab::connection::Headers;
 
 const URL: &str = "https://gitlab.example.com";
 const TOKEN: &str = "glpat-secret";
@@ -77,7 +78,7 @@ fn ok(body: &str) -> HttpOutcome {
     HttpOutcome::Answer {
         status: 200,
         body: body.to_owned(),
-        location: None,
+        headers: Headers::default(),
     }
 }
 
@@ -224,7 +225,7 @@ fn a_path_gitlab_does_not_know_says_so(cx: &mut TestAppContext) {
         true => HttpOutcome::Answer {
             status: 404,
             body: "{}".to_owned(),
-            location: None,
+            headers: Headers::default(),
         },
         false => ok("[]"),
     });

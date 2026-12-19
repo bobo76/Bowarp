@@ -1,0 +1,440 @@
+//! The merge request poller: lists the open merge requests of the subscribed projects every
+//! "Check every" minutes, off the UI thread, independent of the Merge Requests page (which
+//! reads it and redraws on its changes) so later steps can raise alerts from it. It starts the
+//! first time the page opens in a run ([`start`]: reading the token may raise the Linux
+//! keyring's unlock prompt) and polls only while the page's switch is on, a URL and a token are
+//! set and a project is subscribed; a change of those restarts it at once, dropping a poll
+//! under way. One poll asks for the user, then each project's list, a few at a time, then the
+//! discussions and diff versions of the merge requests whose `updated_at` changed since they
+//! were read (their review states), a few at a time; a failed read keeps that state.
+//! A rejected token stops polling until the URL or the token changes or the user refreshes;
+//! a 429 waits for its `Retry-After`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::join_all;
+use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Task};
+use workspace_model::gitlab::TokenState;
+use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
+use workspace_model::gitlab::merge_requests::{
+    self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, Sections,
+};
+use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
+
+use crate::gitlab_connection::{self, Fetch};
+use crate::gitlab_token::{self, GitLabTokens};
+use crate::settings_file::{self, AppSettings};
+
+#[cfg(test)]
+mod tests;
+
+/// The local time of a good poll, as the header shows it.
+const UPDATED_FORMAT: &str = "%H:%M";
+
+/// What the poller polls: a change of anything but the interval polls again at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Target {
+    url: Arc<str>,
+    projects: Arc<[Project]>,
+    /// [`gitlab_token::changes`]: a saved or removed token.
+    token_changes: u64,
+}
+
+#[derive(Default)]
+pub struct MergeRequestPoller {
+    /// What the running loop polls, and every how long; none while polling is off.
+    polling: Option<(Target, Duration)>,
+    /// The poll loop: dropping it stops polling and drops a poll under way.
+    task: Option<Task<()>>,
+    /// The URL the board's lists come from.
+    board_url: Arc<str>,
+    board: Board,
+    sections: Arc<Sections>,
+    /// The local time (`HH:MM`) of the last good poll.
+    updated: Option<SharedString>,
+    /// A refresh the user asked for (or the first poll) runs.
+    refreshing: bool,
+    /// Set by [`start`]: follows the settings and the token.
+    _watches: Option<[Subscription; 2]>,
+}
+
+impl Global for MergeRequestPoller {}
+
+/// What the page shows of the poller.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PollView {
+    pub sections: Arc<Sections>,
+    /// Whether a poll was good: the lists show.
+    pub listed: bool,
+    pub banner: Vec<String>,
+    pub updated: Option<SharedString>,
+    pub refreshing: bool,
+}
+
+/// What the page shows of the poller now.
+pub fn view(cx: &App) -> PollView {
+    let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
+        return PollView::default();
+    };
+    let updated = poller.updated.clone();
+    PollView {
+        sections: poller.sections.clone(),
+        listed: poller.board.listed(),
+        banner: poller.board.banner(updated.as_deref()),
+        updated,
+        refreshing: poller.refreshing,
+    }
+}
+
+/// Start polling, the first time the Merge Requests page opens in a run.
+pub fn start(cx: &mut App) {
+    if cx
+        .try_global::<MergeRequestPoller>()
+        .is_some_and(|poller| poller._watches.is_some())
+    {
+        return;
+    }
+    let settings = cx.observe_global::<AppSettings>(sync);
+    let tokens = cx.observe_global::<GitLabTokens>(sync);
+    poller_mut(cx)._watches = Some([settings, tokens]);
+    sync(cx);
+}
+
+/// Poll now (Refresh, R, Retry), resetting the timer, while polling is on; a stopped poller
+/// starts again.
+pub fn refresh(cx: &mut App) {
+    let Some((target, _)) = cx
+        .try_global::<MergeRequestPoller>()
+        .and_then(|poller| poller.polling.clone())
+    else {
+        return;
+    };
+    let fetch = gitlab_connection::fetcher(cx);
+    let task = spawn_loop(target, fetch, cx);
+    let poller = poller_mut(cx);
+    poller.refreshing = true;
+    poller.task = Some(task);
+}
+
+/// The poller, made on first use (`App::default_global` would notify its observers).
+fn poller_mut(cx: &mut App) -> &mut MergeRequestPoller {
+    if !cx.has_global::<MergeRequestPoller>() {
+        cx.set_global(MergeRequestPoller::default());
+    }
+    cx.global_mut::<MergeRequestPoller>()
+}
+
+/// What to poll now, and every how long: none while the switch is off, no URL or token is
+/// set, or nothing is subscribed.
+fn wanted(cx: &App) -> Option<(Target, Duration)> {
+    let settings = settings_file::settings(cx);
+    let url = settings.gitlab_url.as_str();
+    let projects = settings.gitlab_subscriptions.projects(url);
+    let on = settings.merge_requests_page.is_on() && !projects.is_empty();
+    if !on || gitlab_token::token_state(url, cx) != TokenState::Stored {
+        return None;
+    }
+    let target = Target {
+        url: url.into(),
+        projects: projects.into(),
+        token_changes: gitlab_token::changes(cx),
+    };
+    Some((target, settings.gitlab_check_minutes.duration()))
+}
+
+/// Follow the settings and the token: stop, start again at once, or only take a new interval.
+fn sync(cx: &mut App) {
+    let wanted = wanted(cx);
+    let current = cx
+        .try_global::<MergeRequestPoller>()
+        .and_then(|poller| poller.polling.clone());
+    if wanted == current {
+        return;
+    }
+    match (wanted, current) {
+        (None, _) => stop(cx),
+        (Some((target, interval)), Some((polled, _))) if target == polled => {
+            retime(target, interval, cx);
+        }
+        (Some(wanted), _) => restart(wanted, cx),
+    }
+}
+
+/// Stop polling; the lists stay, unless they are another URL's than the one set.
+fn stop(cx: &mut App) {
+    let url: Arc<str> = settings_file::settings(cx).gitlab_url.as_str().into();
+    let poller = poller_mut(cx);
+    poller.polling = None;
+    poller.task = None;
+    poller.refreshing = false;
+    poller.forget_other_url(url);
+}
+
+impl MergeRequestPoller {
+    /// Another URL's lists go.
+    fn forget_other_url(&mut self, url: Arc<str>) {
+        if self.board_url != url {
+            self.board = Board::default();
+            self.sections = Arc::default();
+            self.updated = None;
+            self.board_url = url;
+        }
+    }
+}
+
+/// Only the interval changed: the next poll comes one new interval from now (none while
+/// stopped), or at once when the poll dropped was one the page waits for (busy), even while
+/// stopped (a Retry under way).
+fn retime(target: Target, interval: Duration, cx: &mut App) {
+    let poller = cx.global::<MergeRequestPoller>();
+    let first = if poller.refreshing {
+        Duration::ZERO
+    } else {
+        interval
+    };
+    let task = (poller.refreshing || !poller.board.stopped()).then(|| {
+        let fetch = gitlab_connection::fetcher(cx);
+        spawn_loop_after(first, target.clone(), fetch, cx)
+    });
+    let poller = poller_mut(cx);
+    poller.polling = Some((target, interval));
+    poller.task = task;
+}
+
+/// Poll the new target at once. Another URL's lists go; unsubscribed projects' lists go.
+fn restart((target, interval): (Target, Duration), cx: &mut App) {
+    let fetch = gitlab_connection::fetcher(cx);
+    let task = spawn_loop(target.clone(), fetch, cx);
+    let poller = poller_mut(cx);
+    poller.forget_other_url(target.url.clone());
+    let ids: Vec<u64> = target.projects.iter().map(|project| project.id).collect();
+    poller.board.retain_projects(&ids);
+    poller.sections = Arc::new(poller.board.sections());
+    poller.refreshing = !poller.board.listed();
+    poller.polling = Some((target, interval));
+    poller.task = Some(task);
+}
+
+/// Poll at once, then at each delay the poll's result gives.
+fn spawn_loop(target: Target, fetch: Fetch, cx: &mut App) -> Task<()> {
+    spawn_loop_after(Duration::ZERO, target, fetch, cx)
+}
+
+fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        let mut delay = first;
+        loop {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let (outcome, time) = poll(&target, &fetch, cx).await;
+            match cx.update(|cx| finish_poll(outcome, time, cx)) {
+                Some(next) => delay = next,
+                None => break,
+            }
+        }
+    })
+}
+
+/// Take a poll's outcome; the delay before the next poll, none once stopped.
+fn finish_poll(outcome: PollOutcome, time: SharedString, cx: &mut App) -> Option<Duration> {
+    let poller = poller_mut(cx);
+    if poller.board.apply(outcome) {
+        poller.updated = Some(time);
+    }
+    poller.refreshing = false;
+    poller.sections = Arc::new(poller.board.sections());
+    let (_, interval) = poller.polling.as_ref()?;
+    poller.board.next_delay(*interval)
+}
+
+/// One poll: the token read again, the user, then each project's list; with the local time
+/// it ended (read off the UI thread: the time zone may be read from disk).
+async fn poll(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> (PollOutcome, SharedString) {
+    let outcome = poll_lists(target, fetch, cx).await;
+    let time = cx
+        .background_spawn(async { jiff::Zoned::now().strftime(UPDATED_FORMAT).to_string() })
+        .await;
+    (outcome, time.into())
+}
+
+async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcome {
+    let token = read_token(target.url.clone(), cx).await?;
+    let user = {
+        let (url, token, fetch) = (target.url.clone(), token.clone(), fetch.clone());
+        cx.background_spawn(async move { fetch(&url, connection::USER_PATH, &token) })
+            .await
+    };
+    let user_id = merge_requests::user_answer(user, &target.url)?;
+    let projects = list_projects(target, &token, fetch, cx).await;
+    let stale = cx.update(|cx| stale_reviews(user_id, &projects, cx));
+    let reviews = read_reviews(target, &token, stale, fetch, cx).await;
+    Ok(Polled {
+        user_id,
+        projects,
+        reviews,
+    })
+}
+
+/// The merge requests of the lists just read whose activity changed since it was read.
+fn stale_reviews(
+    user_id: u64,
+    projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
+    cx: &App,
+) -> Vec<Key> {
+    cx.try_global::<MergeRequestPoller>()
+        .map(|poller| poller.board.stale_reviews(user_id, projects))
+        .unwrap_or_default()
+}
+
+/// Each stale merge request's discussions and versions, [`CONCURRENT_REVIEWS`] at a time;
+/// none after a batch that hit a 429.
+async fn read_reviews(
+    target: &Target,
+    token: &Arc<str>,
+    stale: Vec<Key>,
+    fetch: &Fetch,
+    cx: &AsyncApp,
+) -> Vec<(Key, Result<Activity, Failure>)> {
+    let mut reviews = Vec::with_capacity(stale.len());
+    for batch in stale.chunks(CONCURRENT_REVIEWS) {
+        let batch = batch.iter().map(|&key| {
+            let request = ReviewRequest {
+                url: target.url.clone(),
+                key,
+                token: token.clone(),
+                fetch: fetch.clone(),
+            };
+            cx.background_spawn(async move { request.run() })
+        });
+        reviews.extend(join_all(batch).await);
+        if reviews
+            .iter()
+            .any(|(_, read)| matches!(read, Err(Failure::RateLimited(_))))
+        {
+            // The rest keep their last states and are read at the poll after the wait.
+            break;
+        }
+    }
+    reviews
+}
+
+/// The stored token, read again (another instance may have changed it).
+async fn read_token(url: Arc<str>, cx: &AsyncApp) -> Result<Arc<str>, Failure> {
+    let read = cx
+        .update(|cx| gitlab_token::read_fresh(url.clone(), cx))
+        .await;
+    let missing = |result| Failure::Failed(connection::result_line(&result, &url).text);
+    match read {
+        Ok(Some(token)) => Ok(token.into()),
+        Ok(None) => Err(missing(TestResult::NoToken)),
+        Err(error) => Err(missing(TestResult::StoreUnavailable(error))),
+    }
+}
+
+/// Each project's list, [`CONCURRENT_PROJECTS`] at a time; none after a batch that hit a 429.
+async fn list_projects(
+    target: &Target,
+    token: &Arc<str>,
+    fetch: &Fetch,
+    cx: &AsyncApp,
+) -> Vec<(Project, Result<Vec<MergeRequest>, Failure>)> {
+    let mut lists = Vec::with_capacity(target.projects.len());
+    for start in (0..target.projects.len()).step_by(CONCURRENT_PROJECTS) {
+        let end = (start + CONCURRENT_PROJECTS).min(target.projects.len());
+        let batch = (start..end).map(|index| {
+            let request = ProjectRequest {
+                url: target.url.clone(),
+                projects: target.projects.clone(),
+                index,
+                token: token.clone(),
+                fetch: fetch.clone(),
+            };
+            cx.background_spawn(async move { request.run() })
+        });
+        lists.extend(join_all(batch).await);
+        if lists
+            .iter()
+            .any(|(_, list)| matches!(list, Err(Failure::RateLimited(_))))
+        {
+            // The rest keep their last lists until the poll after the wait.
+            break;
+        }
+    }
+    lists
+}
+
+/// One project's list, read page by page off the UI thread.
+struct ProjectRequest {
+    url: Arc<str>,
+    projects: Arc<[Project]>,
+    index: usize,
+    token: Arc<str>,
+    fetch: Fetch,
+}
+
+/// One merge request's discussions then diff versions, page by page off the UI thread.
+struct ReviewRequest {
+    url: Arc<str>,
+    key: Key,
+    token: Arc<str>,
+    fetch: Fetch,
+}
+
+/// Reads one page of a merge request's list: `review_state::discussions_answer` or
+/// `versions_answer`.
+type PageAnswer<T> = fn(HttpOutcome, &str) -> Result<Page<T>, Failure>;
+
+impl ReviewRequest {
+    fn run(self) -> (Key, Result<Activity, Failure>) {
+        (self.key, self.read())
+    }
+
+    fn read(&self) -> Result<Activity, Failure> {
+        let threads = self.read_pages(
+            review_state::discussions_path,
+            review_state::discussions_answer,
+        )?;
+        let pushes = self.read_pages(review_state::versions_path, review_state::versions_answer)?;
+        Ok(Activity { threads, pushes })
+    }
+
+    fn read_pages<T>(
+        &self,
+        path: fn(Key, u32) -> String,
+        answer: PageAnswer<T>,
+    ) -> Result<Vec<T>, Failure> {
+        let (mut items, mut page, mut read) = (Vec::new(), Some(1), 0);
+        while let Some(number) = page {
+            let outcome = (self.fetch)(&self.url, &path(self.key, number), &self.token);
+            let answer = answer(outcome, &self.url)?;
+            items.extend(answer.items);
+            read += 1;
+            page = merge_requests::wants_page(answer.next_page, read);
+        }
+        Ok(items)
+    }
+}
+
+impl ProjectRequest {
+    fn run(self) -> (Project, Result<Vec<MergeRequest>, Failure>) {
+        let list = self.read_pages();
+        (self.projects[self.index].clone(), list)
+    }
+
+    fn read_pages(&self) -> Result<Vec<MergeRequest>, Failure> {
+        let project = &self.projects[self.index];
+        let (mut list, mut page, mut read) = (Vec::new(), Some(1), 0);
+        while let Some(number) = page {
+            let path = merge_requests::list_path(project.id, number);
+            let outcome = (self.fetch)(&self.url, &path, &self.token);
+            let answer = merge_requests::list_answer(outcome, project, &self.url)?;
+            list.extend(answer.merge_requests);
+            read += 1;
+            page = merge_requests::wants_page(answer.next_page, read);
+        }
+        Ok(list)
+    }
+}

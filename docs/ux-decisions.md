@@ -438,7 +438,8 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Git switch (shown page closes as with Ctrl+Shift+W, button, row and key gone), polling
   stops, a fetch under way is dropped, and the subscription and polling rows show disabled
   with values kept; the connection group stays usable, Test being an explicit request.
-  [UX agent]
+  [UX agent] On by default confirmed, despite the extra title bar button for users without
+  GitLab. [user]
 - **Empty states are one centered message with one button**, never an empty list: no URL or
   no token stored, "Open GitLab settings" (Settings → Merge Requests); nothing subscribed,
   "Subscribe to projects" (opens the project picker); the first fetch, a static
@@ -477,7 +478,8 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   workspace-model function from the merge request, its discussions (system notes ignored)
   and its diff versions (each a push; commit dates lie after a rebase). A reviewer note is a
   note by anyone but the author. Mine: "N threads to address" (unresolved resolvable threads
-  started by someone else whose last note isn't the user's), else "Waiting for review" (no
+  whose last note isn't the user's) [pipeline: a reviewer's reply in a thread the user started
+  counts too], else "Waiting for review" (no
   reviewer note yet), else "Waiting on reviewers" (unresolved threads, the user replied
   last), else "No open threads". To review: "Waiting for review" (no reviewer note yet),
   "To re-check" (the author pushed, or replied in a thread the user wrote in, after the

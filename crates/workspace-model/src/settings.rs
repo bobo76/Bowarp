@@ -19,6 +19,7 @@ use crate::clipboard_guard::ClipboardPolicy;
 use crate::diff_colors::DiffColors;
 use crate::file_tree::WslStart;
 use crate::git::DiffHighlight;
+use crate::gitlab::merge_requests::CheckInterval;
 use crate::gitlab::projects::Subscriptions;
 use crate::keymap::KeybindingOverlay;
 use crate::pane_width::{ExplorerWidth, GitListWidth, ViewerFraction};
@@ -167,6 +168,9 @@ pub struct Settings {
     /// The GitLab projects the Merge Requests page follows, per instance URL.
     #[serde(deserialize_with = "lenient")]
     pub gitlab_subscriptions: Subscriptions,
+    /// Minutes between checks for open merge requests (1-60, 5 by default).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_check_minutes: CheckInterval,
     /// Fields this version doesn't know, written back as they were.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

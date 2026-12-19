@@ -754,11 +754,35 @@ page** switch (Settings → Merge Requests) turns the page off.
 Until it is connected (no GitLab URL, no token stored for it, or a credential store that can't
 be read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on
 the Merge Requests page. Connected with no project subscribed, it says so with **Subscribe to
-projects** (also Enter), which opens the project picker. Once projects are subscribed, a header
-with a **Projects** button (also P) opens the same picker, and the page says how many projects
-are subscribed: merge requests aren't listed yet. The page itself makes no network call; the
-stored token is read once per run, the first time the page or the Merge Requests settings page
-shows.
+projects** (also Enter), which opens the project picker. Once projects are subscribed, the page
+lists their open merge requests in two sections: **Mine** (yours, Drafts included with a Draft
+chip) and **To review** (everyone else's; their Drafts are hidden, counted on a muted line),
+each with its count. A row shows the title with its review state at the right (an icon and its
+text), then the project, !iid, the author (To review) and the age since the last update
+("updated 3 d"; hover it for the created and updated dates). States in Mine: "N threads to
+address" (open threads where you didn't write last), "Waiting for review"
+(nobody else wrote yet), "Waiting on reviewers" (you answered in every open thread), "No open
+threads". In To review: "Waiting for review" (nobody but the author wrote yet), "To re-check"
+(the author pushed, or answered in a thread you wrote in, since your last comment), "Waiting on
+author" (you commented, nothing since), "Reviewed by others" (others commented, you didn't).
+"State unknown" means its comments couldn't be read; it is read again at the next check. The
+first state of each section and "To re-check" are highlighted. Each section lists what waits on
+you first, then the longest waiting (least recently updated). A click or Enter opens it in the
+browser; right-click offers Open in browser and Copy link. Up/Down, Home/End and PageUp/PageDown
+move through both sections. The header shows "Updated HH:MM" (the last good refresh),
+**Refresh** (also R) and **Projects** (also P, the same picker). A failed refresh keeps the last
+lists under a banner naming the error, with Retry; a project that fails alone (deleted, no
+access) is named there while the others list. A rejected token stops checking until the URL or
+token changes or you refresh.
+
+The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
+thread, from the first time the page opens in a run, whether it shows or not; never while the
+switch is off, no URL or token is set, or no project is subscribed. Refresh restarts the
+interval, and when GitLab answers "too many requests" the next check waits as long as it asks.
+A merge request's comments and pushes (for its state) are read again only once it was updated
+since the last check; your own merge requests are read at every check.
+The stored token is read once per run, the first time the page or the Merge Requests settings
+page shows.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a
@@ -990,7 +1014,8 @@ with a × that unsubscribes at once; **Add projects…** opens the project picke
 [Merge Requests page](#merge-requests-page)), and needs the GitLab URL. A project renamed or
 moved on GitLab keeps its subscription and shows its new path once a search lists it. With the
 Merge Requests page switch off, the rows and the button are disabled and the subscriptions
-kept.
+kept. **Check every** sets how often the subscribed projects' open merge requests are listed
+again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the switch off.
 
 ### Remote hosts
 

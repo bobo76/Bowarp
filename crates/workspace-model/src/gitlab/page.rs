@@ -1,6 +1,7 @@
 //! What the Merge Requests page shows while it has no merge request to list: one centered
 //! message, read only from what this run already knows (the URL, the token's state and the
-//! subscriptions).
+//! subscriptions). Once connected with projects subscribed, the page lists their merge
+//! requests (`super::merge_requests`), with this state's message until the first poll ends.
 
 use super::TokenState;
 
@@ -13,7 +14,7 @@ pub enum PageState {
     ReadingToken,
     /// Connected, but no project is subscribed: "Subscribe to projects".
     NothingSubscribed,
-    /// Connected, with this many projects subscribed: the header's "Projects" button.
+    /// Connected, with this many projects subscribed: the lists, under the header.
     Subscribed(usize),
 }
 
@@ -50,7 +51,7 @@ impl PageState {
             Self::NotConnected(_) => "Not connected to GitLab",
             Self::ReadingToken => "Reading the stored token…",
             Self::NothingSubscribed => "No project subscribed",
-            Self::Subscribed(_) => "Merge requests aren't listed yet",
+            Self::Subscribed(_) => "Loading merge requests…",
         }
     }
 
@@ -73,12 +74,10 @@ impl PageState {
             Self::NotConnected(NotConnected::StoreUnavailable(error)) => {
                 format!("The token for {url} can't be read: {error}")
             }
-            Self::ReadingToken => return None,
+            Self::ReadingToken | Self::Subscribed(_) => return None,
             Self::NothingSubscribed => {
                 "Subscribe to GitLab projects to list their open merge requests.".to_owned()
             }
-            Self::Subscribed(1) => "1 project subscribed on this server.".to_owned(),
-            Self::Subscribed(count) => format!("{count} projects subscribed on this server."),
         };
         Some(detail)
     }
@@ -134,10 +133,8 @@ mod tests {
             page_state(URL, &TokenState::Missing, 2),
             PageState::NotConnected(NotConnected::NoToken)
         );
-        assert_eq!(
-            PageState::Subscribed(1).detail(URL).unwrap(),
-            "1 project subscribed on this server."
-        );
+        assert_eq!(PageState::Subscribed(1).detail(URL), None);
+        assert_eq!(PageState::Subscribed(1).title(), "Loading merge requests…");
         assert!(PageState::Subscribed(2).connected());
         assert!(!PageState::ReadingToken.connected());
     }

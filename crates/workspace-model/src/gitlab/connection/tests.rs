@@ -7,7 +7,7 @@ fn answer(status: u16, body: &str) -> HttpOutcome {
     HttpOutcome::Answer {
         status,
         body: body.to_owned(),
-        location: None,
+        headers: Headers::default(),
     }
 }
 
@@ -55,7 +55,10 @@ fn a_redirect_names_where_it_goes() {
     let outcome = HttpOutcome::Answer {
         status: 301,
         body: String::new(),
-        location: Some("https://gitlab.example.com/api/v4/user".to_owned()),
+        headers: Headers {
+            location: Some("https://gitlab.example.com/api/v4/user".to_owned()),
+            ..Headers::default()
+        },
     };
     assert_eq!(
         user_answer(outcome),
@@ -70,7 +73,7 @@ fn a_redirect_without_a_location_is_a_server_error() {
     let outcome = HttpOutcome::Answer {
         status: 302,
         body: String::new(),
-        location: None,
+        headers: Headers::default(),
     };
     assert_eq!(user_answer(outcome), Err(TestResult::ServerError(302)));
 }

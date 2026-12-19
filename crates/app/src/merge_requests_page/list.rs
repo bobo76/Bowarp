@@ -1,0 +1,367 @@
+//! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under
+//! the banner of a failed refresh. Each row reads the merge request's title (a Draft chip in
+//! Mine) and its review state's chip at the right, over its project, !iid, author (To review
+//! only) and the age since its last update, recomputed on each render.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+};
+use workspace_model::gitlab::merge_requests::{self, MergeRequest};
+use workspace_model::gitlab::review_state::{ReviewState, StateIcon};
+
+use super::MergeRequestsPage;
+use crate::assets::{CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
+use crate::merge_request_poller::{self, PollView};
+use crate::{sidebar, window_background};
+
+const MINE: &str = "Mine";
+const TO_REVIEW: &str = "To review";
+const NO_MINE: &str = "No open merge request of yours";
+const NOTHING_TO_REVIEW: &str = "Nothing to review";
+/// The accented chip's background: its color, faint.
+const CHIP_TINT: f32 = 0.15;
+
+/// Where the merge request at `index` (in list order) is among the list's children: Mine's
+/// header, its rows (or its empty line), To review's header, its rows.
+pub(super) fn child_index(index: usize, mine: usize) -> usize {
+    if index < mine {
+        return 1 + index;
+    }
+    1 + mine.max(1) + 1 + (index - mine)
+}
+
+/// The time now in seconds since 1970, for the rows' ages.
+fn now() -> i64 {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+}
+
+/// One of the page's two sections.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Mine,
+    ToReview,
+}
+
+impl Section {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Mine => MINE,
+            Self::ToReview => TO_REVIEW,
+        }
+    }
+
+    /// The muted line shown when the section has no merge request.
+    fn empty_line(self) -> &'static str {
+        match self {
+            Self::Mine => NO_MINE,
+            Self::ToReview => NOTHING_TO_REVIEW,
+        }
+    }
+}
+
+/// What the rows of one render share.
+struct RowContext {
+    now: i64,
+    selected: Option<usize>,
+}
+
+impl MergeRequestsPage {
+    /// The banner (if a refresh failed), then the two sections.
+    pub(super) fn lists(&self, view: &PollView, _: &mut Window, cx: &mut Context<Self>) -> Div {
+        let sections = view.sections.clone();
+        let rows = RowContext {
+            now: now(),
+            selected: self.selected.and_then(|key| sections.position(key)),
+        };
+        let mut list = div()
+            .id("merge-requests-list")
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .pb_2();
+        list = self.section(list, Section::Mine, &sections.mine, 0, &rows, cx);
+        let offset = sections.mine.len();
+        list = self.section(
+            list,
+            Section::ToReview,
+            &sections.to_review,
+            offset,
+            &rows,
+            cx,
+        );
+        let list = list.children(hidden_drafts(sections.hidden_drafts, cx));
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .children(banner(&view.banner, cx))
+            .child(list)
+    }
+
+    /// One section's header with its count, then its rows, or its muted line when it has none.
+    fn section(
+        &self,
+        list: gpui_kit::Stateful<Div>,
+        section: Section,
+        requests: &[MergeRequest],
+        offset: usize,
+        rows: &RowContext,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<Div> {
+        let list = list.child(section_header(section.title(), requests.len(), cx));
+        if requests.is_empty() {
+            return list.child(muted_line(section.empty_line(), cx));
+        }
+        list.children(
+            requests.iter().enumerate().map(|(index, request)| {
+                self.request_row(offset + index, request, section, rows, cx)
+            }),
+        )
+    }
+
+    fn request_row(
+        &self,
+        index: usize,
+        request: &MergeRequest,
+        section: Section,
+        rows: &RowContext,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = rows.selected == Some(index);
+        let key = (request.project_id, request.iid);
+        let url: SharedString = request.web_url.clone().into();
+        let menu_url = url.clone();
+        let theme = cx.theme();
+        let selected_background = window_background::panel_background(theme.sidebar_accent, cx);
+        let hovered = sidebar::hover_background(cx);
+        div()
+            .id(("merge-request", index))
+            .debug_selector(move || format!("merge-request-{index}"))
+            .flex()
+            .flex_col()
+            .w_full()
+            .px_4()
+            .py_1()
+            .when(selected, |row| row.bg(selected_background))
+            .when(!selected, |row| row.hover(|style| style.bg(hovered)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |page, _, _, cx| page.select(key, cx)),
+            )
+            .on_click(cx.listener(move |page, _, window, cx| {
+                window.focus(&page.focus, cx);
+                page.select(key, cx);
+                super::open_in_browser(&url, cx);
+            }))
+            .child(title_line(index, request, section, cx))
+            .child(detail_line(index, request, section, rows.now, cx))
+            .context_menu(move |menu, _, _| request_menu(menu, menu_url.clone()))
+            .into_any_element()
+    }
+
+    fn select(&mut self, key: (u64, u64), cx: &mut Context<Self>) {
+        if self.selected != Some(key) {
+            self.selected = Some(key);
+            cx.notify();
+        }
+    }
+}
+
+/// Right-click on a row: Open in browser, Copy link.
+fn request_menu(menu: PopupMenu, url: SharedString) -> PopupMenu {
+    let copied = url.clone();
+    menu.item(
+        PopupMenuItem::new("Open in browser")
+            .on_click(move |_, _, cx| super::open_in_browser(&url, cx)),
+    )
+    .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
+    }))
+}
+
+/// The title, cut with an ellipsis, then in Mine a Draft's chip, and the review state's chip.
+fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) -> Div {
+    let theme = cx.theme();
+    let chip = (request.draft && section == Section::Mine).then(|| {
+        div()
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child("Draft")
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(request.title.clone()),
+        )
+        .children(chip)
+        .child(state_chip(index, request.review, section, cx))
+}
+
+/// The review state's icon and text: accented when it waits on the user, else muted.
+fn state_chip(index: usize, state: ReviewState, section: Section, cx: &App) -> Div {
+    let theme = cx.theme();
+    let accented = match section {
+        Section::Mine => state.accented_in_mine(),
+        Section::ToReview => state.accented_in_to_review(),
+    };
+    let color = if accented {
+        theme.info
+    } else {
+        theme.muted_foreground
+    };
+    div()
+        .debug_selector(move || format!("merge-request-state-{index}"))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(if accented { theme.info } else { theme.border })
+        .when(accented, |chip| chip.bg(theme.info.opacity(CHIP_TINT)))
+        .text_xs()
+        .text_color(color)
+        .child(state_icon(state.icon()).xsmall().text_color(color))
+        .child(state.text())
+}
+
+fn state_icon(icon: StateIcon) -> Icon {
+    match icon {
+        StateIcon::Threads => Icon::empty().path(MESSAGE_ICON),
+        StateIcon::Eye => Icon::new(IconName::Eye),
+        StateIcon::Recheck => Icon::new(IconName::RotateCw),
+        StateIcon::Clock => Icon::empty().path(CLOCK_ICON),
+        StateIcon::Check => Icon::new(IconName::CircleCheck),
+        StateIcon::Users => Icon::empty().path(USERS_ICON),
+        StateIcon::Unknown => Icon::empty().path(QUESTION_ICON),
+    }
+}
+
+/// The project path, !iid and the author (To review only), then the age since the last update
+/// with the created and updated dates as its tooltip.
+fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64, cx: &App) -> Div {
+    let mut parts = vec![request.project_path.clone(), format!("!{}", request.iid)];
+    if section == Section::ToReview {
+        parts.push(request.author.clone());
+    }
+    let dates = merge_requests::dates_tooltip(request);
+    div()
+        .flex()
+        .min_w_0()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(div().min_w_0().truncate().child(parts.join(" · ")))
+        .child(
+            div()
+                .id(("merge-request-age", index))
+                .debug_selector(move || format!("merge-request-age-{index}"))
+                .flex_none()
+                .child(format!(" · {}", merge_requests::updated_age(request, now)))
+                .tooltip(move |window, cx| Tooltip::new(dates.clone()).build(window, cx)),
+        )
+}
+
+fn section_header(title: &'static str, count: usize, cx: &App) -> Div {
+    div()
+        .flex()
+        .gap_2()
+        .px_4()
+        .pt_3()
+        .pb_1()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(
+            div()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(count.to_string())
+}
+
+fn muted_line(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .px_4()
+        .py_1()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+/// The count of others' Drafts hidden from To review, if any.
+fn hidden_drafts(count: usize, cx: &App) -> Option<Div> {
+    let text = match count {
+        0 => return None,
+        1 => "1 Draft by others hidden".to_owned(),
+        _ => format!("{count} Drafts by others hidden"),
+    };
+    Some(muted_line(text, cx).debug_selector(|| "merge-requests-hidden-drafts".into()))
+}
+
+/// The banner of a failed refresh: its lines and Retry.
+fn banner(lines: &[String], cx: &App) -> Option<Div> {
+    if lines.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let retry = Button::new("merge-requests-retry")
+        .label("Retry")
+        .outline()
+        .small()
+        .on_click(|_, _, cx| merge_request_poller::refresh(cx));
+    let banner = div()
+        .debug_selector(|| "merge-requests-banner".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .small()
+                .text_color(theme.warning),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .text_sm()
+                .children(lines.iter().map(|line| div().child(line.clone()))),
+        )
+        .child(retry);
+    Some(banner)
+}

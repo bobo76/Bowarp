@@ -1518,11 +1518,26 @@ pub fn slider_row(
     range: SliderRange,
     field: SettingsField<f32>,
 ) -> SettingItem {
+    gated_slider_row(title, description, range, field, |_| true)
+}
+
+/// A [`slider_row`] drawn disabled, its value kept, while `enabled` is false (its feature's
+/// switch is off).
+pub fn gated_slider_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    range: SliderRange,
+    field: SettingsField<f32>,
+    enabled: fn(&App) -> bool,
+) -> SettingItem {
     bound_row(
         title,
         description,
         field,
-        Rc::new(move |value, binding, window, cx| slider_field(value, range, binding, window, cx)),
+        Rc::new(move |value, binding, window, cx| {
+            let disabled = !enabled(cx);
+            slider_field(value, (range, disabled), binding, window, cx)
+        }),
     )
 }
 
@@ -1532,9 +1547,10 @@ struct SliderField {
     _events: Subscription,
 }
 
+/// `range` with whether the slider is disabled.
 fn slider_field(
     value: f32,
-    range: SliderRange,
+    (range, disabled): (SliderRange, bool),
     binding: &Binding<f32>,
     window: &mut Window,
     cx: &mut App,
@@ -1548,15 +1564,15 @@ fn slider_field(
         .gap_3()
         // `Slider` is `flex_1` (zero basis): in the row's content-sized `items_end` column
         // that collapses it to its thumb (since gpui-kit 0.10), so it keeps its fixed width.
-        .child(Slider::new(&slider).flex_none().w_48())
+        .child(Slider::new(&slider).disabled(disabled).flex_none().w_48())
         .child(
             div()
-                .map(|label| {
-                    if range.unit.is_empty() {
-                        label.w_8()
-                    } else {
-                        label.w_10()
-                    }
+                .map(|label| match range.unit.len() {
+                    0 => label.w_8(),
+                    // A symbol ("%").
+                    1 | 2 => label.w_10(),
+                    // A word (" min").
+                    _ => label.w_16(),
                 })
                 .text_sm()
                 .text_right()

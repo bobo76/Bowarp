@@ -28,10 +28,15 @@ pub const UNPLUG_ICON: &str = "icons/agentws/unplug.svg";
 pub const SERVER_ICON: &str = "icons/agentws/server.svg";
 pub const UNDO_ICON: &str = "icons/agentws/undo-2.svg";
 pub const APP_ICON: &str = "icons/agentws/app-icon.svg";
+pub const MESSAGE_ICON: &str = "icons/agentws/message-square.svg";
+pub const CLOCK_ICON: &str = "icons/agentws/clock.svg";
+pub const USERS_ICON: &str = "icons/agentws/users.svg";
+pub const QUESTION_ICON: &str = "icons/agentws/circle-question-mark.svg";
 
 /// Icons bundled with the app: (asset path, SVG). `git-branch`, `git-pull-request`, `pin`,
 /// `terminal`, `square-chevron-right`, `files`, `folder-up`, `code-xml`, `unplug`, `server`,
-/// `undo-2` and the `file-*` icons are from Lucide (ISC, see `assets/icons/LICENSE-LUCIDE`); `git`,
+/// `undo-2`, `message-square`, `clock`, `users`, `circle-question-mark` and the `file-*` icons
+/// are from Lucide (ISC, see `assets/icons/LICENSE-LUCIDE`); `git`,
 /// `gnubash`, `zsh`, `fishshell`, `ubuntu`, `debian`, `linux`, `githubcopilot` and `markdown`
 /// are from Simple Icons 15.0.0 (CC0, see `assets/icons/LICENSE-SIMPLE-ICONS`); the spark and
 /// the app icon are our own.
@@ -94,6 +99,16 @@ const ICONS: &[(&str, &[u8])] = &[
     (CODE_ICON, include_bytes!("../assets/icons/code-xml.svg")),
     (UNPLUG_ICON, include_bytes!("../assets/icons/unplug.svg")),
     (SERVER_ICON, include_bytes!("../assets/icons/server.svg")),
+    (
+        MESSAGE_ICON,
+        include_bytes!("../assets/icons/message-square.svg"),
+    ),
+    (CLOCK_ICON, include_bytes!("../assets/icons/clock.svg")),
+    (USERS_ICON, include_bytes!("../assets/icons/users.svg")),
+    (
+        QUESTION_ICON,
+        include_bytes!("../assets/icons/circle-question-mark.svg"),
+    ),
     (
         APP_ICON,
         include_bytes!("../assets/app-icon/agent-workspace.svg"),
