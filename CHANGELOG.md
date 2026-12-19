@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+## 0.4.17
+
 - Merge Requests page: each merge request shows its review state (Waiting for review, N threads
   to address, To re-check, Waiting on reviewers or author, ...) as a chip, and each list puts
   first what waits on you, then the longest waiting.
