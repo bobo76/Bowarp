@@ -2,7 +2,8 @@
 //! (`/api/v4/user`, then the token's expiry and scopes), off the UI thread. Results last for
 //! the run, keyed by instance URL, so a test still going when the Merge Requests page closes
 //! finishes and is shown when it opens again. Observers of [`GitLabTests`] (the settings
-//! pane) redraw on each change.
+//! pane) redraw on each change. Every other GitLab request goes through [`fetch`], the same
+//! client, behind the [`GitLabFetch`] seam.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,6 +26,45 @@ type TokenRead = Task<Result<Option<String>, String>>;
 
 /// Asks an instance URL (blocking) who a token belongs to.
 pub type Request = Arc<dyn Fn(&str, &str) -> TestResult + Send + Sync>;
+
+/// GETs a path (with its query) of an instance URL with a token, blocking.
+pub type Fetch = Arc<dyn Fn(&str, &str, &str) -> HttpOutcome + Send + Sync>;
+
+/// The [`Fetch`] GitLab requests other than Test go through: [`fetch`], or in tests one
+/// that never reaches the network unless a test passes one asking a local server.
+pub struct GitLabFetch(pub Fetch);
+
+impl Global for GitLabFetch {}
+
+impl Default for GitLabFetch {
+    fn default() -> Self {
+        Self(default_fetch())
+    }
+}
+
+#[cfg(not(test))]
+fn default_fetch() -> Fetch {
+    Arc::new(fetch)
+}
+
+#[cfg(test)]
+fn default_fetch() -> Fetch {
+    Arc::new(|_, _, _| HttpOutcome::Failed("no network in tests".to_owned()))
+}
+
+/// The [`Fetch`] requests go through, set up on first use.
+pub fn fetcher(cx: &mut App) -> Fetch {
+    if !cx.has_global::<GitLabFetch>() {
+        cx.set_global(GitLabFetch::default());
+    }
+    cx.global::<GitLabFetch>().0.clone()
+}
+
+/// GET `path` (with its query) of `url` with `token`, blocking: the client Test uses (OS
+/// TLS verifier, proxy, no redirect followed, [`connection::TIMEOUT`]).
+pub fn fetch(url: &str, path: &str, token: &str) -> HttpOutcome {
+    get(&agent(url, connection::TIMEOUT), url, path, token)
+}
 
 /// The last test of each instance URL this run, and the tests going on.
 pub struct GitLabTests {

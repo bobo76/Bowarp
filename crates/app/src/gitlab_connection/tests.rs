@@ -140,6 +140,21 @@ fn a_redirect_is_not_followed_so_the_token_stays_on_the_host() {
 }
 
 #[test]
+fn fetch_sends_the_path_with_its_query_and_the_token() {
+    const SEARCH: &str = "/api/v4/projects?simple=true&search=my%20app";
+    let server = FakeServer::start(vec![(SEARCH, Some(("200 OK", "[]")))]);
+    assert_eq!(
+        fetch(&server.url, SEARCH, TOKEN),
+        HttpOutcome::Answer {
+            status: 200,
+            body: "[]".to_owned(),
+            location: None,
+        }
+    );
+    assert_eq!(server.tokens(), vec![Some(TOKEN.to_owned())]);
+}
+
+#[test]
 fn a_server_that_never_answers_gives_no_answer() {
     let server = FakeServer::start(vec![(USER_PATH, None)]);
     assert_eq!(request(&server.url, TOKEN, SHORT), TestResult::NoAnswer);

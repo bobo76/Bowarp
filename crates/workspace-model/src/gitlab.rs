@@ -1,8 +1,10 @@
 //! The GitLab connection's pure parts: the instance URL as saved, and what the Merge Requests
-//! settings page says about the token kept for it in the OS credential store.
+//! settings page says about the token kept for it in the OS credential store. Test connection
+//! is in `connection`, project subscriptions in `projects`.
 
 pub mod connection;
 pub mod page;
+pub mod projects;
 pub mod proxy;
 
 const DEFAULT_SCHEME: &str = "https";

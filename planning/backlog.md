@@ -13,12 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Subscribe to GitLab projects.** Settings → Merge Requests lists the subscriptions (path, ×)
-  with "Add projects…"; the picker (the branch picker's filter list) lists
-  `GET /projects?membership=true&simple=true&order_by=last_activity_at&search=` (debounced),
-  resolves a pasted path or URL with `GET /projects/:path`, and toggles a project on Enter or
-  click, staying open. Kept in `settings.json` per instance URL, by id and path; the page's
-  empty-state button and a header "Projects" button (P) open the same picker.
 - **List the open merge requests of subscribed projects in "Mine" and "To review"**, refreshed
   every few minutes. `GET /projects/:id/merge_requests?state=opened` (paginated) per project,
   split by author against `GET /user`; others' Drafts hidden behind a muted count. Rows: title,

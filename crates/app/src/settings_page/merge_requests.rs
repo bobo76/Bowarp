@@ -1,7 +1,8 @@
 //! The Merge Requests settings page: the page's switch, then the GitLab connection, with the
 //! instance URL (`gitlab_url` in `settings.json`) and the personal access token, kept per URL
 //! in the OS credential store (`gitlab_token`) and never shown back, and the Connection row
-//! testing them (`gitlab_connection`).
+//! testing them (`gitlab_connection`), then the URL's subscribed projects with "Add projects…"
+//! opening the project picker (`project_picker`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,12 +16,14 @@ use gpui_kit::{
 };
 use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::connection::{self, ResultLine, TestResult, Tone};
+use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::{self, TokenState};
 
 use super::{SettingsField, switch_row, text_row};
-use crate::{gitlab_connection, gitlab_token, settings_file};
+use crate::{gitlab_connection, gitlab_token, project_picker, settings_file};
 
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
+const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 
 pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
     vec![
@@ -31,7 +34,86 @@ pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
             .title("GitLab connection")
             .description("The GitLab server whose merge requests the app follows, and your access.")
             .items([url_row(), token_row(cx), connection_row()]),
+        subscriptions_group(cx),
     ]
+}
+
+/// The URL's subscribed projects, each with its ×, then "Add projects…". With the page's
+/// switch off they show disabled, kept.
+fn subscriptions_group(cx: &App) -> SettingGroup {
+    let settings = settings_file::settings(cx);
+    let url = settings.gitlab_url.clone();
+    let rows: Vec<_> = settings
+        .gitlab_subscriptions
+        .projects(&url)
+        .iter()
+        .map(|project| subscription_row(&url, project))
+        .collect();
+    SettingGroup::new()
+        .title("Subscribed projects")
+        .description("The projects of this GitLab server whose open merge requests the page lists.")
+        .items(rows)
+        .item(add_projects_row())
+}
+
+/// Whether subscriptions can change: the page's switch is on.
+fn subscriptions_editable(cx: &App) -> bool {
+    settings_file::merge_requests_page(cx)
+}
+
+fn subscription_row(url: &str, project: &Project) -> SettingItem {
+    let (url, id) = (url.to_owned(), project.id);
+    SettingItem::new(
+        project.path.clone(),
+        SettingField::render(move |_, _, cx| unsubscribe_button(url.clone(), id, cx)),
+    )
+    .keywords(PROJECT_KEYWORDS)
+}
+
+/// The ×: unsubscribe at once, no confirmation (the picker subscribes again).
+fn unsubscribe_button(url: String, id: u64, cx: &App) -> AnyElement {
+    Button::new(SharedString::from(format!("gitlab-unsubscribe-{id}")))
+        .icon(IconName::Close)
+        .ghost()
+        .xsmall()
+        .tooltip("Unsubscribe")
+        .disabled(!subscriptions_editable(cx))
+        .on_click(move |_, _, cx| {
+            settings_file::update(cx, |settings| {
+                settings.gitlab_subscriptions.remove(&url, id)
+            })
+        })
+        .into_any_element()
+}
+
+fn add_projects_row() -> SettingItem {
+    SettingItem::new(
+        "Add projects",
+        SettingField::render(|_, _, cx| add_projects_button(cx)),
+    )
+    .description(
+        "Search your GitLab projects, or paste a project's path or URL to subscribe to one you \
+         aren't a member of. Needs the GitLab URL and token; off with the Merge Requests page, \
+         subscriptions kept.",
+    )
+    .keywords(PROJECT_KEYWORDS)
+}
+
+fn add_projects_button(cx: &App) -> AnyElement {
+    let url_set = !settings_file::settings(cx).gitlab_url.is_empty();
+    let enabled = url_set && subscriptions_editable(cx);
+    div()
+        .debug_selector(|| "gitlab-add-projects".into())
+        .child(
+            Button::new("gitlab-add-projects")
+                .icon(IconName::Plus)
+                .label("Add projects…")
+                .outline()
+                .small()
+                .disabled(!enabled)
+                .on_click(|_, window, cx| project_picker::open(window, cx)),
+        )
+        .into_any_element()
 }
 
 /// The page's switch. Off leaves the connection below usable: Test is an explicit request.
@@ -500,5 +582,96 @@ mod tests {
             cx.update(|_, cx| gitlab_token::token_state("", cx)),
             TokenState::Unread
         );
+    }
+
+    struct SubscriptionsPage;
+
+    impl Render for SubscriptionsPage {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let unsubscribe = unsubscribe_button(URL.to_owned(), 1, cx);
+            div().flex().child(add_projects_button(cx)).child(
+                div()
+                    .debug_selector(|| "unsubscribe".into())
+                    .child(unsubscribe),
+            )
+        }
+    }
+
+    /// The subscriptions' controls with `group/app` subscribed on `url` and the switch `on`.
+    fn subscriptions_page(cx: &mut TestAppContext, url: &str, on: bool) -> VisualTestContext {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            settings_file::init_in_memory(cx);
+            settings_file::update(cx, |settings| {
+                settings.gitlab_url = url.to_owned();
+                settings.merge_requests_page = FeatureSwitch::new(on);
+                let project = Project {
+                    id: 1,
+                    path: "group/app".to_owned(),
+                };
+                settings.gitlab_subscriptions.subscribe(URL, project);
+            });
+        });
+        let window =
+            cx.add_window(|window, cx| Root::new(cx.new(|_| SubscriptionsPage), window, cx));
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+    }
+
+    fn subscribed(cx: &mut VisualTestContext) -> usize {
+        cx.update(|_, cx| {
+            settings_file::settings(cx)
+                .gitlab_subscriptions
+                .projects(URL)
+                .len()
+        })
+    }
+
+    fn dialog_open(cx: &mut VisualTestContext) -> bool {
+        use gpui_kit::component::WindowExt;
+        cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    #[gpui::test]
+    fn add_projects_opens_the_picker_and_the_cross_unsubscribes(cx: &mut TestAppContext) {
+        let mut cx = subscriptions_page(cx, URL, true);
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        click(&mut cx, "unsubscribe");
+        assert_eq!(subscribed(&mut cx), 0);
+        click(&mut cx, "gitlab-add-projects");
+        assert!(dialog_open(&mut cx));
+    }
+
+    #[gpui::test]
+    fn with_the_switch_off_subscriptions_are_kept_and_cannot_change(cx: &mut TestAppContext) {
+        let mut cx = subscriptions_page(cx, URL, false);
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        click(&mut cx, "unsubscribe");
+        assert_eq!(subscribed(&mut cx), 1);
+        click(&mut cx, "gitlab-add-projects");
+        assert!(!dialog_open(&mut cx));
+    }
+
+    #[gpui::test]
+    fn add_projects_needs_the_url(cx: &mut TestAppContext) {
+        let mut cx = subscriptions_page(cx, "", true);
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        click(&mut cx, "gitlab-add-projects");
+        assert!(!dialog_open(&mut cx));
     }
 }

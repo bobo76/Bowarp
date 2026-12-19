@@ -394,3 +394,6 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   are kept per URL, so going back to an earlier URL shows its earlier result. A test replaced
   by a newer one (a token saved during a test) still waits for its request to end in the
   background, up to its 15 s timeout, without showing it.
+- GitLab project picker: it lists the first 50 projects a search finds (most recently active
+  first) with no "more" row: type to narrow. A pasted URL must be of the GitLab URL set (the
+  token is that server's). A subscribed project's path is refreshed only when a search lists it.

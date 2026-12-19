@@ -68,22 +68,29 @@ pub enum TestResult {
 
 /// The account the answer to [`USER_PATH`] names, or the result it means instead.
 pub fn user_answer(outcome: HttpOutcome) -> Result<Account, TestResult> {
-    let (status, body, location) = match outcome {
+    match outcome {
         HttpOutcome::Answer {
-            status,
-            body,
-            location,
-        } => (status, body, location),
-        HttpOutcome::TimedOut => return Err(TestResult::NoAnswer),
-        HttpOutcome::Failed(error) => return Err(TestResult::Unreachable(error)),
+            status: 200, body, ..
+        } => parse_user(&body).ok_or(TestResult::NotGitLab),
+        other => Err(problem(other)),
+    }
+}
+
+/// What an outcome other than a 200 answer means, in any request to the instance.
+pub fn problem(outcome: HttpOutcome) -> TestResult {
+    let (status, location) = match outcome {
+        HttpOutcome::Answer {
+            status, location, ..
+        } => (status, location),
+        HttpOutcome::TimedOut => return TestResult::NoAnswer,
+        HttpOutcome::Failed(error) => return TestResult::Unreachable(error),
     };
     match status {
-        200 => parse_user(&body).ok_or(TestResult::NotGitLab),
-        300..=399 => Err(location.map_or(TestResult::ServerError(status), TestResult::Redirected)),
-        401 => Err(TestResult::Rejected),
-        403 => Err(TestResult::MissingScope),
-        404 => Err(TestResult::NotGitLab),
-        _ => Err(TestResult::ServerError(status)),
+        300..=399 => location.map_or(TestResult::ServerError(status), TestResult::Redirected),
+        401 => TestResult::Rejected,
+        403 => TestResult::MissingScope,
+        404 => TestResult::NotGitLab,
+        _ => TestResult::ServerError(status),
     }
 }
 
@@ -194,7 +201,8 @@ fn result_tone(result: &TestResult) -> Tone {
     }
 }
 
-fn result_text(result: &TestResult, url: &str) -> String {
+/// The Connection row's text for `result`, without the http:// warning.
+pub(super) fn result_text(result: &TestResult, url: &str) -> String {
     match result {
         TestResult::NotTested => "Not tested".to_owned(),
         TestResult::Testing => "Testing…".to_owned(),

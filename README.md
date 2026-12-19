@@ -753,10 +753,20 @@ page** switch (Settings → Merge Requests) turns the page off.
 
 Until it is connected (no GitLab URL, no token stored for it, or a credential store that can't
 be read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on
-the Merge Requests page. Connected, it says no project is subscribed; its **Subscribe to
-projects** button stays disabled until projects can be subscribed. The page makes no network
-call; the stored token is read once per run, the first time the page or the Merge Requests
-settings page shows.
+the Merge Requests page. Connected with no project subscribed, it says so with **Subscribe to
+projects** (also Enter), which opens the project picker. Once projects are subscribed, a header
+with a **Projects** button (also P) opens the same picker, and the page says how many projects
+are subscribed: merge requests aren't listed yet. The page itself makes no network call; the
+stored token is read once per run, the first time the page or the Merge Requests settings page
+shows.
+
+The project picker lists the GitLab projects you are a member of, most recently active first
+(the first 50; typing narrows them). Typing searches GitLab (project and group names) after a
+short pause; a pasted
+project path (`group/subgroup/project`) or URL of this server (a page of the project, or its
+`git@` remote) is looked up directly, so a project you aren't a member of can be subscribed
+too. Subscribed projects are checked; Enter or a click subscribes to the selected one or
+unsubscribes from it, and the picker stays open. Esc closes it, the keyboard back where it was.
 
 ## Settings
 
@@ -973,6 +983,14 @@ tests the stored one. TLS is checked against the system's certificates (company 
 included), `HTTPS_PROXY`/`NO_PROXY` are honored (else Windows' manual proxy setting), and
 an `http://` URL is warned about: the token travels unencrypted. Results last for the run,
 also when leaving Settings; changing the token resets them.
+
+**Subscribed projects** lists the projects subscribed on the current GitLab URL
+(`gitlab_subscriptions` in `settings.json`, per server URL, each project by id and path), each
+with a × that unsubscribes at once; **Add projects…** opens the project picker (see
+[Merge Requests page](#merge-requests-page)), and needs the GitLab URL. A project renamed or
+moved on GitLab keeps its subscription and shows its new path once a search lists it. With the
+Merge Requests page switch off, the rows and the button are disabled and the subscriptions
+kept.
 
 ### Remote hosts
 
