@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+## 0.4.18
+
 - Merge Requests: "Check out the merge request's branch first" (Settings → Merge Requests →
   Agent prompts, off by default) fetches and switches to the merge request's branch in the
   project's folder before its agent starts; refused with the reason, and no tab opened, when the
