@@ -412,6 +412,11 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   Refresh or changing the settings at the very moment a check is saving drops its alerts. If
   `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with
   a log warning, until it can; a missing or broken file counts as nothing seen.
+- Merge request count: it shows only after the first check of each run, and a merge request
+  opened in another instance leaves this one's count at the next check. Your own new merge
+  requests never count until someone else comments. Merge requests first seen by a version
+  without the count count as opened. A comment counts once the merge request's comments are
+  read (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
   Approvals are not read, so an approved merge request with no comment still waits for review.

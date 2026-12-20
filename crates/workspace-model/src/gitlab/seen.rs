@@ -5,6 +5,7 @@
 //! never the local clock). [`SeenState::check`] turns a good poll into alerts and moves the
 //! marks. [`SeenFile`] reads the file again before each change and writes it back
 //! (read-modify-write: a write racing another instance may lose an entry, accepted).
+//! [`SeenState::is_new`] says which merge requests have something new ("Count").
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,7 +15,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use super::merge_requests::{MergeRequest, Polled};
-use super::review_state::{Activity, Key, Note};
+use super::review_state::{Activity, Key, Note, NoteTimes};
 use crate::window_state::write_atomic;
 
 #[cfg(test)]
@@ -50,6 +51,10 @@ pub struct Seen {
     /// Everything up to this time was read by the user.
     #[serde(default)]
     pub read: i64,
+    /// Someone else's merge request that appeared after its project's baseline and that the
+    /// user hasn't opened yet.
+    #[serde(default)]
+    pub unopened: bool,
 }
 
 /// One merge request's news, as one toast says it.
@@ -86,6 +91,14 @@ impl Alert {
     }
 }
 
+/// The count's tooltip words: how many merge requests have something new.
+pub fn new_count_text(count: usize) -> String {
+    match count {
+        1 => "1 merge request with something new".to_owned(),
+        _ => format!("{count} merge requests with something new"),
+    }
+}
+
 /// The one toast standing for more than [`MAX_TOASTS`] merge requests' alerts.
 pub fn summary_text(count: usize) -> String {
     format!("{count} merge requests have news")
@@ -109,20 +122,49 @@ impl SeenState {
     }
 
     /// The user opened merge request `key` of instance `url`, last updated at `time`:
-    /// everything until then is read. Whether the mark moved.
+    /// it is opened and everything until then is read. Whether anything changed.
     pub fn mark_read(&mut self, url: &str, (project_id, iid): Key, time: i64) -> bool {
-        let seen = self
+        let Some(seen) = self
             .instances
             .get_mut(url)
             .and_then(|instance| instance.projects.get_mut(&project_id))
-            .and_then(|requests| requests.get_mut(&iid));
-        match seen {
-            Some(seen) if time > seen.read => {
-                seen.read = time;
-                true
-            }
-            _ => false,
-        }
+            .and_then(|requests| requests.get_mut(&iid))
+        else {
+            return false;
+        };
+        let before = *seen;
+        seen.read = seen.read.max(time);
+        seen.unopened = false;
+        *seen != before
+    }
+
+    /// Whether merge request `request` of instance `url` has something new, its newest
+    /// notes being `notes` (none until its activity was read): someone else's that the user
+    /// hasn't opened yet, or a note by someone else since the user read it (a note by the user
+    /// reads everything before it and opens it). Nothing is new before its project's baseline.
+    pub fn is_new(&self, url: &str, request: &MergeRequest, notes: Option<NoteTimes>) -> bool {
+        let Some(seen) = self.seen(url, (request.project_id, request.iid)) else {
+            return false;
+        };
+        let Some(notes) = notes else {
+            return seen.unopened;
+        };
+        let read = seen.read.max(notes.own);
+        (seen.unopened && notes.own == 0) || notes.others > read
+    }
+
+    /// How many of `requests` (the listed ones) have something new ([`Self::is_new`]);
+    /// `notes` gives a merge request's newest notes.
+    pub fn new_count<'a>(
+        &self,
+        url: &str,
+        requests: impl IntoIterator<Item = &'a MergeRequest>,
+        notes: impl Fn(Key) -> Option<NoteTimes>,
+    ) -> usize {
+        requests
+            .into_iter()
+            .filter(|request| self.is_new(url, request, notes((request.project_id, request.iid))))
+            .count()
     }
 
     /// What is known of merge request `key` of instance `url`.
@@ -183,6 +225,7 @@ impl<'a> PollCheck<'a> {
                 draft: request.draft,
                 alerted: now,
                 read: now,
+                unopened: false,
             }
         };
         list.iter()
@@ -214,6 +257,7 @@ impl<'a> PollCheck<'a> {
             draft: request.draft,
             alerted: request.created,
             read: request.created,
+            unopened: request.author_id != self.user_id,
         });
         let kind = if request.author_id == self.user_id {
             self.comments(request, &mut seen)
@@ -288,30 +332,43 @@ fn alert(request: &MergeRequest, kind: AlertKind) -> Alert {
 /// Blocking: call it off the UI thread.
 pub struct SeenFile {
     path: PathBuf,
-    lock: Mutex<()>,
+    /// One change at a time; how many changes started (the next [`Snapshot::version`]).
+    lock: Mutex<u64>,
+}
+
+/// What the file held after one change, numbered in the order this instance's changes ran:
+/// a higher version is newer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub version: u64,
+    pub state: SeenState,
+}
+
+/// One change of the file: its result, the state it left (none when the file could not be
+/// read) and a failed write's error.
+#[derive(Debug)]
+pub struct Changed<T> {
+    pub result: T,
+    pub snapshot: Option<Snapshot>,
+    pub written: io::Result<()>,
 }
 
 impl SeenFile {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            lock: Mutex::new(()),
+            lock: Mutex::new(0),
         }
     }
 
-    /// [`SeenState::check`] on the file; the alerts, and a failed write's error.
-    pub fn check(
-        &self,
-        url: &str,
-        polled: &Polled,
-        subscribed: &[u64],
-    ) -> (Vec<Alert>, io::Result<()>) {
+    /// [`SeenState::check`] on the file; its result is the alerts.
+    pub fn check(&self, url: &str, polled: &Polled, subscribed: &[u64]) -> Changed<Vec<Alert>> {
         self.change(|state| state.check(url, polled, subscribed))
     }
 
     /// [`SeenState::mark_read`] on the file.
-    pub fn mark_read(&self, url: &str, key: Key, time: i64) -> io::Result<()> {
-        self.change(|state| state.mark_read(url, key, time)).1
+    pub fn mark_read(&self, url: &str, key: Key, time: i64) -> Changed<bool> {
+        self.change(|state| state.mark_read(url, key, time))
     }
 
     /// What the file holds now: nothing seen when it is missing or not valid JSON, an error
@@ -329,26 +386,51 @@ impl SeenFile {
     }
 
     /// Apply `change` to what the file holds and write it back when it changed. When the
-    /// file cannot be read, `change` is skipped: the default result and the error.
-    fn change<T: Default>(&self, change: impl FnOnce(&mut SeenState) -> T) -> (T, io::Result<()>) {
-        let _one_at_a_time = self
+    /// file cannot be read, `change` is skipped: the default result, no snapshot, the error.
+    fn change<T: Default>(&self, change: impl FnOnce(&mut SeenState) -> T) -> Changed<T> {
+        let mut changes = self
             .lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        *changes += 1;
         let before = match self.load() {
             Ok(before) => before,
-            Err(error) => return (T::default(), Err(error)),
+            Err(error) => return Changed::failed(error),
         };
         let mut state = before.clone();
         let result = change(&mut state);
-        if state == before {
-            return (result, Ok(()));
+        let written = self.save_changed(&before, &state);
+        let snapshot = Snapshot {
+            version: *changes,
+            state,
+        };
+        Changed {
+            result,
+            snapshot: Some(snapshot),
+            written,
         }
-        (result, self.save(&state))
+    }
+
+    /// Write `state` back unless it is still `before`.
+    fn save_changed(&self, before: &SeenState, state: &SeenState) -> io::Result<()> {
+        if state == before {
+            return Ok(());
+        }
+        self.save(state)
     }
 
     fn save(&self, state: &SeenState) -> io::Result<()> {
         let text = serde_json::to_string_pretty(state).map_err(io::Error::other)?;
         write_atomic(&self.path, &text)
+    }
+}
+
+impl<T: Default> Changed<T> {
+    fn failed(error: io::Error) -> Self {
+        Self {
+            result: T::default(),
+            snapshot: None,
+            written: Err(error),
+        }
     }
 }

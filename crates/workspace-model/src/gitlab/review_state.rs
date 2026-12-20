@@ -158,6 +158,32 @@ impl Thread {
     }
 }
 
+/// The newest notes on a merge request for one user: theirs and anyone else's (0: none), what
+/// [`crate::gitlab::seen::SeenState::is_new`] reads of its activity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoteTimes {
+    pub own: i64,
+    pub others: i64,
+}
+
+impl NoteTimes {
+    /// The newest notes of `activity` by `user_id` and by anyone else.
+    pub fn of(activity: &Activity, user_id: u64) -> Self {
+        let newest = |by_user: bool| {
+            activity
+                .notes()
+                .filter(|note| (note.author_id == user_id) == by_user)
+                .map(|note| note.created)
+                .max()
+                .unwrap_or(0)
+        };
+        Self {
+            own: newest(true),
+            others: newest(false),
+        }
+    }
+}
+
 /// What a merge request's state is read from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
@@ -356,6 +382,8 @@ fn page_answer<T: DeserializeOwned>(outcome: HttpOutcome, url: &str) -> Result<P
 struct Entry {
     updated_at: Option<String>,
     state: ReviewState,
+    /// Its newest notes as last read (none until read).
+    notes: Option<NoteTimes>,
 }
 
 /// The review states the last polls read, for one user.
@@ -387,6 +415,11 @@ impl ReviewStates {
             .map_or(ReviewState::Unknown, |entry| entry.state)
     }
 
+    /// The newest notes of merge request `key` as last read; a failed read keeps them.
+    pub fn note_times(&self, key: Key) -> Option<NoteTimes> {
+        self.entries.get(&key).and_then(|entry| entry.notes)
+    }
+
     /// Take the activities a poll read for `user_id`; `request` finds a merge request by key.
     /// A failed read keeps the last state; a 429 is returned (that merge request is read
     /// again at the next poll).
@@ -416,20 +449,19 @@ impl ReviewStates {
         let entry = Entry {
             updated_at: Some(request.updated_at.clone()),
             state: review_state(request, activity, user_id),
+            notes: Some(NoteTimes::of(activity, user_id)),
         };
         self.entries
             .insert((request.project_id, request.iid), entry);
     }
 
     fn failed(&mut self, key: Key) {
-        let state = self.state(key);
-        self.entries.insert(
-            key,
-            Entry {
-                updated_at: None,
-                state,
-            },
-        );
+        let entry = Entry {
+            updated_at: None,
+            state: self.state(key),
+            notes: self.note_times(key),
+        };
+        self.entries.insert(key, entry);
     }
 
     /// Drop the states of merge requests no longer listed.

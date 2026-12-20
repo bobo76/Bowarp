@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: the page's sidebar row and the title bar button count the merge requests with
+  something new (one you haven't opened yet, or a comment by someone else since you last looked);
+  opening a merge request takes it off the count.
+
 - Merge Requests: an in-app notification when someone else opens a merge request in a
   subscribed project or moves one out of Draft, and when someone comments on yours; click it to
   see it on the Merge Requests page. Follows the In-app notifications switch; none while the

@@ -566,6 +566,83 @@ fn polls_raise_alerts_against_the_seen_file(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn count(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| new_count(cx))
+}
+
+#[gpui::test]
+fn the_new_count_follows_polls_and_merge_requests_opened(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("count");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    start_polling(cx);
+    assert_eq!(count(cx), 0, "nothing is new at first sight");
+
+    let requests = [1, 2].map(|iid| merge_request(iid, 2, false));
+    let with_mine = [requests.as_slice(), &[merge_request(3, 1, false)]].concat();
+    server.reply(&path(3), list(&with_mine));
+    reply_review(&server, 3, BOB_COMMENT);
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(
+        count(cx),
+        2,
+        "Bob's new merge request, Bob's comment on the user's"
+    );
+
+    let [notes, _] = review_paths(3);
+    server.reply(&notes, status(500));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(count(cx), 2, "a failed read keeps the notes last read");
+
+    let day = |day: u32| merge_requests::seconds(&format!("2026-12-0{day}T10:00:00Z"));
+    cx.update(|cx| mark_read((3, 2), day(2), cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 1, "opened");
+    cx.update(|cx| mark_read((3, 3), day(5), cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 0, "read up to the comment");
+    reply_review(&server, 3, BOB_COMMENT);
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(count(cx), 0, "the next poll agrees");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn kept_version(cx: &mut TestAppContext) -> Option<u64> {
+    cx.update(|cx| {
+        let poller = cx.global::<MergeRequestPoller>();
+        poller.seen_state.as_ref().map(|kept| kept.version)
+    })
+}
+
+#[gpui::test]
+fn a_mark_that_leaves_the_count_is_still_kept(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("mark-kept");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    start_polling(cx);
+    let before = kept_version(cx);
+    let day = merge_requests::seconds("2026-12-09T10:00:00Z");
+    cx.update(|cx| mark_read((3, 1), day, cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 0);
+    assert!(kept_version(cx) > before, "the newer state is kept");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_older_snapshot_never_replaces_a_newer_one() {
+    let mut poller = MergeRequestPoller::default();
+    let snapshot = |version| Snapshot {
+        version,
+        state: SeenState::default(),
+    };
+    poller.take_seen(Some(snapshot(2)));
+    poller.take_seen(Some(snapshot(1)));
+    assert_eq!(poller.seen_state.map(|kept| kept.version), Some(2));
+}
+
 #[gpui::test]
 fn without_a_seen_file_nothing_alerts(cx: &mut TestAppContext) {
     let server = setup(cx, &[3]);

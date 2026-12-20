@@ -1,13 +1,14 @@
 //! The Merge Requests page's place in the workspace: shown in place of the selected tab like
 //! the Git and settings pages (the three take turns), with its row in the sidebar while open,
-//! and the toasts of the merge request alerts (docs/ux-decisions.md "Merge Requests page").
+//! the toasts of the merge request alerts, and the count of merge requests with something new
+//! on the row and the title-bar button (docs/ux-decisions.md "Merge Requests page").
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
 use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, IntoElement,
-    Subscription, Window,
+    ParentElement, SharedString, Subscription, Window, prelude::FluentBuilder,
 };
 use workspace_model::ToastKind;
 use workspace_model::gitlab::review_state::Key;
@@ -22,6 +23,8 @@ use crate::settings_page::SettingsStart;
 use crate::{shortcuts, sidebar};
 
 const TITLE: &str = "Merge Requests";
+/// The title-bar button's element id.
+const BUTTON_ID: &str = "open-merge-requests";
 
 #[derive(Default)]
 pub(super) struct MergeRequestsPane {
@@ -39,8 +42,10 @@ pub(super) struct MergeRequestsPane {
     _switch: Option<Subscription>,
     /// [`merge_request_poller::alerts`]'s poll count last toasted (or held back).
     alerts_seen: u64,
-    /// Follows the poller for new alerts (`show_merge_request_alerts`).
+    /// Follows the poller for new alerts and the count (`follow_merge_request_poller`).
     _alerts: Option<Subscription>,
+    /// [`merge_request_poller::new_count`] as last drawn.
+    new_count: usize,
 }
 
 /// Keys the alert toasts: one per merge request, one summary.
@@ -54,13 +59,14 @@ impl MergeRequestsPane {
         );
         let alerts = cx.observe_global_in::<MergeRequestPoller>(
             window,
-            WorkspaceView::show_merge_request_alerts,
+            WorkspaceView::follow_merge_request_poller,
         );
         Self {
             enabled: settings_file::merge_requests_page(cx),
             _switch: Some(switch),
             alerts_seen: merge_request_poller::alerts(cx).0,
             _alerts: Some(alerts),
+            new_count: merge_request_poller::new_count(cx),
             ..Self::default()
         }
     }
@@ -194,14 +200,20 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The poller changed: toast its new alerts, one per merge request or one summary for more
-    /// than [`seen::MAX_TOASTS`]; none while the page shows or in-app notifications are off
-    /// (held back for good).
-    pub(super) fn show_merge_request_alerts(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The poller changed: toast its new alerts, redraw a changed count.
+    fn follow_merge_request_poller(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_merge_request_alerts(window, cx);
+        let count = merge_request_poller::new_count(cx);
+        if count != self.merge_requests.new_count {
+            self.merge_requests.new_count = count;
+            cx.notify();
+        }
+    }
+
+    /// Toast the poller's new alerts, one per merge request or one summary for more than
+    /// [`seen::MAX_TOASTS`]; none while the page shows or in-app notifications are off (held
+    /// back for good).
+    fn show_merge_request_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (polls, alerts) = merge_request_poller::alerts(cx);
         if polls == self.merge_requests.alerts_seen {
             return;
@@ -268,20 +280,31 @@ impl WorkspaceView {
         page.update(cx, |page, cx| page.reveal(key, cx));
     }
 
+    /// The title-bar button, with the count of merge requests with something new after the
+    /// icon.
     pub(super) fn merge_requests_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        Button::new("open-merge-requests")
+        let count = self.merge_requests.new_count;
+        Button::new(BUTTON_ID)
             .icon(Icon::empty().path(PULL_REQUEST_ICON))
             .ghost()
             .small()
             .selected(self.merge_requests.shown)
-            .tooltip(shortcuts::with_shortcut(
-                TITLE,
-                &ToggleMergeRequestsPage,
-                cx,
-            ))
+            .tooltip(self.merge_requests_tooltip(cx))
+            .when(count > 0, |button| {
+                button.child(sidebar::new_count_chip(BUTTON_ID, count, cx))
+            })
             .on_click(cx.listener(|workspace, _, window, cx| {
                 workspace.toggle_merge_requests(window, cx);
             }))
+    }
+
+    /// The button's name and key, then the count in words.
+    fn merge_requests_tooltip(&self, cx: &App) -> SharedString {
+        let name = shortcuts::with_shortcut(TITLE, &ToggleMergeRequestsPage, cx);
+        match self.merge_requests.new_count {
+            0 => name,
+            count => format!("{name} · {}", seen::new_count_text(count)).into(),
+        }
     }
 
     /// The sidebar's Merge Requests row, while it is open. `list_focused`: the tab list has
@@ -302,6 +325,7 @@ impl WorkspaceView {
                 icon: Icon::empty().path(PULL_REQUEST_ICON),
                 selected: self.merge_requests.shown,
                 focused: list_focused && self.merge_requests.shown,
+                count: self.merge_requests.new_count,
             },
             cx.listener(|workspace, _, window, cx| workspace.open_merge_requests(window, cx)),
             cx.listener(|workspace, _, window, cx| {

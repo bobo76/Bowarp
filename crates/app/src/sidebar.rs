@@ -1225,6 +1225,8 @@ pub struct PageRow {
     pub icon: Icon,
     pub selected: bool,
     pub focused: bool,
+    /// Items with something new, as a chip at the right (none at 0).
+    pub count: usize,
 }
 
 /// The Settings row under the tabs.
@@ -1242,6 +1244,7 @@ pub fn settings_row(
         icon: Icon::new(IconName::Settings),
         selected,
         focused,
+        count: 0,
     };
     page_row(row, on_select, on_close, cx)
 }
@@ -1259,6 +1262,7 @@ pub fn page_row(
         icon,
         selected,
         focused,
+        count,
     } = row;
     let theme = cx.theme();
     let (background, foreground, hovered) = row_colors(selected, cx);
@@ -1310,6 +1314,7 @@ pub fn page_row(
                 .text_sm()
                 .child(label),
         )
+        .when(count > 0, |row| row.child(new_count_chip(id, count, cx)))
         .child(
             div()
                 .when(!selected, |buttons| {
@@ -1467,6 +1472,15 @@ fn row_colors(selected: bool, cx: &App) -> (Hsla, Hsla, Hsla) {
         theme.sidebar_foreground,
         hover_background(cx),
     )
+}
+
+/// A count of things with something new on element `id`, drawn like a group's
+/// Ready-for-review chip; its debug selector is `<id>-count`.
+pub fn new_count_chip(id: &'static str, count: usize, cx: &App) -> impl IntoElement {
+    div()
+        .flex_none()
+        .debug_selector(move || format!("{id}-count"))
+        .child(summary_chip(TabStatus::ReadyForReview, count, cx))
 }
 
 fn summary_chip(status: TabStatus, count: usize, cx: &App) -> impl IntoElement {

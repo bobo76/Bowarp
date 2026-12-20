@@ -27,6 +27,17 @@ not what was already tested. Remove an entry once checked; a failed check become
   existing merge requests. `merge_requests.json` in the config folder holds the marks and loses
   merged or closed ones.
 
+- Merge request count (Windows and Linux against a real GitLab with a second account; tests
+  used canned answers and an injected count): restart with projects subscribed: no chip. The
+  other account opens a merge request: after one check the title bar button shows a green check
+  and "1" after its icon, its tooltip ends "1 merge request with something new", and the
+  Merge Requests row shows the same chip at its right, selected and unselected, hovered (the ×
+  appears next to it), with the tab list focused (focus ring), and with a long label in a
+  narrow sidebar. A comment by the other account on one of yours makes "2" (more comments on
+  it don't). Showing the page changes nothing; clicking or Enter on a row drops it by one at
+  once; at zero both chips go. In-app notifications off: the count still shows; the window
+  title has no "(N)" for it. Light, Sepia and Dark themes: the chip reads on the button.
+
 - Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
   with projects subscribed, the page shows "Loading merge requests…", then Mine and To review
   with their counts, your Drafts with a Draft chip and others' Drafts counted; rows read the

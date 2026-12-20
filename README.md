@@ -803,6 +803,15 @@ seen for the first time (first start, newly subscribed, another GitLab URL) is r
 alerts, and what changed while the app was closed or offline alerts at the next check. Writing
 a comment yourself marks everything before it read.
 
+The Merge Requests row (while it is open) and the title bar button show how many listed merge
+requests have something new, as a green check and a number (the button's tooltip says it in
+words): someone else's merge request you haven't opened since it appeared, or one with a comment
+or reply by someone else since you last opened it, yours and others' alike. It counts each merge
+request once, whatever the number of comments, and isn't hidden by In-app notifications nor
+added to the window title. Opening a merge request (click, Enter or Open in browser) or writing
+a comment on it takes it out of the count; just showing the page doesn't. Nothing counts at a
+project's first sight, and no chip shows at zero.
+
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a
 short pause; a pasted
