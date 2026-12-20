@@ -475,9 +475,15 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   the drawn order and headers are not selectable. Click or Enter opens it in the browser;
   right-click offers Open in browser and Copy link. [UX agent] The project header is a muted
   sub-header (path, then count) quieter than the section header: not selectable, clickable or
-  collapsible. [pipeline]
+  collapsible. [pipeline] A merge request with something new (the Count's rule) has a green
+  dot, the sidebar's status dot in the Ready-for-review color, centered in the row's left
+  padding on the title line (the text doesn't move); its project header shows the same dot
+  after its count, the section headers none. "Mark as read" joins the right-click menu after
+  Copy link only on a row with the dot: it marks it read like opening it, without the browser.
+  [pipeline]
 - **Keys on the page** (plain letters, like Git's S / U / B): Up/Down/Home/End/PageUp/PageDown
-  move through both sections, Enter opens, R refreshes, P opens the project picker; Tab walks
+  move through both sections, Enter opens, R refreshes, P opens the project picker, M marks the
+  selected row read without opening it (nothing when it isn't new) [pipeline]; Tab walks
   header buttons and the list. [UX agent]
 - **States come from GitLab's timestamps only** (never the local clock), computed by a pure
   workspace-model function from the merge request, its discussions (system notes ignored)

@@ -2,8 +2,12 @@
 //! the banner of a failed refresh. In each section the merge requests are grouped under a muted
 //! header per project (its path and count), not selectable. Each row reads the merge request's
 //! title (a Draft chip in Mine) and its review state's chip at the right, over its !iid, author
-//! (To review only) and the age since its last update, recomputed on each render.
+//! (To review only) and the age since its last update, recomputed on each render. A merge
+//! request with something new has a green dot in the row's left padding, and its project header
+//! one after its count, until it is opened or marked read.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::button::Button;
@@ -13,10 +17,10 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
-use workspace_model::gitlab::review_state::{ReviewState, StateIcon};
+use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
 
 use super::MergeRequestsPage;
 use crate::assets::{CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
@@ -29,6 +33,8 @@ const NO_MINE: &str = "No open merge request of yours";
 const NOTHING_TO_REVIEW: &str = "Nothing to review";
 /// The accented chip's background: its color, faint.
 const CHIP_TINT: f32 = 0.15;
+/// The new dot's left edge from the title's: centered in the row's 16 px left padding.
+const NEW_DOT_INSET: f32 = -11.5;
 
 /// Where the merge request at `index` (in list order) is among the list's children: Mine's
 /// header, its project headers and rows (or its empty line), then the same for To review.
@@ -79,6 +85,8 @@ impl Section {
 struct RowContext {
     now: i64,
     selected: Option<usize>,
+    /// The merge requests with something new.
+    new_keys: Arc<BTreeSet<Key>>,
 }
 
 impl MergeRequestsPage {
@@ -88,6 +96,7 @@ impl MergeRequestsPage {
         let rows = RowContext {
             now: now(),
             selected: self.selected.and_then(|key| sections.position(key)),
+            new_keys: view.new_keys.clone(),
         };
         let mut list = div()
             .id("merge-requests-list")
@@ -136,10 +145,14 @@ impl MergeRequestsPage {
         let mut list = list;
         let mut start = offset;
         for group in merge_requests::project_groups(requests) {
+            let has_new = group
+                .iter()
+                .any(|request| rows.new_keys.contains(&(request.project_id, request.iid)));
             list = list.child(project_header(
                 start,
                 &group[0].project_path,
                 group.len(),
+                has_new,
                 cx,
             ));
             list = list.children(group.iter().enumerate().map(|(index, request)| {
@@ -160,6 +173,7 @@ impl MergeRequestsPage {
     ) -> AnyElement {
         let selected = rows.selected == Some(index);
         let key = (request.project_id, request.iid);
+        let is_new = rows.new_keys.contains(&key);
         let url: SharedString = request.web_url.clone().into();
         let menu_url = url.clone();
         let updated = request.updated;
@@ -185,9 +199,12 @@ impl MergeRequestsPage {
                 page.select(key, cx);
                 super::open_request(&url, key, updated, cx);
             }))
-            .child(title_line(index, request, section, cx))
+            .child(
+                title_line(index, request, section, cx)
+                    .children(is_new.then(|| new_dot(index, cx))),
+            )
             .child(detail_line(index, request, section, rows.now, cx))
-            .context_menu(move |menu, _, _| request_menu(menu, &menu_url, key, updated))
+            .context_menu(move |menu, _, _| request_menu(menu, &menu_url, key, updated, is_new))
             .into_any_element()
     }
 
@@ -199,9 +216,18 @@ impl MergeRequestsPage {
     }
 }
 
-/// Right-click on a row: Open in browser (marking it read), Copy link.
-fn request_menu(menu: PopupMenu, url: &SharedString, key: (u64, u64), updated: i64) -> PopupMenu {
+/// Right-click on a row: Open in browser (marking it read), Copy link, and Mark as read when it
+/// has something new.
+fn request_menu(
+    menu: PopupMenu,
+    url: &SharedString,
+    key: Key,
+    updated: i64,
+    is_new: bool,
+) -> PopupMenu {
     let (opened, copied) = (url.clone(), url.clone());
+    let mark_read = PopupMenuItem::new("Mark as read")
+        .on_click(move |_, _, cx| merge_request_poller::mark_read(key, updated, cx));
     menu.item(
         PopupMenuItem::new("Open in browser")
             .on_click(move |_, _, cx| super::open_request(&opened, key, updated, cx)),
@@ -209,6 +235,20 @@ fn request_menu(menu: PopupMenu, url: &SharedString, key: (u64, u64), updated: i
     .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
     }))
+    .when(is_new, |menu| menu.item(mark_read))
+}
+
+/// The dot of a row with something new, in the row's left padding, centered on the title line.
+fn new_dot(index: usize, cx: &App) -> Div {
+    div()
+        .debug_selector(move || format!("merge-request-new-{index}"))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(NEW_DOT_INSET))
+        .flex()
+        .items_center()
+        .child(sidebar::new_dot(cx))
 }
 
 /// The title, cut with an ellipsis, then in Mine a Draft's chip, and the review state's chip.
@@ -226,6 +266,7 @@ fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) 
             .child("Draft")
     });
     div()
+        .relative()
         .flex()
         .items_center()
         .gap_2()
@@ -325,8 +366,15 @@ fn section_header(title: &'static str, count: usize, cx: &App) -> Div {
 }
 
 /// A project's header in a section, above its first row (`first`, in list order): its path,
-/// then its count, quieter than the section header.
-fn project_header(first: usize, path: &str, count: usize, cx: &App) -> Div {
+/// then its count, quieter than the section header, and a dot when one of its rows has one.
+fn project_header(first: usize, path: &str, count: usize, has_new: bool, cx: &App) -> Div {
+    let dot = has_new.then(|| {
+        div()
+            .debug_selector(move || format!("merge-request-group-new-{first}"))
+            .flex()
+            .items_center()
+            .child(sidebar::new_dot(cx))
+    });
     div()
         .debug_selector(move || format!("merge-request-group-{first}"))
         .flex()
@@ -338,6 +386,7 @@ fn project_header(first: usize, path: &str, count: usize, cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
         .child(div().min_w_0().truncate().child(path.to_owned()))
         .child(div().flex_none().child(count.to_string()))
+        .children(dot)
 }
 
 fn muted_line(text: impl Into<SharedString>, cx: &App) -> Div {

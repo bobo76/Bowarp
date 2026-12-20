@@ -131,7 +131,8 @@ impl MergeRequestsPage {
     }
 
     /// Enter presses the message's button; P opens the project picker once connected; with
-    /// projects subscribed, R refreshes and the list takes the other keys.
+    /// projects subscribed, R refreshes, M marks the selection read and the list takes the
+    /// other keys.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if !self.focus.is_focused(window) || keystroke.modifiers.modified() {
@@ -153,6 +154,10 @@ impl MergeRequestsPage {
             }
             "r" if matches!(state, PageState::Subscribed(_)) => {
                 merge_request_poller::refresh(cx);
+                true
+            }
+            "m" if matches!(state, PageState::Subscribed(_)) => {
+                self.mark_selected_read(cx);
                 true
             }
             key if matches!(state, PageState::Subscribed(_)) => self.list_key(key, cx),
@@ -190,6 +195,19 @@ impl MergeRequestsPage {
         self.scroll
             .scroll_to_item(list::child_index(next, &sections));
         cx.notify();
+    }
+
+    /// Mark the selected merge request read without opening it; nothing unless it is new.
+    fn mark_selected_read(&self, cx: &mut App) {
+        let view = merge_request_poller::view(cx);
+        let Some(index) = self.selected.and_then(|key| view.sections.position(key)) else {
+            return;
+        };
+        let request = view.sections.get(index).expect("found");
+        let key = (request.project_id, request.iid);
+        if view.new_keys.contains(&key) {
+            merge_request_poller::mark_read(key, request.updated, cx);
+        }
     }
 
     /// Open the selected merge request in the browser; whether one is selected.

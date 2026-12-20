@@ -1474,6 +1474,16 @@ fn row_colors(selected: bool, cx: &App) -> (Hsla, Hsla, Hsla) {
     )
 }
 
+/// The dot of something new (a merge request's row): the Ready-for-review color, the size of
+/// the status dots.
+pub fn new_dot(cx: &App) -> Div {
+    div()
+        .flex_none()
+        .size(px(STATUS_DOT_SIZE))
+        .rounded_full()
+        .bg(TabStatus::ReadyForReview.color(cx))
+}
+
 /// A count of things with something new on element `id`, drawn like a group's
 /// Ready-for-review chip; its debug selector is `<id>-count`.
 pub fn new_count_chip(id: &'static str, count: usize, cx: &App) -> impl IntoElement {

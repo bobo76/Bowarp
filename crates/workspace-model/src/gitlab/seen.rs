@@ -5,9 +5,9 @@
 //! never the local clock). [`SeenState::check`] turns a good poll into alerts and moves the
 //! marks. [`SeenFile`] reads the file again before each change and writes it back
 //! (read-modify-write: a write racing another instance may lose an entry, accepted).
-//! [`SeenState::is_new`] says which merge requests have something new ("Count").
+//! [`SeenState::is_new`] says which merge requests have something new ("Count", the rows' dot).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::{fs, io};
@@ -153,18 +153,20 @@ impl SeenState {
         (seen.unopened && notes.own == 0) || notes.others > read
     }
 
-    /// How many of `requests` (the listed ones) have something new ([`Self::is_new`]);
-    /// `notes` gives a merge request's newest notes.
-    pub fn new_count<'a>(
+    /// The keys of `requests` (the listed ones) that have something new ([`Self::is_new`]):
+    /// the rows' dots, and their count; `notes` gives a merge request's newest notes.
+    pub fn new_keys<'a>(
         &self,
         url: &str,
         requests: impl IntoIterator<Item = &'a MergeRequest>,
         notes: impl Fn(Key) -> Option<NoteTimes>,
-    ) -> usize {
+    ) -> BTreeSet<Key> {
         requests
             .into_iter()
-            .filter(|request| self.is_new(url, request, notes((request.project_id, request.iid))))
-            .count()
+            .map(|request| (request, (request.project_id, request.iid)))
+            .filter(|&(request, key)| self.is_new(url, request, notes(key)))
+            .map(|(_, key)| key)
+            .collect()
     }
 
     /// What is known of merge request `key` of instance `url`.

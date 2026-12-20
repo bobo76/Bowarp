@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: a green dot marks a merge request with something new (one you haven't
+  opened yet, or a comment by someone else since you last looked), and its project's header;
+  opening it, "Mark as read" in its right-click menu or M clears it.
+
 - Merge Requests: the page's sidebar row and the title bar button count the merge requests with
   something new (one you haven't opened yet, or a comment by someone else since you last looked);
   opening a merge request takes it off the count.

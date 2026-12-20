@@ -345,7 +345,7 @@ fn a_note_by_the_user_opens_a_new_merge_request() {
 }
 
 #[test]
-fn new_count_counts_the_merge_requests_with_something_new() {
+fn new_keys_are_the_merge_requests_with_something_new() {
     let mine = request(APP, 1, ADA, false);
     let mut state = known(vec![mine.clone()], Vec::new());
     let theirs = request(APP, 2, BOB, false);
@@ -353,15 +353,14 @@ fn new_count_counts_the_merge_requests_with_something_new() {
     check(&mut state, &polled(listed.clone(), Vec::new()));
     let commented = NoteTimes::of(&activity(&[(BOB, 300), (CAROL, 400)]), ADA);
     let notes = |key: Key| (key == (APP, 1)).then_some(commented);
-    assert_eq!(
-        state.new_count(URL, &listed, notes),
-        2,
-        "one each, not per note"
-    );
+    let new = |state: &SeenState| -> Vec<Key> {
+        state.new_keys(URL, &listed, notes).into_iter().collect()
+    };
+    assert_eq!(new(&state), [(APP, 1), (APP, 2)], "one each, not per note");
     state.mark_read(URL, (APP, 2), 200);
-    assert_eq!(state.new_count(URL, &listed, notes), 1);
+    assert_eq!(new(&state), [(APP, 1)]);
     state.mark_read(URL, (APP, 1), 400);
-    assert_eq!(state.new_count(URL, &listed, notes), 0);
+    assert_eq!(new(&state), Vec::<Key>::new());
     assert_eq!(new_count_text(1), "1 merge request with something new");
     assert_eq!(new_count_text(3), "3 merge requests with something new");
 }
