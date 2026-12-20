@@ -164,7 +164,8 @@ directly to model APIs.
   - reviewers commented and its author has not started (no reply to a thread, no push since
     the first review comment): its author;
   - its author started but threads are still unresolved: the reviewers who commented.
-- Let the user set the delay before the first reminder and between reminders.
+- Let the user set the delay before the first reminder and between reminders, or turn reminders
+  off.
 - Keep the GitLab URL, subscriptions, reminder delays and polling interval in the settings
   file, and the snoozes, clears and what was already seen in a plain JSON file in the config
   folder (read-modify-write, entries dropped once a merge request is merged or closed); GitLab

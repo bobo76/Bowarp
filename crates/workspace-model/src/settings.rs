@@ -21,6 +21,7 @@ use crate::file_tree::WslStart;
 use crate::git::DiffHighlight;
 use crate::gitlab::merge_requests::CheckInterval;
 use crate::gitlab::projects::Subscriptions;
+use crate::gitlab::reminders::{ReminderDelays, ReminderHours};
 use crate::keymap::KeybindingOverlay;
 use crate::pane_width::{ExplorerWidth, GitListWidth, ViewerFraction};
 use crate::remote_hosts::RemoteHosts;
@@ -171,6 +172,15 @@ pub struct Settings {
     /// Minutes between checks for open merge requests (1-60, 5 by default).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_check_minutes: CheckInterval,
+    /// Reminders about stuck merge requests (Settings → Merge Requests, Reminders).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_reminders: FeatureSwitch<true>,
+    /// "Remind after": hours a reminder's reason lasts before the first reminder (1-168, 24).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_remind_after_hours: ReminderHours,
+    /// "Remind again every": hours between reminders while the reason holds (1-168, 24).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_remind_again_hours: ReminderHours,
     /// Fields this version doesn't know, written back as they were.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -362,6 +372,15 @@ impl Settings {
                 self.extra.insert(key.into(), Value::String(value));
             }
         }
+    }
+
+    /// The reminder delays; none while reminders or the Merge Requests page are off.
+    pub fn reminder_delays(&self) -> Option<ReminderDelays> {
+        let on = self.gitlab_reminders.is_on() && self.merge_requests_page.is_on();
+        on.then_some(ReminderDelays {
+            after: self.gitlab_remind_after_hours,
+            again: self.gitlab_remind_again_hours,
+        })
     }
 
     pub fn from_json(text: &str) -> serde_json::Result<Self> {

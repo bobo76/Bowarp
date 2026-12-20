@@ -51,6 +51,7 @@ fn activity(notes: &[(u64, i64)]) -> Activity {
     Activity {
         threads,
         pushes: Vec::new(),
+        marked_ready: None,
     }
 }
 

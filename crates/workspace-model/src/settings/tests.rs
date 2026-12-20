@@ -1156,6 +1156,49 @@ fn merge_requests_page_switch_defaults_on_round_trips_and_falls_back_when_mistyp
 }
 
 #[test]
+fn reminders_default_on_after_a_day_with_no_settings_file() {
+    for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
+        assert!(settings.gitlab_reminders.is_on());
+        let delays = settings.reminder_delays().unwrap();
+        assert_eq!((delays.after.hours(), delays.again.hours()), (24, 24));
+    }
+}
+
+#[test]
+fn reminder_settings_round_trip_and_fall_back_when_mistyped() {
+    let set = Settings {
+        gitlab_reminders: FeatureSwitch::new(false),
+        gitlab_remind_after_hours: ReminderHours::new(3.0),
+        gitlab_remind_again_hours: ReminderHours::new(168.0),
+        ..Settings::default()
+    };
+    let json = set.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_reminders"], Value::Bool(false));
+    assert_eq!(value["gitlab_remind_after_hours"], Value::from(3));
+    assert_eq!(value["gitlab_remind_again_hours"], Value::from(168));
+    assert_eq!(Settings::from_json(&json).unwrap(), set);
+    let wrong = r#"{"gitlab_reminders": "no", "gitlab_remind_after_hours": "x",
+        "gitlab_remind_again_hours": 1000}"#;
+    let read = Settings::from_json(wrong).unwrap();
+    assert!(read.gitlab_reminders.is_on());
+    assert_eq!(read.gitlab_remind_after_hours.hours(), 24);
+    assert_eq!(read.gitlab_remind_again_hours.hours(), 168, "clamped");
+}
+
+#[test]
+fn reminder_delays_are_off_with_reminders_or_the_page_off() {
+    let off = |reminders: bool, page: bool| Settings {
+        gitlab_reminders: FeatureSwitch::new(reminders),
+        merge_requests_page: FeatureSwitch::new(page),
+        ..Settings::default()
+    };
+    assert!(off(false, true).reminder_delays().is_none());
+    assert!(off(true, false).reminder_delays().is_none());
+    assert!(off(true, true).reminder_delays().is_some());
+}
+
+#[test]
 fn git_page_switch_defaults_on_round_trips_and_falls_back_when_mistyped() {
     assert!(Settings::default().git_page.is_on());
     let off = Settings {

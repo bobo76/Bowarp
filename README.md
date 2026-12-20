@@ -1050,6 +1050,11 @@ Merge Requests page switch off, the rows and the button are disabled and the sub
 kept. **Check every** sets how often the subscribed projects' open merge requests are listed
 again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the switch off.
 
+**Reminders** (`gitlab_reminders`, on by default) is followed by **Remind after**
+(`gitlab_remind_after_hours`) and **Remind again every** (`gitlab_remind_again_hours`), 1 to
+168 hours (24 by default each). With the Merge Requests page switch off the Reminders switch is
+disabled, and the two sliders are disabled while either switch is off.
+
 ### Remote hosts
 
 Settings → Remote hosts lists the machines whose shells and agents can open in tabs here

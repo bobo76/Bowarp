@@ -7,6 +7,7 @@ pub mod merge_requests;
 pub mod page;
 pub mod projects;
 pub mod proxy;
+pub mod reminders;
 pub mod review_state;
 pub mod seen;
 

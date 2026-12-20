@@ -480,7 +480,9 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   padding on the title line (the text doesn't move); its project header shows the same dot
   after its count, the section headers none. "Mark as read" joins the right-click menu after
   Copy link only on a row with the dot: it marks it read like opening it, without the browser.
-  [pipeline]
+  [pipeline] A due reminder not yet seen shows an alarm-clock icon in the same spot (a shape,
+  not a second color; the dot wins when both apply), also on its project header when no row
+  there has the dot; Mark as read and M act on it too. [UX agent]
 - **Keys on the page** (plain letters, like Git's S / U / B): Up/Down/Home/End/PageUp/PageDown
   move through both sections, Enter opens, R refreshes, P opens the project picker, M marks the
   selected row read without opening it (nothing when it isn't new) [pipeline]; Tab walks
@@ -529,20 +531,45 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   list), like an agent toast selecting its tab; it doesn't count as opening it, Enter then
   does. Rejected: opening the browser from a toast (an unexpected app switch, and the page
   shows the state around it). [UX agent]
-- **Gating**: the "In-app notifications" switch gates the toasts; no toast while the page
-  shows (its rows update); alerts held back this way are not shown later. No window
+- **Gating**: the "In-app notifications" switch gates the toasts, reminders' too; no toast
+  while the page shows (its rows update); alerts held back this way are not shown later, and a
+  reminder held back counts as given (its row mark shows it). No window
   attention request: a merge request is never blocking like a waiting agent, and polls
   would flash the taskbar for hours. Each poll re-reads merge_requests.json before alerting,
   so a second instance mostly finds the alert taken; a duplicate from a race is accepted.
   [UX agent]
-- **Count**: the number of merge requests with something new (the dot's rows; reminders due
-  join later, one per merge request), not of alerts, shown as the group-summary chip (status
-  mark and number, Ready-for-review color) at the right of the sidebar row while it is open
+- **Count**: the number of merge requests with something new or a reminder not yet seen (the dot's
+  and the clock's rows, once per merge request), not of alerts, shown as the group-summary chip
+  (status mark and number, Ready-for-review color) at the right of the sidebar row while it is open
   and after the icon in the title bar button, whose tooltip says it in words. Status, so the
-  notifications switch doesn't hide it and the window title's "(N)" stays tabs only. Cleared
-  per merge request like the dot, never by just showing the page, so count and dots agree.
-  Rejected: reopening the row by itself when news arrives (it brings back a row the user
-  closed). [UX agent]
+  notifications switch doesn't hide it and the window title's "(N)" stays tabs only. Cleared per
+  merge request like the dot, never by just showing the page, so count and dots agree. Rejected:
+  reopening the row by itself when news arrives (it brings back a row the user closed). [UX agent]
+- **Reminders are toasts like alerts**, sharing their per-merge-request key, click and
+  summary rule; the text after project and !iid starts with "Reminder:" and names the reason
+  with a coarse age, fixed when shown: "no review yet, ready for 3 d"; "your turn, <name>
+  commented 2 d ago"; "<author> replied (or pushed) 1 d ago, N threads still open". In one
+  poll an alert beats a reminder for the same merge request (the reminder counts as given); a
+  summary including reminders says "N merge requests have news or reminders". Only reminders
+  of this user (the app knows no other subscriber). [UX agent]
+- **A reminder repeats while its reason holds**: due once the reason has lasted the first
+  delay, measured from GitLab's time of the event that started it (ready for review: creation
+  or the last "marked as ready" note; your turn: while the page shows "threads to address" for the user's own merge request, since
+  the earliest reviewer note still unanswered in those threads [pipeline]; threads open: the
+  author's last reply or push), then again every "Remind again every" after it was last given. A
+  new reason or start is a new state (what the next step's Snooze and Clear key on). Checked
+  only at polls, no timer of its own; one due while the app was closed comes once at the next
+  poll. Drafts never remind, and becoming one drops a due reminder. Opening the merge request,
+  Mark as read or M takes it out of the count until the next repeat; showing a toast doesn't.
+  The last time given is kept in merge_requests.json, re-read before reminding like alerts.
+  A project's first sight reminds too, through the summary toast: what is stuck is the point.
+  [UX agent]
+- **Reminder settings**: a "Reminders" group after the subscriptions in Settings → Merge
+  Requests: a "Reminders" switch, on by default, then "Remind after" and "Remind again every",
+  sliders in whole hours (1 to a week, a day by default each). The page switch off disables the
+  Reminders switch too (value kept), like the subscription rows; either switch off disables the
+  sliders. [pipeline] Off: no reminder toasts, clocks or counts. Sliders, like Check every,
+  over a preset dropdown. [UX agent]
 
 ## Remote hosts (Settings page)
 

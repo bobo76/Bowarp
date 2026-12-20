@@ -2,7 +2,7 @@
 //! instance URL (`gitlab_url` in `settings.json`) and the personal access token, kept per URL
 //! in the OS credential store (`gitlab_token`) and never shown back, and the Connection row
 //! testing them (`gitlab_connection`), then the URL's subscribed projects with "Add projects…"
-//! opening the project picker (`project_picker`).
+//! opening the project picker (`project_picker`), then the Reminders group.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -18,14 +18,23 @@ use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::connection::{self, ResultLine, TestResult, Tone};
 use workspace_model::gitlab::merge_requests::CheckInterval;
 use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::reminders::ReminderHours;
 use workspace_model::gitlab::{self, TokenState};
 
-use super::{SettingsField, SliderRange, gated_slider_row, switch_row, text_row};
+use super::{SettingsField, SliderRange, gated_slider_row, gated_switch_row, switch_row, text_row};
 use crate::{gitlab_connection, gitlab_token, project_picker, settings_file};
 
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
+const REMINDER_KEYWORDS: [&str; 6] = ["gitlab", "merge", "remind", "stuck", "review", "hours"];
+/// "Remind after" and "Remind again every": whole hours, 1 to a week.
+const REMINDER_SLIDER: SliderRange = SliderRange {
+    min: ReminderHours::MIN as f32,
+    max: ReminderHours::MAX as f32,
+    step: 1.,
+    unit: " h",
+};
 /// "Check every": whole minutes, 1 to 60.
 const CHECK_SLIDER: SliderRange = SliderRange {
     min: CheckInterval::MIN as f32,
@@ -44,7 +53,75 @@ pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
             .description("The GitLab server whose merge requests the app follows, and your access.")
             .items([url_row(), token_row(cx), connection_row()]),
         subscriptions_group(cx),
+        reminders_group(),
     ]
+}
+
+/// The Reminders switch (disabled while the page's switch is off), then its two delays
+/// (disabled while either is off).
+fn reminders_group() -> SettingGroup {
+    SettingGroup::new()
+        .title("Reminders")
+        .description("Reminders about merge requests waiting on you, while they wait.")
+        .items([
+            reminders_switch_row(),
+            remind_after_row(),
+            remind_again_row(),
+        ])
+}
+
+fn reminders_switch_row() -> SettingItem {
+    gated_switch_row(
+        "Reminders",
+        "Remind you of a merge request someone else marked ready that nobody reviewed, of yours \
+         that reviewers commented on and you haven't answered or pushed to since, and of one \
+         whose author answered while threads you commented in are still open. Drafts never \
+         remind.",
+        SettingsField::new(
+            |settings| settings.gitlab_reminders.is_on(),
+            |settings, value| settings.gitlab_reminders = FeatureSwitch::new(value),
+        ),
+        subscriptions_editable,
+    )
+    .keywords(REMINDER_KEYWORDS)
+}
+
+fn remind_after_row() -> SettingItem {
+    gated_slider_row(
+        "Remind after",
+        "Hours a merge request waits on you before the first reminder, counted from GitLab's \
+         time of what made it wait.",
+        REMINDER_SLIDER,
+        SettingsField::new(
+            |settings| settings.gitlab_remind_after_hours.hours() as f32,
+            |settings, hours| {
+                settings.gitlab_remind_after_hours = ReminderHours::new(f64::from(hours));
+            },
+        ),
+        reminders_editable,
+    )
+    .keywords(REMINDER_KEYWORDS)
+}
+
+fn remind_again_row() -> SettingItem {
+    gated_slider_row(
+        "Remind again every",
+        "Hours between reminders while the merge request still waits on you.",
+        REMINDER_SLIDER,
+        SettingsField::new(
+            |settings| settings.gitlab_remind_again_hours.hours() as f32,
+            |settings, hours| {
+                settings.gitlab_remind_again_hours = ReminderHours::new(f64::from(hours));
+            },
+        ),
+        reminders_editable,
+    )
+    .keywords(REMINDER_KEYWORDS)
+}
+
+/// Whether the reminder delays can change: the page's switch and the Reminders switch are on.
+fn reminders_editable(cx: &App) -> bool {
+    subscriptions_editable(cx) && settings_file::settings(cx).gitlab_reminders.is_on()
 }
 
 /// The URL's subscribed projects, each with its ×, then "Add projects…". With the page's
@@ -691,6 +768,27 @@ mod tests {
         assert_eq!(subscribed(&mut cx), 1);
         click(&mut cx, "gitlab-add-projects");
         assert!(!dialog_open(&mut cx));
+    }
+
+    #[gpui::test]
+    fn the_reminder_delays_are_editable_only_with_both_switches_on(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            settings_file::init_in_memory(cx);
+            assert!(
+                reminders_editable(cx),
+                "on by default, with no settings file"
+            );
+            for (page, reminders) in [(false, true), (true, false), (false, false)] {
+                settings_file::update(cx, |settings| {
+                    settings.merge_requests_page = FeatureSwitch::new(page);
+                    settings.gitlab_reminders = FeatureSwitch::new(reminders);
+                });
+                assert!(
+                    !reminders_editable(cx),
+                    "page {page}, reminders {reminders}"
+                );
+            }
+        });
     }
 
     #[gpui::test]

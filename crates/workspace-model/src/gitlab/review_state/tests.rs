@@ -62,7 +62,16 @@ fn activity(threads: Vec<Thread>, pushes: &[i64]) -> Activity {
     Activity {
         threads,
         pushes: pushes.to_vec(),
+        marked_ready: None,
     }
+}
+
+/// The threads of a page of discussions read.
+fn threads(page: Page<Discussion>) -> Vec<Thread> {
+    page.items
+        .into_iter()
+        .filter_map(|discussion| discussion.thread)
+        .collect()
 }
 
 /// The state of Ada's merge request (Mine, Ada polling).
@@ -100,7 +109,7 @@ fn discussions_read_without_system_notes_and_resolvability_comes_from_the_notes(
     assert_eq!(page.next_page, None);
     let at = merge_requests::seconds;
     assert_eq!(
-        page.items,
+        threads(page),
         vec![
             open(&[
                 (BOB, at("2026-12-01T10:00:00Z")),
@@ -111,6 +120,38 @@ fn discussions_read_without_system_notes_and_resolvability_comes_from_the_notes(
         ],
         "a thread of system notes only goes"
     );
+}
+
+#[test]
+fn the_last_marked_ready_system_note_is_kept() {
+    let body = r#"[
+      {"notes":[{"author":{"id":2},"created_at":"2026-12-01T10:00:00Z","system":true,
+        "body":"marked this merge request as **ready**"}]},
+      {"notes":[{"author":{"id":2},"created_at":"2026-12-02T10:00:00Z","system":true,
+        "body":"marked this merge request as **draft**"}]},
+      {"notes":[{"author":{"id":2},"created_at":"2026-12-03T10:00:00Z","system":true,
+        "body":"marked this merge request as **ready**"}]},
+      {"notes":[{"author":{"id":3},"created_at":"2026-12-04T10:00:00Z","system":false,
+        "body":"marked this merge request as **ready**"}]}
+    ]"#;
+    let page = discussions_answer(answer(200, body), URL).unwrap();
+    let activity = Activity::new(page.items, vec![5]);
+    assert_eq!(
+        activity.marked_ready,
+        Some(merge_requests::seconds("2026-12-03T10:00:00Z")),
+        "the latest ready system note; a draft one or a comment quoting it doesn't count"
+    );
+    assert_eq!(activity.threads.len(), 1, "only the comment is a thread");
+    assert_eq!(activity.pushes, vec![5]);
+    let none = Activity::new(threads_only(), Vec::new());
+    assert_eq!(none.marked_ready, None);
+}
+
+fn threads_only() -> Vec<Discussion> {
+    vec![Discussion {
+        thread: Some(comment(ADA, 1)),
+        marked_ready: None,
+    }]
 }
 
 #[test]
@@ -293,7 +334,7 @@ fn system_notes_count_for_nobody() {
     let body = r#"[{"notes":[{"author":{"id":1},"created_at":"2026-12-01T10:00:00Z",
         "system":false}]},{"notes":[{"author":{"id":2},"created_at":"2026-12-02T10:00:00Z",
         "system":true}]}]"#;
-    let threads = discussions_answer(answer(200, body), URL).unwrap().items;
+    let threads = threads(discussions_answer(answer(200, body), URL).unwrap());
     let pushes = [merge_requests::seconds("2026-11-30T10:00:00Z")];
     assert_eq!(
         to_review(threads, &pushes),

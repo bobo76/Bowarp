@@ -13,6 +13,11 @@ not what was already tested. Remove an entry once checked; a failed check become
   locked keyring and a project subscribed, the app start raises the unlock prompt once. The
   "Merge Requests page" switch off closes a shown page live and hides the button.
 
+- Merge request reminder settings (Windows; Xvfb drove the Reminders group on Linux: the
+  switch saving `gitlab_reminders`, a slider click saving `gitlab_remind_after_hours`, and the
+  sliders disabled and unchanged by a click with the switch off): with the Merge Requests page
+  switch off, the Reminders switch and both sliders draw disabled, and the "168 h" label fits.
+
 - Merge request alerts (Windows and Linux against a real GitLab with a second account; tests
   used canned answers and injected alerts): with the page closed, the other account opens a
   merge request in a subscribed project: within one check an info toast titled with it reads
