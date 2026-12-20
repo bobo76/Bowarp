@@ -98,6 +98,14 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
   and, when inactive, scrolls the scrollback (`WheelAction::Scrollback`) or, with none (the
   alternate screen), does nothing. Never focuses or activates the window. Decide in
   `mouse::wheel_action` (an `active` flag) so it stays unit-tested.
+- **List each command once in the history popup, keeping the copy run in the tab's folder.**
+  Sort the matches first (run elsewhere, then run in the tab's folder next to the prompt), then
+  drop the duplicates farthest from the prompt, so a command shows once, in its nearest place.
+  Today a command is kept once per shell, and under "All" `newest_use_per_command` dedups
+  before `by_folder` (`workspace-model/src/history.rs`): the newest use wins, so a command
+  run here in one shell and later elsewhere in another lands in the "elsewhere" group. Dedup
+  after the split instead (`here` counts the kept entries; the rule row follows), unit-tested
+  with the same command in two shells and two folders.
 
 ### UX review items
 
