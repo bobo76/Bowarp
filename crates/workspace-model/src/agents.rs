@@ -180,6 +180,16 @@ impl AgentId {
         Some([flag.to_owned(), id.to_owned()])
     }
 
+    /// The arguments that start the interactive agent on `prompt`, submitted once it is
+    /// ready: its prompt flag and the prompt, or the prompt alone as its positional argument.
+    pub fn prompt_args(self, prompt: &str) -> Vec<String> {
+        let flag = self.definition().launch.prompt_flag;
+        flag.map(str::to_owned)
+            .into_iter()
+            .chain([prompt.to_owned()])
+            .collect()
+    }
+
     pub fn activity(self) -> ActivityPolicy {
         self.definition().status.activity
     }
@@ -307,6 +317,9 @@ pub struct LaunchPlan {
     /// The flag that resumes a conversation by the id its hooks report (`session_id`);
     /// `None` when the agent can't.
     pub resume_flag: Option<&'static str>,
+    /// The flag whose value is a prompt the interactive agent submits once ready; `None`
+    /// when it takes the prompt as its positional argument.
+    pub prompt_flag: Option<&'static str>,
 }
 
 /// How the agent's hooks are installed and how their reports read.

@@ -15,6 +15,7 @@ use super::*;
 use crate::gitlab_connection::{Fetch, GitLabFetch};
 use crate::gitlab_token::CredentialStore;
 use crate::gitlab_token::tests::MemoryStore;
+use workspace_model::gitlab::agent_prompt::AgentRun;
 
 const URL: &str = "https://gitlab.example.com";
 const TOKEN: &str = "glpat-secret";
@@ -192,6 +193,7 @@ fn row(project_id: u64, iid: u64) -> MergeRequest {
         iid,
         title: String::new(),
         web_url: String::new(),
+        source_branch: String::new(),
         author_id: 2,
         author: String::new(),
         draft: false,
@@ -733,4 +735,129 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
     assert!(h.drawn("merge-request-approval-0"), "Mine's row");
     assert!(!h.drawn("merge-request-approval-1"), "nobody approved");
     assert!(h.drawn("merge-request-age-0"), "the age still follows");
+}
+
+fn claude_installed(h: &mut Harness) {
+    use crate::launcher::{Launcher, Launchers};
+    use workspace_model::LauncherIcon;
+    use workspace_model::agents::CLAUDE;
+
+    let claude = Launcher {
+        id: "claude".to_owned(),
+        label: "Claude Code".to_owned(),
+        kind: term_core::SessionKind::Agent(CLAUDE),
+        program: Some("/opt/claude".into()),
+        args: Vec::new(),
+        icon: LauncherIcon::Agent(CLAUDE),
+    };
+    h.cx.update(|_, cx| cx.set_global(Launchers(std::rc::Rc::from([claude]))));
+}
+
+fn set_prompt(h: &mut Harness, prompt: &str) {
+    use workspace_model::gitlab::agent_prompt::PromptSlot;
+
+    let prompt = prompt.to_owned();
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| {
+            settings.set_agent_prompt(PromptSlot::ReviewWaiting, prompt)
+        })
+    });
+}
+
+/// The runs the page asks the workspace for.
+fn runs(h: &mut Harness) -> std::rc::Rc<std::cell::RefCell<Vec<AgentRun>>> {
+    let runs = std::rc::Rc::<std::cell::RefCell<Vec<AgentRun>>>::default();
+    let (page, sink) = (h.page.clone(), runs.clone());
+    h.cx.update(|_, cx| {
+        cx.subscribe(&page, move |_, event: &MergeRequestsPageEvent, _| {
+            if let MergeRequestsPageEvent::RunAgent(run) = event {
+                sink.borrow_mut().push(run.clone());
+            }
+        })
+        .detach();
+    });
+    runs
+}
+
+fn toasts(h: &mut Harness) -> usize {
+    use gpui_kit::component::WindowExt;
+
+    h.cx.update(|window, cx| window.notifications(cx).len())
+}
+
+fn review(prompt: &str) -> AgentRun {
+    AgentRun {
+        agent: workspace_model::agents::CLAUDE,
+        prompt: prompt.to_owned(),
+    }
+}
+
+#[gpui::test]
+fn a_runs_the_selected_rows_prompt_only_when_its_state_has_one(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "run-a");
+    claude_installed(&mut h);
+    let runs = runs(&mut h);
+    set_prompt(&mut h, "/gitlab-mr-review !{iid}");
+    h.press("a");
+    assert!(runs.borrow().is_empty(), "nothing selected");
+    h.press("down");
+    set_prompt(&mut h, " ");
+    h.press("a");
+    assert!(runs.borrow().is_empty(), "no prompt for Waiting for review");
+    set_prompt(&mut h, "/gitlab-mr-review !{iid}");
+    h.press("a");
+    assert_eq!(*runs.borrow(), [review("/gitlab-mr-review !1")]);
+    assert_eq!(toasts(&mut h), 0);
+    assert!(
+        page_focused(&mut h),
+        "the workspace moves the keyboard, not the page"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_warns_of_an_agent_not_found_and_refuses_a_bad_prompt(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "run-refused");
+    let runs = runs(&mut h);
+    set_prompt(&mut h, "/gitlab-mr-review !{iid}");
+    h.press("down");
+    h.press("a");
+    assert!(runs.borrow().is_empty());
+    assert_eq!(toasts(&mut h), 1, "Claude Code not found");
+    claude_installed(&mut h);
+    set_prompt(&mut h, "-x !{iid}");
+    h.press("a");
+    assert!(runs.borrow().is_empty());
+    assert_eq!(toasts(&mut h), 2, "refused: an option");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_row_menu_runs_the_prompt_after_copy_link_only_when_set(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "run-menu");
+    claude_installed(&mut h);
+    let runs = runs(&mut h);
+    set_prompt(&mut h, "/gitlab-mr-review !{iid}");
+    let right_click = |h: &mut Harness| {
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let row = h.cx.debug_bounds("merge-request-0").unwrap().center();
+        h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
+        h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
+        h.cx.run_until_parked();
+    };
+    right_click(&mut h);
+    // Open in browser, Copy link, Run.
+    h.cx.simulate_keystrokes("down down down enter");
+    h.cx.run_until_parked();
+    assert_eq!(*runs.borrow(), [review("/gitlab-mr-review !1")]);
+    assert_eq!(new_count(&mut h), 1, "not marked read");
+    set_prompt(&mut h, "");
+    right_click(&mut h);
+    // Open in browser, Copy link, Mark as read.
+    h.cx.simulate_keystrokes("down down down enter");
+    h.cx.run_until_parked();
+    assert_eq!(runs.borrow().len(), 1);
+    assert_eq!(new_count(&mut h), 0);
+    let _ = std::fs::remove_dir_all(&dir);
 }

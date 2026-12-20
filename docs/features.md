@@ -173,6 +173,11 @@ directly to model APIs.
   itself stays the source of the merge requests and their threads.
 - Offer on each reminder: snooze it for a chosen number of hours, or clear it (no more
   reminders for that merge request until its state changes).
+- Start an agent on a merge request from its state: a prompt per state waiting on the user
+  (Settings → Merge Requests, `{iid}`, `{url}`, `{project}`, `{branch}` filled in; empty: no
+  action) and the agent to run it (Claude Code or Copilot CLI); "Run <prompt>" in the row's menu
+  and A open a new agent tab below the selected one with the prompt as its launch argument,
+  used once.
 - Show the alerts and reminders as in-app notifications and as a count on the page's sidebar
   row; checking GitLab runs off the UI thread, every few minutes, and never while the page is
   switched off or no project is subscribed.

@@ -2,7 +2,8 @@
 //! instance URL (`gitlab_url` in `settings.json`) and the personal access token, kept per URL
 //! in the OS credential store (`gitlab_token`) and never shown back, and the Connection row
 //! testing them (`gitlab_connection`), then the URL's subscribed projects with "Add projects…"
-//! opening the project picker (`project_picker`), then the Reminders group.
+//! opening the project picker (`project_picker`), then the Reminders group, then the Agent
+//! prompts group (`merge_requests_page`'s `agent_run`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,19 +16,24 @@ use gpui_kit::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 use workspace_model::FeatureSwitch;
+use workspace_model::gitlab::agent_prompt::PromptSlot;
 use workspace_model::gitlab::connection::{self, ResultLine, TestResult, Tone};
 use workspace_model::gitlab::merge_requests::CheckInterval;
 use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::reminders::ReminderHours;
 use workspace_model::gitlab::{self, TokenState};
 
-use super::{SettingsField, SliderRange, gated_slider_row, gated_switch_row, switch_row, text_row};
+use super::{
+    ControlState, DropdownChoices, DropdownOption, SettingsField, SliderRange, dropdown_row,
+    gated_slider_row, gated_switch_row, gated_text_row, switch_row, text_row,
+};
 use crate::{gitlab_connection, gitlab_token, project_picker, settings_file};
 
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
 const REMINDER_KEYWORDS: [&str; 6] = ["gitlab", "merge", "remind", "stuck", "review", "hours"];
+const PROMPT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "agent", "prompt", "claude", "copilot"];
 /// "Remind after" and "Remind again every": whole hours, 1 to a week.
 const REMINDER_SLIDER: SliderRange = SliderRange {
     min: ReminderHours::MIN as f32,
@@ -54,7 +60,58 @@ pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
             .items([url_row(), token_row(cx), connection_row()]),
         subscriptions_group(cx),
         reminders_group(),
+        agent_prompts_group(),
     ]
+}
+
+/// "Run with" (disabled while the page's switch is off), then one prompt per state waiting on
+/// the user (`PromptSlot`), single-line: a line break would submit early.
+fn agent_prompts_group() -> SettingGroup {
+    SettingGroup::new()
+        .title("Agent prompts")
+        .description(
+            "A prompt to start an agent with on a merge request in that state, from its \
+             right-click menu or A on the page, in a new tab in the selected tab's folder. \
+             {iid}, {url}, {project} and {branch} are filled in with its number, link, project \
+             path and source branch. Empty: no action.",
+        )
+        .item(prompt_agent_row())
+        .items(PromptSlot::ALL.map(prompt_row))
+}
+
+fn prompt_agent_row() -> SettingItem {
+    let options: Vec<DropdownOption> = workspace_model::agents()
+        .map(|agent| DropdownOption::new(agent.cli_selector(), agent.label()))
+        .collect();
+    let choices =
+        DropdownChoices::new(options, |value| value.to_owned().into()).state(|cx| ControlState {
+            enabled: subscriptions_editable(cx),
+            caption: None,
+        });
+    dropdown_row(
+        "Run with",
+        "The agent the prompts start, with its launch arguments from Settings → Terminal.",
+        choices,
+        SettingsField::new(
+            |settings| settings.prompt_agent().cli_selector().to_owned(),
+            |settings, agent| settings.gitlab_prompt_agent = agent,
+        ),
+    )
+    .keywords(PROMPT_KEYWORDS)
+}
+
+fn prompt_row(slot: PromptSlot) -> SettingItem {
+    gated_text_row(
+        slot.title(),
+        slot.description(),
+        slot.placeholder(),
+        SettingsField::new(
+            move |settings| settings.agent_prompt(slot).unwrap_or_default().to_owned(),
+            move |settings, prompt| settings.set_agent_prompt(slot, prompt),
+        ),
+        subscriptions_editable,
+    )
+    .keywords(PROMPT_KEYWORDS)
 }
 
 /// The Reminders switch (disabled while the page's switch is off), then its two delays

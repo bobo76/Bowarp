@@ -292,7 +292,7 @@ impl PanesHarness {
     }
 
     /// Like `new`, with these launchers for the `+` menu and the empty state.
-    fn with_launchers(
+    pub(super) fn with_launchers(
         name: &str,
         launchers: Rc<[Launcher]>,
         cx: &mut gpui_kit::TestAppContext,

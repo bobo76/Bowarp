@@ -274,3 +274,9 @@ fn agent_constants_name_their_definitions() {
     assert_eq!(CLAUDE.resume_args(""), None);
     assert_eq!(COPILOT.saved_kind(), "copilot-cli");
 }
+
+#[test]
+fn a_prompt_is_claudes_positional_argument_and_copilots_i_value() {
+    assert_eq!(CLAUDE.prompt_args("/review !1"), ["/review !1"]);
+    assert_eq!(COPILOT.prompt_args("/review !1"), ["-i", "/review !1"]);
+}

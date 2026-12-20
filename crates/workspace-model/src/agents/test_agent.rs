@@ -26,6 +26,7 @@ pub(super) const DEFINITION: AgentDefinition = AgentDefinition {
         inherited_markers: &[],
         shell_after_normal_exit: false,
         resume_flag: None,
+        prompt_flag: None,
     },
     hooks: HookProtocol {
         artifact: HookArtifactPlan {

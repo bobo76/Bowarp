@@ -588,10 +588,29 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> io::Result<()> {
+        self.open_tab_once(spec, Vec::new(), place, window, cx)
+    }
+
+    /// [`Self::open_tab_in`], the first start also getting `first_start_args` before
+    /// `spec`'s arguments (after the hooks' flag): a merge
+    /// request's prompt. The tab keeps `spec` alone, so tabs.json, Restart and Duplicate never
+    /// see them.
+    fn open_tab_once(
+        &mut self,
+        spec: LaunchSpec,
+        first_start_args: Vec<String>,
+        place: NewTabPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> io::Result<()> {
+        let mut launch = spec.clone();
+        launch.args.splice(0..0, first_start_args);
         if spec.host.is_some() {
-            return self.start_remote_tab(spec, place, window, cx);
+            return self.start_remote_tab(launch, spec, place, window, cx);
         }
-        let id = self.spawn_tab(spec, TabMeta::default(), window, cx)?;
+        let id = self.next_session_id;
+        let (view, view_events) = self.start_session(id, &launch, window, cx)?;
+        self.push_tab(id, view, view_events, spec, TabMeta::default());
         self.place_new_tab(id, place, window, cx);
         Ok(())
     }
@@ -620,18 +639,19 @@ impl WorkspaceView {
     /// meanwhile; then open its tab at `place` (after the tab there, or at the end once that
     /// one closed), or show why it could not start until dismissed. Shell integration and
     /// hooks are files and a socket on this machine: a remote tab has neither yet
-    /// (docs/remote.md).
+    /// (docs/remote.md). The tab keeps `saved`: `launch` without its one-shot arguments.
     fn start_remote_tab(
         &mut self,
-        spec: LaunchSpec,
+        launch: LaunchSpec,
+        saved: LaunchSpec,
         place: NewTabPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> io::Result<()> {
         let id = self.next_session_id;
-        let (events, started) = TerminalView::start_remote(id, &spec, cx)?;
+        let (events, started) = TerminalView::start_remote(id, &launch, cx)?;
         self.next_session_id += 1;
-        let host = spec.host.clone().unwrap_or_default();
+        let host = saved.host.clone().unwrap_or_default();
         window.push_notification(
             Notification::info(format!("Connecting to {host}…"))
                 .id1::<RemoteConnecting>(id)
@@ -646,21 +666,21 @@ impl WorkspaceView {
                 window.remove_notification1::<RemoteConnecting>(id, cx);
                 match started {
                     Ok(session) => {
-                        let shell_key = launcher::shell_key(&workspace.launchers, &spec);
+                        let shell_key = launcher::shell_key(&workspace.launchers, &saved);
                         let view = TerminalView::with_session(
                             session,
                             events,
-                            &spec,
+                            &launch,
                             StatusReporting::OutputActivity,
                             shell_key,
                             cx,
                         );
                         let view_events = workspace.listen_to_tab(id, &view, window, cx);
-                        workspace.push_tab(id, view, view_events, spec, TabMeta::default());
+                        workspace.push_tab(id, view, view_events, saved, TabMeta::default());
                         workspace.place_new_tab(id, place, window, cx);
                     }
                     Err(err) => {
-                        let program = launch_name(&spec);
+                        let program = launch_name(&saved);
                         log::error!("failed to start {program} on {host}: {err}");
                         window.push_notification(
                             Notification::error(format!(
@@ -1220,8 +1240,20 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_tab_once_or_notify(spec, Vec::new(), place, window, cx);
+    }
+
+    /// [`Self::open_tab_once`], an error toast when the tab doesn't start.
+    fn open_tab_once_or_notify(
+        &mut self,
+        spec: LaunchSpec,
+        first_start_args: Vec<String>,
+        place: NewTabPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let program = launch_name(&spec).to_string();
-        if let Err(err) = self.open_tab_in(spec, place, window, cx) {
+        if let Err(err) = self.open_tab_once(spec, first_start_args, place, window, cx) {
             log::error!("failed to start {program}: {err}");
             window.push_notification(
                 Notification::error(format!("Failed to start {program}: {err}")),

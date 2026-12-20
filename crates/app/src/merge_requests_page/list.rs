@@ -28,7 +28,7 @@ use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
 use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
 
-use super::{MergeRequestsPage, reminder_menu};
+use super::{MergeRequestsPage, agent_run, reminder_menu};
 use crate::assets::{ALARM_CLOCK_ICON, CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
 use crate::merge_request_poller::{self, PollView};
 use crate::{sidebar, window_background};
@@ -240,6 +240,7 @@ impl MergeRequestsPage {
         let hold = rows.hold(key);
         let hold_text = rows.hold_text(hold);
         let snooze_menu = self.snooze_menu_at(key);
+        let page = cx.entity().downgrade();
         let url: SharedString = request.web_url.clone().into();
         let menu_url = url.clone();
         let updated = request.updated;
@@ -276,7 +277,9 @@ impl MergeRequestsPage {
             .when(snooze_menu.is_some(), |row| row.relative())
             .children(snooze_menu)
             .context_menu(move |menu, window, cx| {
-                let menu = request_menu(menu, &menu_url, key, updated, mark.is_some());
+                let run =
+                    agent_run::offer(key, cx).map(|offer| agent_run::run_item(offer, page.clone()));
+                let menu = request_menu(menu, &menu_url, key, updated, mark.is_some(), run);
                 match hold {
                     Some(hold) => reminder_menu::row_items(menu, key, hold, window, cx),
                     None => menu,
@@ -293,14 +296,16 @@ impl MergeRequestsPage {
     }
 }
 
-/// Right-click on a row: Open in browser (marking it read), Copy link, and Mark as read when it
-/// has something new or a reminder not seen (`marked`).
+/// Right-click on a row: Open in browser (marking it read), Copy link, "Run <prompt>" when a
+/// prompt is set for its state (`run`), and Mark as read when it has something new or a
+/// reminder not seen (`marked`).
 fn request_menu(
     menu: PopupMenu,
     url: &SharedString,
     key: Key,
     updated: i64,
     marked: bool,
+    run: Option<PopupMenuItem>,
 ) -> PopupMenu {
     let (opened, copied) = (url.clone(), url.clone());
     let mark_read = PopupMenuItem::new("Mark as read")
@@ -312,6 +317,7 @@ fn request_menu(
     .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
     }))
+    .when_some(run, |menu, run| menu.item(run))
     .when(marked, |menu| menu.item(mark_read))
 }
 

@@ -23,6 +23,22 @@ not what was already tested. Remove an entry once checked; a failed check become
   approval and age; the words keep the muted color on a hovered and a selected row and while the
   row's menu is open; the review state chip stays "Waiting for review".
 
+- Merge request agent prompts (a real GitLab, Claude Code and Copilot CLI; tests checked the
+  launch arguments with a stand-in session, nothing ran a real agent): set To review's "Waiting
+  for review" to `/gitlab-mr-review !{iid}`; right-click a merge request waiting for your review
+  shows "Run /gitlab-mr-review !<iid>" after Copy link (a long prompt ends in "…"), none on a
+  state without a prompt; the item and A open a Claude Code tab below the selected tab, in its
+  folder, selected with the keyboard on its terminal, the page behind its row. Live check of the
+  argument order: with Claude Code arguments `--allowedTools Bash`, the prompt is still
+  submitted (not eaten by the variadic flag) once Claude is ready, also after the folder-trust
+  question in a new folder; with Run with = Copilot CLI, `-i` submits it once Copilot is ready.
+  Restart and Duplicate of that tab, and the app restarted, start the agent without the prompt.
+  With the agent not installed the item draws disabled "(Claude Code not found)" and A shows a
+  warning toast. On Windows with Copilot CLI installed by npm (`copilot.cmd`), a prompt with `&`
+  is refused naming it, `!{iid}` runs. From a remote tab the agent opens on its host. The menu
+  item's look while hovered and keyboard-selected, and the Agent prompts group disabled with
+  the page switch off (values kept).
+
 - Merge request reminder settings (Windows; Xvfb drove the Reminders group on Linux: the
   switch saving `gitlab_reminders`, a slider click saving `gitlab_remind_after_hours`, and the
   sliders disabled and unchanged by a click with the switch off): with the Merge Requests page

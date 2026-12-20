@@ -28,6 +28,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool, updated: i64)
         iid,
         title: format!("MR {iid}"),
         web_url: format!("{URL}/group/p{project_id}/-/merge_requests/{iid}"),
+        source_branch: String::new(),
         author_id,
         author: "Someone".to_owned(),
         draft,
@@ -48,7 +49,7 @@ fn polled(projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>) -> PollO
 }
 
 const PAGE: &str = r#"[{"id":900,"iid":7,"project_id":3,"title":"Fix the login","state":"opened",
-  "web_url":"https://gitlab.example.com/group/app/-/merge_requests/7",
+  "web_url":"https://gitlab.example.com/group/app/-/merge_requests/7","source_branch":"fix-login",
   "author":{"id":2,"username":"bob","name":"Bob"},"draft":false,"work_in_progress":true,
   "created_at":"2026-12-01T10:00:00.000Z","updated_at":"2026-12-02T10:00:00.500+01:00"}]"#;
 
@@ -63,6 +64,7 @@ fn a_page_reads_each_merge_request_with_its_project_and_times() {
     let request = &page.merge_requests[0];
     assert_eq!((request.project_id, request.iid), (3, 7));
     assert_eq!(request.project_path, "group/app");
+    assert_eq!(request.source_branch, "fix-login");
     assert_eq!((request.author_id, request.author.as_str()), (BOB, "Bob"));
     assert!(
         request.draft,
@@ -71,6 +73,17 @@ fn a_page_reads_each_merge_request_with_its_project_and_times() {
     assert_eq!(request.created, 1_796_119_200);
     assert_eq!(request.updated, 1_796_202_000);
     assert_eq!(request.updated_at, "2026-12-02T10:00:00.500+01:00");
+}
+
+#[test]
+fn a_merge_request_without_a_source_branch_still_reads() {
+    let page = PAGE.replace(r#""source_branch":"fix-login","#, "");
+    let read = list_answer(
+        answer(200, &page, Headers::default()),
+        &project(3, "a/b"),
+        URL,
+    );
+    assert_eq!(read.unwrap().merge_requests[0].source_branch, "");
 }
 
 #[test]

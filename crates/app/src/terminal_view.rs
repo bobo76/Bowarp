@@ -390,6 +390,7 @@ impl TerminalView {
         let events = SessionEvents::new(spec, cx);
         #[cfg(test)]
         if cx.has_global::<test_sessions::DetachedSessions>() {
+            cx.set_global(test_sessions::LastDetachedLaunch(spec.clone()));
             let session = test_sessions::detached_session(id, spec.kind, events.callback.clone());
             return Ok(Self::with_session(
                 session, events, spec, reporting, shell_key, cx,
@@ -1855,6 +1856,11 @@ pub(crate) mod test_sessions {
     pub(crate) struct DetachedSessions;
 
     impl gpui_kit::Global for DetachedSessions {}
+
+    /// The launch the last [`detached_session`] stood in for, hooks and all.
+    pub(crate) struct LastDetachedLaunch(pub(crate) term_core::LaunchSpec);
+
+    impl gpui_kit::Global for LastDetachedLaunch {}
 
     /// What is typed is counted ([`Session::awaiting_echo`]) and dropped; no output or exit
     /// ever arrives.

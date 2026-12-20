@@ -771,17 +771,30 @@ didn't). "State unknown" means its comments couldn't be read; it is read again a
 The first state of each section and "To re-check" are highlighted. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
 first, then the longest waiting (least recently updated). A click or Enter opens it in the browser
-and marks it read for the alerts; right-click offers Open in browser (the same) and Copy link, and
-on a merge request already reminded of (see the reminders below) **Snooze** and **Stop reminding**.
+and marks it read for the alerts; right-click offers Open in browser (the same), Copy link,
+**Run <prompt>** when an agent prompt is set for its state (see below), and on a merge request
+already reminded of (see the reminders below) **Snooze** and **Stop reminding**.
 A merge request with something new (see the count below) has a green dot at the left of its title,
 like a tab Ready for review, and its project header one after its count; opening it or **Mark as
 read** (right-click, shown only then; it doesn't open the browser) clears it. Up/Down, Home/End and
 PageUp/PageDown move through both sections; **M** marks the selected one read; **S** and **X**
-snooze or stop its reminders. The header shows "Updated HH:MM" (the last good refresh), **Refresh**
-(also R) and **Projects** (also P, the same picker). A failed refresh keeps the last lists under a
-banner naming the error, with Retry; a project that fails alone (deleted, no access) is named there
-while the others list. A rejected token stops checking until the URL or token changes or you
-refresh.
+snooze or stop its reminders; **A** runs its agent prompt. The header shows "Updated HH:MM" (the
+last good refresh), **Refresh** (also R) and **Projects** (also P, the same picker). A failed
+refresh keeps the last lists under a banner naming the error, with Retry; a project that fails
+alone (deleted, no access) is named there while the others list. A rejected token stops checking
+until the URL or token changes or you refresh.
+
+**Run <prompt>** (or A) starts an agent on the merge request with the prompt set for its state in
+Settings → Merge Requests → Agent prompts, e.g. `/gitlab-mr-review !112` on one waiting for your
+review: a new agent tab opens below the selected tab, in its folder (on its host when remote),
+and is selected, with the keyboard on its terminal; the page stays behind its sidebar row. The
+prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's `-i`), submitted once
+the agent is ready (after a folder-trust question, if any); it is used once, never saved in
+`tabs.json` nor reused by Restart or Duplicate. A merge request's values holding a control
+character, or a prompt starting with `-`, aren't run (an error toast); on Windows an agent
+started through a `.cmd`/`.bat` script refuses a prompt holding `" % & < > ^ |`. With the agent
+not installed the menu item is disabled and A shows a warning. The app knows no skill: the
+prompt is yours.
 
 The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
 thread, from the app's start, whether the page shows or not; never while the switch is off, no
@@ -963,7 +976,9 @@ These words follow the app's own arguments, including Claude's hooks `--settings
 `--settings` is passed through unchanged, even if it overrides the hooks. The + menu and
 explorer agent launches always use the current setting (Ctrl+Shift+T still opens the default
 shell). Existing, duplicated and restored tabs keep their original argument vector, saved
-in `tabs.json`; changing the setting only affects new launches.
+in `tabs.json`; changing the setting only affects new launches. A merge request's agent prompt
+(see [Merge Requests page](#merge-requests-page)) goes before these words on its tab's first
+start only: it is not kept.
 
 The Terminal page's "Agent status for agents typed at the prompt" switch
 (`typed_agent_status`, on by default) decides whether `claude` and `copilot` typed in a bash,
@@ -1089,6 +1104,15 @@ after, then again every Remind again every while it holds (see
 [Merge Requests page](#merge-requests-page)). Off, no reminder toasts, clocks or counts. With
 the Merge Requests page switch off the Reminders switch is disabled (and reminders are off), and
 the two sliders are disabled while either switch is off.
+
+**Agent prompts**: **Run with** (`gitlab_prompt_agent`: Claude Code by default, or Copilot CLI,
+with its launch arguments from the Terminal page) and one single-line prompt per state where
+the next move is yours: Mine's **Threads to address** (`gitlab_prompt_mine_threads`), To review's
+**Waiting for review**, **To re-check** and **Reviewed by others**
+(`gitlab_prompt_review_waiting`, `gitlab_prompt_review_recheck`, `gitlab_prompt_review_others`).
+`{iid}`, `{url}`, `{project}` and `{branch}` are filled in with the merge request's number,
+link, project path and source branch; other braces stay as written. Empty (the default): no
+Run for that state. Disabled with the Merge Requests page switch off, values kept.
 
 ### Remote hosts
 

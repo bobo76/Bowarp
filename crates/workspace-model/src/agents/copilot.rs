@@ -48,6 +48,8 @@ pub const DEFINITION: AgentDefinition = AgentDefinition {
         inherited_markers: &[],
         shell_after_normal_exit: true,
         resume_flag: None,
+        // `-i, --interactive <prompt>` (checked with Copilot CLI 1.0.109 `--help`).
+        prompt_flag: Some("-i"),
     },
     hooks: HookProtocol {
         artifact: HookArtifactPlan {

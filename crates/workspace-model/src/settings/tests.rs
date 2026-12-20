@@ -1187,6 +1187,51 @@ fn reminder_settings_round_trip_and_fall_back_when_mistyped() {
 }
 
 #[test]
+fn agent_prompts_are_empty_and_run_with_claude_with_no_settings_file() {
+    for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
+        assert_eq!(settings.prompt_agent(), CLAUDE);
+        for slot in PromptSlot::ALL {
+            assert_eq!(settings.agent_prompt(slot), None);
+        }
+    }
+}
+
+#[test]
+fn agent_prompts_round_trip_per_slot_and_fall_back_when_mistyped() {
+    let mut set = Settings {
+        gitlab_prompt_agent: "copilot".to_owned(),
+        ..Settings::default()
+    };
+    for (index, slot) in PromptSlot::ALL.into_iter().enumerate() {
+        set.set_agent_prompt(slot, format!(" /run {index} "));
+    }
+    let json = set.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_prompt_agent"], "copilot");
+    assert_eq!(value["gitlab_prompt_review_recheck"], " /run 2 ");
+    let read = Settings::from_json(&json).unwrap();
+    assert_eq!(read, set);
+    assert_eq!(read.prompt_agent(), crate::agents::COPILOT);
+    let prompts: Vec<_> = PromptSlot::ALL
+        .into_iter()
+        .map(|slot| read.agent_prompt(slot))
+        .collect();
+    assert_eq!(
+        prompts,
+        [
+            Some("/run 0"),
+            Some("/run 1"),
+            Some("/run 2"),
+            Some("/run 3")
+        ]
+    );
+    let wrong = r#"{"gitlab_prompt_agent": "vim", "gitlab_prompt_mine_threads": 3}"#;
+    let read = Settings::from_json(wrong).unwrap();
+    assert_eq!(read.prompt_agent(), CLAUDE);
+    assert_eq!(read.agent_prompt(PromptSlot::MineThreads), None);
+}
+
+#[test]
 fn reminder_delays_are_off_with_reminders_or_the_page_off() {
     let off = |reminders: bool, page: bool| Settings {
         gitlab_reminders: FeatureSwitch::new(reminders),

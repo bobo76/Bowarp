@@ -13,14 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Start an agent on a merge request from its status**, e.g. `/gitlab-mr-review !112` on one
-  waiting for review. Settings → Merge Requests: a prompt per review state (empty: no action),
-  with `{iid}`, `{url}`, `{project}` and `{branch}` (source branch) filled in by a pure,
-  unit-tested `workspace-model` function, and the agent to run it (Claude Code or Copilot CLI).
-  The row's right-click menu shows "Run <prompt>" (filled in) and A runs it on the selected
-  row; a click still opens the browser. It opens a new agent tab in the selected tab's folder
-  and types the prompt (raw bytes, `TerminalView::type_text`). The app knows no skill: the
-  user writes the prompt. Update docs/features.md and docs/ux-decisions.md.
 - **Open a merge request's agent tab in its project's folder**: a local folder per subscribed
   project (Settings → Merge Requests, next to each subscription; empty: the selected tab's
   folder as before), and an option to check out the merge request's source branch there first
