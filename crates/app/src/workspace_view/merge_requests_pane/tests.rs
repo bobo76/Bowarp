@@ -576,3 +576,18 @@ fn the_count_takes_each_merge_request_with_news_or_a_reminder_once(
         h.cx.update(|_, cx| workspace.read(cx).merge_requests.new_count);
     assert_eq!(count, 3, "(0, 1) has both");
 }
+
+#[gpui::test]
+fn closing_a_merge_requests_toast_leaves_the_others(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-close-toast", cx);
+    raise(&mut h, vec![alert(1), alert(2)]);
+    assert_eq!(toasts(&mut h), 2);
+    h.cx.update(|window, cx| super::close_merge_request_toast((3, 1), window, cx));
+    h.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    h.cx.run_until_parked();
+    assert_eq!(toasts(&mut h), 1, "!2's stays");
+    h.cx.update(|window, cx| super::close_merge_request_toast((3, 9), window, cx));
+    h.cx.run_until_parked();
+    assert_eq!(toasts(&mut h), 1, "no toast for !9: nothing happens");
+}

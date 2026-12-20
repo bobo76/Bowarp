@@ -253,7 +253,7 @@ impl WorkspaceView {
         for alert in alerts.iter() {
             let toast = Notification::info(alert.text())
                 .title(alert.title.clone())
-                .id1::<MergeRequestAlert>(alert_id(alert));
+                .id1::<MergeRequestAlert>(alert_id(alert.key));
             self.push_merge_request_toast(toast, Some(alert.key), window, cx);
         }
     }
@@ -355,9 +355,13 @@ impl WorkspaceView {
 }
 
 /// One toast per merge request: a newer alert replaces the older.
-fn alert_id(alert: &Alert) -> ElementId {
-    let (project_id, iid) = alert.key;
+fn alert_id((project_id, iid): Key) -> ElementId {
     ElementId::Name(format!("merge-request-alert-{project_id}-{iid}").into())
+}
+
+/// Close merge request `key`'s toast, if one shows (its reminders snoozed or stopped).
+pub(crate) fn close_merge_request_toast(key: Key, window: &mut Window, cx: &mut App) {
+    window.remove_notification1::<MergeRequestAlert>(alert_id(key), cx);
 }
 
 #[cfg(test)]

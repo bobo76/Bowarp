@@ -58,6 +58,21 @@ not what was already tested. Remove an entry once checked; a failed check become
   toast, no clock, no count. Restart the app: a reminder already given doesn't come again
   before its repeat; `merge_requests.json` holds `reminded` and `reminder_unseen`.
 
+- Merge request snooze and stop (Windows and Linux against a real GitLab; gpui tests used
+  canned answers, not driven in Xvfb, no GitLab stand-in): on a row with a reminder,
+  right-click shows a separator, "Snooze ▸" (1 hour, 4 hours, 1 day, 1 week; the submenu opens
+  on hover and with Right) and "Stop reminding"; a row never reminded shows neither. Pick
+  4 hours while its toast shows: the toast closes, the clock and the count go at once, the
+  green dot (if any) stays, and the second line ends "· Snoozed until <weekday> HH:MM" in local
+  time, muted, also selected, hovered and with a long title in a narrow window (the title
+  line truncates, the words don't). S on the selected row opens the presets as a menu just
+  under the row (also near the window's bottom edge: it stays inside), Esc and a pick give the
+  keyboard back to the list (arrows move the selection). X shows "Reminders stopped"; X again
+  or "Resume reminders" removes it. With Remind again every at 1 h and a 1 hour snooze, the
+  check after it ends toasts again with the clock. Reminders off: no words, no entries.
+  Restart: the snooze or stop holds; `merge_requests.json` has `snooze` / `stop` with
+  reason and since.
+
 - Merge request dots (Windows and Linux against a real GitLab with a second account; tests used
   canned answers and gpui draw checks, nothing drove the page): the other account opens a merge
   request: after one check its row has a green dot left of its title, centered in the padding

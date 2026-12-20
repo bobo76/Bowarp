@@ -46,6 +46,7 @@ use workspace_model::{
 
 use self::git_pane::GitPane;
 use self::merge_requests_pane::MergeRequestsPane;
+pub(crate) use self::merge_requests_pane::close_merge_request_toast;
 use self::open_in_folder::OpenInFolder;
 use self::palette::OpenPalette;
 use self::settings_pane::SettingsPane;

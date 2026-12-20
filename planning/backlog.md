@@ -13,9 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Snooze or clear a reminder.** Each reminder offers Snooze (a chosen number of hours) or
-  Clear (no reminder for that merge request until its state changes), kept in
-  `merge_requests.json` keyed by merge request and state.
 - **Show who approved each merge request**: "Approved by you" when the user approved it, and
   "Approved by N" (names on hover) when others did, on both lists. A pure `workspace-model`
   function from `GET /projects/:id/merge_requests/:iid/approvals` (`approved_by`), fetched

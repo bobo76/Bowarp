@@ -485,7 +485,8 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   there has the dot; Mark as read and M act on it too. [UX agent]
 - **Keys on the page** (plain letters, like Git's S / U / B): Up/Down/Home/End/PageUp/PageDown
   move through both sections, Enter opens, R refreshes, P opens the project picker, M marks the
-  selected row read without opening it (nothing when it isn't new) [pipeline]; Tab walks
+  selected row read without opening it (nothing when it isn't new) [pipeline], S and X snooze
+  or stop its reminders (see Snooze) [UX agent]; Tab walks
   header buttons and the list. [UX agent]
 - **States come from GitLab's timestamps only** (never the local clock), computed by a pure
   workspace-model function from the merge request, its discussions (system notes ignored)
@@ -557,7 +558,7 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   or the last "marked as ready" note; your turn: while the page shows "threads to address" for the user's own merge request, since
   the earliest reviewer note still unanswered in those threads [pipeline]; threads open: the
   author's last reply or push), then again every "Remind again every" after it was last given. A
-  new reason or start is a new state (what the next step's Snooze and Clear key on). Checked
+  new reason or start is a new state (what Snooze and Stop reminding key on). Checked
   only at polls, no timer of its own; one due while the app was closed comes once at the next
   poll. Drafts never remind, and becoming one drops a due reminder. Opening the merge request,
   Mark as read or M takes it out of the count until the next repeat; showing a toast doesn't.
@@ -570,6 +571,27 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Reminders switch too (value kept), like the subscription rows; either switch off disables the
   sliders. [pipeline] Off: no reminder toasts, clocks or counts. Sliders, like Check every,
   over a preset dropdown. [UX agent]
+- **Snooze and Stop reminding live on the row, not the toast**: the right-click menu adds a
+  "Snooze" submenu (1 hour, 4 hours, 1 day, 1 week) and "Stop reminding" on a row whose current
+  state was reminded at least once, and the page keys S (the same presets as a menu at the
+  row) and X; a toast click already selects the row, so it is one step away. Rejected: a toast
+  action button (gpui-component allows one, which turns auto-hide off, so reminders would pile
+  up, and toasts take no keyboard). "Stop reminding" over the spec's "clear": clearing already
+  means Mark as read's effect on the clock. Either takes the clock out of the count at once
+  and closes that merge request's toast (also a news one); the dot (news) is untouched.
+  [UX agent] [pipeline]
+- **A snooze or stop holds only for the state it was given in** (reason and start): a new
+  state forgets it and follows the usual delays from its own start. A snooze ending reminds
+  at the next poll where the state still holds, as a fresh reminder (toast, clock, count),
+  the repeat counting from then; its end is a local time, like the last reminder. Stopped,
+  nothing until the state changes. [UX agent]
+- **A snoozed or stopped row says so in words** at the end of its second line, muted:
+  "Snoozed until Fri 14:00" (with the date, "Fri 25 Dec 14:00", when more than six days
+  ahead; absolute, no timer; dropped once past when the page renders) or
+  "Reminders stopped"; no icon, the mark spot staying for what needs action. The menu and S's
+  menu then add "Resume reminders" and X toggles a stop, which is the undo (no undo toast);
+  resuming lets the usual timing decide at the next poll. Hidden while Reminders is off.
+  [UX agent]
 
 ## Remote hosts (Settings page)
 

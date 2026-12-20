@@ -10,28 +10,32 @@
 //! [`PollView::new_keys`]) and how many ([`new_count`]), found again after each poll and each
 //! merge request opened or marked read. The same check gives the reminders due (toasted like
 //! alerts) and which listed merge requests have one the user hasn't seen (the rows' clocks,
-//! [`PollView::reminder_keys`], also counted), from the reminders the board last read.
+//! [`PollView::reminder_keys`], also counted), from the reminders the board last read, and
+//! where the reminded ones stand ([`PollView::reminder_holds`]: [`snooze`],
+//! [`stop_reminders`], [`resume_reminders`], kept in the same file).
 //! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions and diff versions of the merge requests whose `updated_at` changed since they
 //! were read (their review states), a few at a time; a failed read keeps that state.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::join_all;
 use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Task};
+use jiff::tz::TimeZone;
 use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::merge_requests::{
     self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, Sections,
 };
 use workspace_model::gitlab::projects::Project;
-use workspace_model::gitlab::reminders::{self, ReminderDelays, Reminders};
+use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
+use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
-use workspace_model::gitlab::seen::{Alert, Reminding, SeenFile, SeenState, Snapshot};
+use workspace_model::gitlab::seen::{Alert, Changed, Reminding, SeenFile, SeenState, Snapshot};
 
 use crate::gitlab_connection::{self, Fetch};
 use crate::gitlab_token::{self, GitLabTokens};
@@ -65,6 +69,8 @@ pub struct MergeRequestPoller {
     sections: Arc<Sections>,
     /// The local time (`HH:MM`) of the last good poll.
     updated: Option<SharedString>,
+    /// The system time zone as that poll read it (off the UI thread).
+    time_zone: Option<TimeZone>,
     /// A refresh the user asked for (or the first poll) runs.
     refreshing: bool,
     /// Set by [`start`]: follows the settings and the token.
@@ -82,6 +88,9 @@ pub struct MergeRequestPoller {
     reminders_on: bool,
     /// The listed merge requests with a reminder not seen, by [`Self::seen_state`].
     reminder_keys: Arc<BTreeSet<Key>>,
+    /// Where the reminders of the listed merge requests reminded for their state stand, by
+    /// [`Self::seen_state`]; none while off.
+    reminder_holds: Arc<BTreeMap<Key, ReminderHold>>,
 }
 
 impl Global for MergeRequestPoller {}
@@ -99,6 +108,11 @@ pub struct PollView {
     pub new_keys: Arc<BTreeSet<Key>>,
     /// The listed merge requests with a reminder the user hasn't seen: a clock (the dot wins).
     pub reminder_keys: Arc<BTreeSet<Key>>,
+    /// The listed merge requests reminded for their current state, and whether that is
+    /// snoozed or stopped: their menus offer Snooze and Stop reminding.
+    pub reminder_holds: Arc<BTreeMap<Key, ReminderHold>>,
+    /// The time zone a snooze's end shows in (none before a good poll).
+    pub time_zone: Option<TimeZone>,
 }
 
 /// What the page shows of the poller now.
@@ -115,6 +129,8 @@ pub fn view(cx: &App) -> PollView {
         refreshing: poller.refreshing,
         new_keys: poller.new_keys.clone(),
         reminder_keys: poller.reminder_keys.clone(),
+        reminder_holds: poller.reminder_holds.clone(),
+        time_zone: poller.time_zone.clone(),
     }
 }
 
@@ -143,6 +159,18 @@ pub fn inject_alerts(alerts: Vec<Alert>, cx: &mut App) {
 pub fn inject_new_count(count: usize, cx: &mut App) {
     let count = u64::try_from(count).expect("a test's count");
     poller_mut(cx).new_keys = Arc::new((0..count).map(|iid| (0, iid)).collect());
+}
+
+/// Reminder holds as a poll would leave them, with a time zone (tests of the rows' words).
+#[cfg(test)]
+pub fn inject_reminder_holds(
+    holds: impl IntoIterator<Item = (Key, ReminderHold)>,
+    zone: TimeZone,
+    cx: &mut App,
+) {
+    let poller = poller_mut(cx);
+    poller.reminder_holds = Arc::new(holds.into_iter().collect());
+    poller.time_zone = Some(zone);
 }
 
 /// Reminders not seen as a poll would leave them (tests of the clocks).
@@ -175,6 +203,62 @@ pub fn counts_a_reminder(cx: &App) -> bool {
 /// The user opened merge request `key` or marked it read, last updated at `updated` (GitLab's
 /// time): it is read until then, in `merge_requests.json` (off the UI thread); the count follows.
 pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
+    change_seen(cx, move |seen, url| seen.mark_read(url, key, updated));
+}
+
+/// Snooze merge request `key`'s reminders for `hours` from now (local), for its current
+/// state: its clock leaves the count at once (`merge_requests.json`, off the UI thread).
+pub fn snooze(key: Key, hours: u32, cx: &mut App) {
+    choose_reminders(
+        key,
+        move |state| ReminderChoice::snooze(state, hours, now()),
+        cx,
+    );
+}
+
+/// No reminder for merge request `key` until its state changes; its clock leaves the count.
+pub fn stop_reminders(key: Key, cx: &mut App) {
+    choose_reminders(key, ReminderChoice::Stop, cx);
+}
+
+/// Merge request `key`'s reminders follow the usual timing again, at the next poll.
+pub fn resume_reminders(key: Key, cx: &mut App) {
+    change_seen(cx, move |seen, url| {
+        seen.choose_reminders(url, key, ReminderChoice::Resume)
+    });
+}
+
+/// Apply `choice`, given merge request `key`'s current reminder state (computed off the UI
+/// thread); nothing when it has no reminder.
+fn choose_reminders(
+    key: Key,
+    choice: impl FnOnce(ReminderState) -> ReminderChoice + Send + 'static,
+    cx: &mut App,
+) {
+    let Some(state) = cx
+        .try_global::<MergeRequestPoller>()
+        .filter(|poller| poller.reminder_holds.contains_key(&key))
+        .and_then(|poller| poller.board.reminder(key))
+        .map(|reminder| reminder.state)
+    else {
+        return;
+    };
+    change_seen(cx, move |seen, url| {
+        seen.choose_reminders(url, key, choice(state))
+    });
+}
+
+/// The local time in seconds since 1970.
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
+/// Change `merge_requests.json` off the UI thread for this instance's URL; the state it
+/// leaves is kept (`take_marked`) and the count follows.
+fn change_seen(
+    cx: &mut App,
+    change: impl FnOnce(&SeenFile, &str) -> Changed<bool> + Send + 'static,
+) {
     let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
         return;
     };
@@ -184,7 +268,7 @@ pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
     let url = poller.board_url.clone();
     cx.spawn(async move |cx| {
         let changed = cx
-            .background_spawn(async move { seen.mark_read(&url, key, updated) })
+            .background_spawn(async move { change(&seen, &url) })
             .await;
         if let Err(error) = changed.written {
             log::warn!("failed to update merge_requests.json: {error}");
@@ -194,7 +278,7 @@ pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
     .detach();
 }
 
-/// The state a mark left: kept when newer than the state kept, even when the count stays, so
+/// The state a change left: kept when newer than the state kept, even when the count stays, so
 /// a poll finishing late cannot bring back a state without the mark.
 fn take_marked(snapshot: Option<Snapshot>, cx: &mut App) {
     let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
@@ -355,13 +439,17 @@ impl MergeRequestPoller {
     /// Find the listed merge requests with something new, and those with a reminder not seen
     /// (the kept sets when unchanged).
     fn find_new(&mut self) {
-        let (new, reminded) = match &self.seen_state {
+        let (new, reminded, holds) = match &self.seen_state {
             Some(snapshot) => (
                 self.new_in(&snapshot.state),
                 self.reminded_in(&snapshot.state),
+                self.holds_in(&snapshot.state),
             ),
             None => Default::default(),
         };
+        if *self.reminder_holds != holds {
+            self.reminder_holds = Arc::new(holds);
+        }
         if *self.new_keys != new {
             self.new_keys = Arc::new(new);
         }
@@ -377,6 +465,16 @@ impl MergeRequestPoller {
         }
         let reminder = |key| self.board.reminder(key);
         state.reminder_keys(&self.board_url, self.sections.requests(), reminder)
+    }
+
+    /// Where the reminders of the listed merge requests reminded for their state stand by
+    /// `state`; none while off.
+    fn holds_in(&self, state: &SeenState) -> BTreeMap<Key, ReminderHold> {
+        if !self.reminders_on {
+            return BTreeMap::new();
+        }
+        let reminder = |key| self.board.reminder(key);
+        state.reminder_holds(&self.board_url, self.sections.requests(), reminder)
     }
 
     /// The listed merge requests with something new by `state`.
@@ -456,13 +554,14 @@ fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App)
 fn finish_poll(
     outcome: PollOutcome,
     seen: SeenCheck,
-    time: SharedString,
+    (time, zone): (SharedString, TimeZone),
     cx: &mut App,
 ) -> Option<Duration> {
     let poller = poller_mut(cx);
     poller.record_alerts(seen.alerts);
     if poller.board.apply(outcome) {
         poller.updated = Some(time);
+        poller.time_zone = Some(zone);
     }
     poller.refreshing = false;
     poller.sections = Arc::new(poller.board.sections());
@@ -480,18 +579,25 @@ struct SeenCheck {
 }
 
 /// One poll: the token read again, the user, then each project's list, then its alerts; with
-/// the local time it ended (read off the UI thread: the time zone may be read from disk).
+/// the local time it ended and the time zone (read off the UI thread: it may be read from
+/// disk).
 async fn poll(
     target: &Target,
     fetch: &Fetch,
     cx: &AsyncApp,
-) -> (PollOutcome, SeenCheck, SharedString) {
+) -> (PollOutcome, SeenCheck, (SharedString, TimeZone)) {
     let outcome = poll_lists(target, fetch, cx).await;
     let (outcome, seen) = check_alerts(target, outcome, cx).await;
-    let time = cx
-        .background_spawn(async { jiff::Zoned::now().strftime(UPDATED_FORMAT).to_string() })
+    let (time, zone) = cx
+        .background_spawn(async {
+            let now = jiff::Zoned::now();
+            (
+                now.strftime(UPDATED_FORMAT).to_string(),
+                now.time_zone().clone(),
+            )
+        })
         .await;
-    (outcome, seen, time.into())
+    (outcome, seen, (time.into(), zone))
 }
 
 /// A good poll checked against `merge_requests.json` off the UI thread (the poll moves there

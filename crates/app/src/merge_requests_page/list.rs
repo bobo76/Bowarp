@@ -6,8 +6,9 @@
 //! request with something new has a green dot in the row's left padding, and its project header
 //! one after its count, until it is opened or marked read; one with a reminder not seen has an
 //! alarm clock there instead (the dot wins), on its header too when no row there has a dot.
+//! A snoozed or stopped row says so at the end of its second line, muted.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,10 +21,12 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
+use jiff::tz::TimeZone;
 use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
+use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
 
-use super::MergeRequestsPage;
+use super::{MergeRequestsPage, reminder_menu};
 use crate::assets::{ALARM_CLOCK_ICON, CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
 use crate::merge_request_poller::{self, PollView};
 use crate::{sidebar, window_background};
@@ -53,8 +56,8 @@ pub(super) fn child_index(index: usize, sections: &Sections) -> usize {
     1 + mine_children + 1 + at + merge_requests::groups_through(&sections.to_review, at)
 }
 
-/// The time now in seconds since 1970, for the rows' ages.
-fn now() -> i64 {
+/// The time now in seconds since 1970, for the rows' ages and snoozes.
+pub(super) fn now() -> i64 {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -93,6 +96,10 @@ struct RowContext {
     new_keys: Arc<BTreeSet<Key>>,
     /// The merge requests with a reminder not seen.
     reminder_keys: Arc<BTreeSet<Key>>,
+    /// The merge requests reminded for their state, and whether it is snoozed or stopped.
+    holds: Arc<BTreeMap<Key, ReminderHold>>,
+    /// The time zone a snooze's end shows in.
+    zone: Option<TimeZone>,
 }
 
 /// The mark in a row's left padding or after a project header's count.
@@ -124,6 +131,16 @@ impl RowContext {
         self.reminder_keys.contains(&key).then_some(Mark::Reminder)
     }
 
+    /// Where merge request `key`'s reminders stand now, when it was reminded for its state.
+    fn hold(&self, key: Key) -> Option<ReminderHold> {
+        self.holds.get(&key).map(|hold| hold.at(self.now))
+    }
+
+    /// The row's words for a snoozed or stopped merge request.
+    fn hold_text(&self, hold: Option<ReminderHold>) -> Option<String> {
+        hold?.text(self.zone.as_ref()?, self.now)
+    }
+
     /// A project group's mark: a dot when a row has one, else a clock when a row has one.
     fn group_mark(&self, group: &[MergeRequest]) -> Option<Mark> {
         let marks = group
@@ -142,6 +159,8 @@ impl MergeRequestsPage {
             selected: self.selected.and_then(|key| sections.position(key)),
             new_keys: view.new_keys.clone(),
             reminder_keys: view.reminder_keys.clone(),
+            holds: view.reminder_holds.clone(),
+            zone: view.time_zone.clone(),
         };
         let mut list = div()
             .id("merge-requests-list")
@@ -216,6 +235,9 @@ impl MergeRequestsPage {
         let selected = rows.selected == Some(index);
         let key = (request.project_id, request.iid);
         let mark = rows.mark(key);
+        let hold = rows.hold(key);
+        let hold_text = rows.hold_text(hold);
+        let snooze_menu = self.snooze_menu_at(key);
         let url: SharedString = request.web_url.clone().into();
         let menu_url = url.clone();
         let updated = request.updated;
@@ -245,9 +267,18 @@ impl MergeRequestsPage {
                 title_line(index, request, section, cx)
                     .children(mark.map(|mark| row_mark(index, mark, cx))),
             )
-            .child(detail_line(index, request, section, rows.now, cx))
-            .context_menu(move |menu, _, _| {
-                request_menu(menu, &menu_url, key, updated, mark.is_some())
+            .child(
+                detail_line(index, request, section, rows.now, cx)
+                    .children(hold_text.map(|text| hold_words(index, text))),
+            )
+            .when(snooze_menu.is_some(), |row| row.relative())
+            .children(snooze_menu)
+            .context_menu(move |menu, window, cx| {
+                let menu = request_menu(menu, &menu_url, key, updated, mark.is_some());
+                match hold {
+                    Some(hold) => reminder_menu::row_items(menu, key, hold, window, cx),
+                    None => menu,
+                }
             })
             .into_any_element()
     }
@@ -388,6 +419,14 @@ fn state_icon(icon: StateIcon) -> Icon {
         StateIcon::Users => Icon::empty().path(USERS_ICON),
         StateIcon::Unknown => Icon::empty().path(QUESTION_ICON),
     }
+}
+
+/// A snoozed or stopped row's words (`merge-request-hold-<index>`), after its age.
+fn hold_words(index: usize, text: String) -> Div {
+    div()
+        .debug_selector(move || format!("merge-request-hold-{index}"))
+        .flex_none()
+        .child(format!(" · {text}"))
 }
 
 /// The !iid and the author (To review only), then the age since the last update with the

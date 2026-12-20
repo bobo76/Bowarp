@@ -420,7 +420,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   late; the age in a reminder's text is fixed when it shows. A merge request whose comments
   couldn't be read yet (first check after a failure or a 429) reminds at a later check. A
   state that ends and returns with the same start time (a thread resolved, then open again)
-  shows its old clock again without a new reminder.
+  shows its old clock again without a new reminder, and gets its stop or snooze back. A snooze
+  ends by this computer's clock; one that ended while the app was closed reminds at the next
+  check.
 - Merge request count: it shows only after the first check of each run, and a merge request
   opened in another instance leaves this one's count at the next check. Your own new merge
   requests never count until someone else comments. Merge requests first seen by a version
