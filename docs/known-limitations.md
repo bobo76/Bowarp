@@ -414,7 +414,13 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   a log warning, until it can; a missing or broken file counts as nothing seen.
 - Merge request reminders: a Draft marked ready on GitLab before 14 (other note text: "unmarked
   as a Work In Progress") counts "ready for" from the creation time, so a long-open Draft
-  readied today reminds at once.
+  readied today reminds at once. Reminders come only at checks while the app runs (one due while
+  it was closed comes once at the next check). The delays count nights and weekends. Due times
+  compare GitLab's times with this computer's clock, so a clock off by hours reminds early or
+  late; the age in a reminder's text is fixed when it shows. A merge request whose comments
+  couldn't be read yet (first check after a failure or a 429) reminds at a later check. A
+  state that ends and returns with the same start time (a thread resolved, then open again)
+  shows its old clock again without a new reminder.
 - Merge request count: it shows only after the first check of each run, and a merge request
   opened in another instance leaves this one's count at the next check. Your own new merge
   requests never count until someone else comments. Merge requests first seen by a version

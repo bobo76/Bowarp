@@ -3,10 +3,13 @@
 //! why and since when ([`reminder_state`]), and whether a reminder is due
 //! ([`ReminderDelays::due`]). Times are GitLab's, in seconds since 1970. Drafts never remind.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::merge_requests::MergeRequest;
-use super::review_state::{Activity, ReviewState, Thread, review_state};
+use super::merge_requests::{self, MergeRequest, Polled};
+use super::review_state::{Activity, Key, ReviewState, Thread, review_state};
 
 #[cfg(test)]
 mod tests;
@@ -116,6 +119,120 @@ fn state(reason: ReminderReason, since: i64) -> ReminderState {
     ReminderState { reason, since }
 }
 
+/// A reminder as its toast says it: the state, and who or what it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    pub state: ReminderState,
+    pub detail: ReminderDetail,
+}
+
+/// What a reminder's text names beyond its reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReminderDetail {
+    NoReviewYet,
+    /// Who wrote the earliest unanswered note.
+    YourTurn {
+        name: String,
+    },
+    /// The author, whether a push (not a reply) came last, and the open threads the user wrote
+    /// in.
+    ThreadsOpen {
+        author: String,
+        pushed: bool,
+        open: usize,
+    },
+}
+
+/// The reminders of merge requests by key, as the last polls read them.
+pub type Reminders = BTreeMap<Key, Arc<Reminder>>;
+
+/// [`reminder_state`] with what its text names.
+pub fn reminder(request: &MergeRequest, activity: &Activity, user_id: u64) -> Option<Reminder> {
+    let state = reminder_state(request, activity, user_id)?;
+    let detail = match state.reason {
+        ReminderReason::NoReviewYet => ReminderDetail::NoReviewYet,
+        ReminderReason::YourTurn => ReminderDetail::YourTurn {
+            name: note_author_at(activity, state.since),
+        },
+        ReminderReason::ThreadsOpen => threads_open_detail(request, activity, user_id, state),
+    };
+    Some(Reminder { state, detail })
+}
+
+/// Who wrote the note made at `time` (the earliest unanswered one).
+fn note_author_at(activity: &Activity, time: i64) -> String {
+    activity
+        .notes()
+        .find(|note| note.created == time)
+        .map(|note| note.author.clone())
+        .unwrap_or_default()
+}
+
+fn threads_open_detail(
+    request: &MergeRequest,
+    activity: &Activity,
+    user_id: u64,
+    state: ReminderState,
+) -> ReminderDetail {
+    let open = activity
+        .threads
+        .iter()
+        .filter(|thread| thread.open() && thread.written_in_by(user_id))
+        .count();
+    ReminderDetail::ThreadsOpen {
+        author: request.author.clone(),
+        pushed: activity.pushes.contains(&state.since),
+        open,
+    }
+}
+
+impl Reminder {
+    /// The toast's words after the project and !iid, with a coarse age at `now`.
+    pub fn text(&self, now: i64) -> String {
+        let age = merge_requests::age(self.state.since, now);
+        let reason = match &self.detail {
+            ReminderDetail::NoReviewYet => format!("no review yet, ready for {age}"),
+            ReminderDetail::YourTurn { name } => format!("your turn, {name} commented {age} ago"),
+            ReminderDetail::ThreadsOpen {
+                author,
+                pushed,
+                open,
+            } => {
+                let moved = if *pushed { "pushed" } else { "replied" };
+                let threads = if *open == 1 { "thread" } else { "threads" };
+                format!("{author} {moved} {age} ago, {open} {threads} still open")
+            }
+        };
+        format!("Reminder: {reason}")
+    }
+}
+
+/// The reminders of `polled`'s listed merge requests: from the activities it read, else as
+/// `kept` (the last polls'); none for a Draft.
+pub fn poll_reminders(polled: &Polled, kept: &Reminders) -> Reminders {
+    let read: BTreeMap<Key, &Activity> = polled
+        .reviews
+        .iter()
+        .filter_map(|(key, read)| Some((*key, read.as_ref().ok()?)))
+        .collect();
+    let listed = polled
+        .projects
+        .iter()
+        .filter_map(|(_, list)| list.as_ref().ok());
+    listed
+        .flatten()
+        .filter(|request| !request.draft)
+        .filter_map(|request| {
+            let key = (request.project_id, request.iid);
+            let found = match read.get(&key) {
+                Some(activity) => reminder(request, activity, polled.user_id).map(Arc::new),
+                None => kept.get(&key).cloned(),
+            };
+            Some((key, found?))
+        })
+        .collect()
+}
+
 /// When anyone but `author_id` first wrote a note.
 fn first_review_note(activity: &Activity, author_id: u64) -> Option<i64> {
     activity
@@ -134,15 +251,13 @@ pub struct ReminderDelays {
 
 impl ReminderDelays {
     /// Whether `state` is due at `now`: once it has lasted "Remind after", then every
-    /// "Remind again every" after `last_reminded`. A last reminder before `state` began was
-    /// for an earlier state and doesn't count.
+    /// "Remind again every" after `last_reminded`, the last reminder for this `state` (none:
+    /// no reminder yet for it; the caller tells which state a reminder was for).
     pub fn due(self, state: ReminderState, now: i64, last_reminded: Option<i64>) -> bool {
         if now < state.since + self.after.seconds() {
             return false;
         }
-        last_reminded
-            .filter(|&last| last >= state.since)
-            .is_none_or(|last| now >= last + self.again.seconds())
+        last_reminded.is_none_or(|last| now >= last + self.again.seconds())
     }
 }
 

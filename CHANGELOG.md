@@ -5,6 +5,12 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: reminders about stuck merge requests, as an in-app notification and an alarm
+  clock on the row and its project header, counted with the news: one nobody has reviewed yet,
+  yours with threads to address, or one where the author answered but your threads are still
+  open. Settings → Merge Requests → Reminders: a switch, "Remind after" and "Remind again every"
+  (hours, 24 by default).
+
 - Merge Requests page: a green dot marks a merge request with something new (one you haven't
   opened yet, or a comment by someone else since you last looked), and its project's header;
   opening it, "Mark as read" in its right-click menu or M clears it.

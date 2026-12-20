@@ -6,6 +6,9 @@
 //! marks. [`SeenFile`] reads the file again before each change and writes it back
 //! (read-modify-write: a write racing another instance may lose an entry, accepted).
 //! [`SeenState::is_new`] says which merge requests have something new ("Count", the rows' dot).
+//! The same check gives the reminders due (the reminder entries): when each merge request was
+//! last reminded (the local clock) and whether the user saw it since
+//! ([`SeenState::reminder_unseen`], the rows' clock).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -15,6 +18,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use super::merge_requests::{MergeRequest, Polled};
+use super::reminders::{Reminder, ReminderDelays, Reminders};
 use super::review_state::{Activity, Key, Note, NoteTimes};
 use crate::window_state::write_atomic;
 
@@ -55,6 +59,24 @@ pub struct Seen {
     /// user hasn't opened yet.
     #[serde(default)]
     pub unopened: bool,
+    /// When a reminder was last given, by the local clock (0: never): for the repeat delay.
+    #[serde(default)]
+    pub reminded: i64,
+    /// The `since` (GitLab's time) of the state that last reminder was for (0: none).
+    #[serde(default)]
+    pub reminded_since: i64,
+    /// A reminder was given that the user hasn't seen yet (opened, or marked read).
+    #[serde(default)]
+    pub reminder_unseen: bool,
+}
+
+/// What a check needs to remind: the delays (none while reminders are off), the local time
+/// and each listed merge request's reminder.
+#[derive(Clone, Debug, Default)]
+pub struct Reminding {
+    pub delays: Option<ReminderDelays>,
+    pub now: i64,
+    pub reminders: Reminders,
 }
 
 /// One merge request's news, as one toast says it.
@@ -76,6 +98,8 @@ pub enum AlertKind {
     Commented { name: String },
     /// That many notes by others on the user's merge request since the user read it.
     Comments(usize),
+    /// A reminder fell due: its words ([`Reminder::text`]).
+    Reminder(String),
 }
 
 impl Alert {
@@ -86,6 +110,7 @@ impl Alert {
             AlertKind::ReadyForReview => "Ready for review, out of Draft".to_owned(),
             AlertKind::Commented { name } => format!("{name} commented"),
             AlertKind::Comments(count) => format!("{count} new comments"),
+            AlertKind::Reminder(text) => text.clone(),
         };
         format!("{} !{} · {news}", self.project_path, self.key.1)
     }
@@ -99,19 +124,41 @@ pub fn new_count_text(count: usize) -> String {
     }
 }
 
-/// The one toast standing for more than [`MAX_TOASTS`] merge requests' alerts.
-pub fn summary_text(count: usize) -> String {
+/// The count's tooltip words when a counted merge request has only a reminder.
+pub fn new_or_reminder_count_text(count: usize) -> String {
+    match count {
+        1 => "1 merge request with something new or a reminder".to_owned(),
+        _ => format!("{count} merge requests with something new or a reminder"),
+    }
+}
+
+/// The one toast standing for more than [`MAX_TOASTS`] merge requests' `alerts`.
+pub fn summary_text(alerts: &[Alert]) -> String {
+    let count = alerts.len();
+    if alerts
+        .iter()
+        .any(|alert| matches!(alert.kind, AlertKind::Reminder(_)))
+    {
+        return format!("{count} merge requests have news or reminders");
+    }
     format!("{count} merge requests have news")
 }
 
 impl SeenState {
     /// Take a good poll of instance `url` whose subscribed projects are `subscribed`: the
-    /// alerts it raises. A project with no entry yet is recorded silently; unsubscribed
-    /// projects and merge requests no longer open go; a project whose list failed stays.
-    pub fn check(&mut self, url: &str, polled: &Polled, subscribed: &[u64]) -> Vec<Alert> {
+    /// alerts and reminders it raises. A project with no entry yet is recorded without alerts
+    /// (its reminders due still come); unsubscribed projects and merge requests no longer open
+    /// go; a project whose list failed stays.
+    pub fn check(
+        &mut self,
+        url: &str,
+        polled: &Polled,
+        subscribed: &[u64],
+        reminding: &Reminding,
+    ) -> Vec<Alert> {
         let instance = self.instances.entry(url.to_owned()).or_default();
         instance.projects.retain(|id, _| subscribed.contains(id));
-        let poll = PollCheck::new(polled);
+        let poll = PollCheck::new(polled, reminding);
         let mut alerts = Vec::new();
         for (project, list) in &polled.projects {
             if let Ok(list) = list {
@@ -135,6 +182,7 @@ impl SeenState {
         let before = *seen;
         seen.read = seen.read.max(time);
         seen.unopened = false;
+        seen.reminder_unseen = false;
         *seen != before
     }
 
@@ -169,6 +217,38 @@ impl SeenState {
             .collect()
     }
 
+    /// Whether merge request `request` of instance `url` has a reminder the user hasn't seen,
+    /// `reminder` being its reminder now: given for this reminder's state (not an earlier
+    /// one), and neither opened nor marked read since. A Draft has none.
+    pub fn reminder_unseen(
+        &self,
+        url: &str,
+        request: &MergeRequest,
+        reminder: Option<&Reminder>,
+    ) -> bool {
+        let Some(seen) = self.seen(url, (request.project_id, request.iid)) else {
+            return false;
+        };
+        let given = reminder.is_some_and(|reminder| reminder.state.since == seen.reminded_since);
+        seen.reminder_unseen && given && !request.draft
+    }
+
+    /// The keys of `requests` (the listed ones) with a reminder the user hasn't seen
+    /// ([`Self::reminder_unseen`]): the rows' clocks; `reminder` gives a merge request's.
+    pub fn reminder_keys<'a, 'r>(
+        &self,
+        url: &str,
+        requests: impl IntoIterator<Item = &'a MergeRequest>,
+        reminder: impl Fn(Key) -> Option<&'r Reminder>,
+    ) -> BTreeSet<Key> {
+        requests
+            .into_iter()
+            .map(|request| (request, (request.project_id, request.iid)))
+            .filter(|&(request, key)| self.reminder_unseen(url, request, reminder(key)))
+            .map(|(_, key)| key)
+            .collect()
+    }
+
     /// What is known of merge request `key` of instance `url`.
     pub fn seen(&self, url: &str, (project_id, iid): Key) -> Option<Seen> {
         let requests = self.instances.get(url)?.projects.get(&project_id)?;
@@ -178,7 +258,7 @@ impl SeenState {
 
 impl Instance {
     /// Project `project_id`'s good `list`: its alerts; a project with no entry yet is
-    /// recorded silently.
+    /// recorded with its reminders only.
     fn check_project(
         &mut self,
         poll: &PollCheck,
@@ -186,21 +266,23 @@ impl Instance {
         list: &[MergeRequest],
     ) -> Vec<Alert> {
         let Some(requests) = self.projects.get_mut(&project_id) else {
-            self.projects.insert(project_id, poll.baseline(list));
-            return Vec::new();
+            let (requests, reminders) = poll.baseline(list);
+            self.projects.insert(project_id, requests);
+            return reminders;
         };
         poll.check(list, requests)
     }
 }
 
-/// A poll's user and the activities it read, by merge request.
+/// A poll's user, the activities it read, by merge request, and what reminding needs.
 struct PollCheck<'a> {
     user_id: u64,
     activities: BTreeMap<Key, &'a Activity>,
+    reminding: &'a Reminding,
 }
 
 impl<'a> PollCheck<'a> {
-    fn new(polled: &'a Polled) -> Self {
+    fn new(polled: &'a Polled, reminding: &'a Reminding) -> Self {
         let activities = polled
             .reviews
             .iter()
@@ -209,6 +291,7 @@ impl<'a> PollCheck<'a> {
         Self {
             user_id: polled.user_id,
             activities,
+            reminding,
         }
     }
 
@@ -218,21 +301,47 @@ impl<'a> PollCheck<'a> {
             .copied()
     }
 
-    /// A new project's merge requests, all alerted and read as of now: no toast.
-    fn baseline(&self, list: &[MergeRequest]) -> Requests {
-        let seen = |request: &MergeRequest| {
+    /// A new project's merge requests, all alerted and read as of now: no alert, but the
+    /// reminders due.
+    fn baseline(&self, list: &[MergeRequest]) -> (Requests, Vec<Alert>) {
+        let (mut requests, mut reminders) = (Requests::new(), Vec::new());
+        for request in list {
             let newest = self.activity(request).and_then(newest_note).unwrap_or(0);
             let now = request.updated.max(newest);
-            Seen {
+            let mut seen = Seen {
                 draft: request.draft,
                 alerted: now,
                 read: now,
-                unopened: false,
-            }
-        };
-        list.iter()
-            .map(|request| (request.iid, seen(request)))
-            .collect()
+                ..Seen::default()
+            };
+            let reminder = self.remind(request, &mut seen);
+            reminders.extend(reminder.map(|kind| alert(request, kind)));
+            requests.insert(request.iid, seen);
+        }
+        (requests, reminders)
+    }
+
+    /// `request`'s reminder when one is due: it counts as given (also when an alert shows
+    /// instead). A Draft drops the one not seen.
+    fn remind(&self, request: &MergeRequest, seen: &mut Seen) -> Option<AlertKind> {
+        if request.draft {
+            seen.reminder_unseen = false;
+            return None;
+        }
+        let (delays, now) = (self.reminding.delays?, self.reminding.now);
+        let key = (request.project_id, request.iid);
+        let reminder = self.reminding.reminders.get(&key)?;
+        // The last reminder counts only when it was for this state (GitLab's `since`, so no
+        // comparing of clocks); `reminded` is the local time, for the repeat delay.
+        let last = (seen.reminded != 0 && seen.reminded_since == reminder.state.since)
+            .then_some(seen.reminded);
+        if !delays.due(reminder.state, now, last) {
+            return None;
+        }
+        seen.reminded = now;
+        seen.reminded_since = reminder.state.since;
+        seen.reminder_unseen = true;
+        Some(AlertKind::Reminder(reminder.text(now)))
     }
 
     /// A known project's list against what was seen: its alerts; `requests` becomes the
@@ -260,6 +369,7 @@ impl<'a> PollCheck<'a> {
             alerted: request.created,
             read: request.created,
             unopened: request.author_id != self.user_id,
+            ..Seen::default()
         });
         let kind = if request.author_id == self.user_id {
             self.comments(request, &mut seen)
@@ -267,7 +377,8 @@ impl<'a> PollCheck<'a> {
             status_change(request, known)
         };
         seen.draft = request.draft;
-        (seen, kind)
+        let reminder = self.remind(request, &mut seen);
+        (seen, kind.or(reminder))
     }
 
     /// The user's merge request: a note by the user reads everything before it; notes by
@@ -363,9 +474,15 @@ impl SeenFile {
         }
     }
 
-    /// [`SeenState::check`] on the file; its result is the alerts.
-    pub fn check(&self, url: &str, polled: &Polled, subscribed: &[u64]) -> Changed<Vec<Alert>> {
-        self.change(|state| state.check(url, polled, subscribed))
+    /// [`SeenState::check`] on the file; its result is the alerts and reminders.
+    pub fn check(
+        &self,
+        url: &str,
+        polled: &Polled,
+        subscribed: &[u64],
+        reminding: &Reminding,
+    ) -> Changed<Vec<Alert>> {
+        self.change(|state| state.check(url, polled, subscribed, reminding))
     }
 
     /// [`SeenState::mark_read`] on the file.

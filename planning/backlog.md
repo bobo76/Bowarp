@@ -13,9 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show the reminders**: toasts, the clock on the row and its header, the count, and the last
-  reminder time in `merge_requests.json` (docs/ux-decisions.md "Merge Requests page", the
-  reminder entries).
 - **Snooze or clear a reminder.** Each reminder offers Snooze (a chosen number of hours) or
   Clear (no reminder for that merge request until its state changes), kept in
   `merge_requests.json` keyed by merge request and state.

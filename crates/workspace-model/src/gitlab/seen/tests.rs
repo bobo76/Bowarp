@@ -1,6 +1,9 @@
 use super::*;
 use crate::gitlab::merge_requests::Failure;
 use crate::gitlab::projects::Project;
+use std::sync::Arc;
+
+use crate::gitlab::reminders::{ReminderDetail, ReminderHours, ReminderReason, ReminderState};
 use crate::gitlab::review_state::{NoteTimes, ReviewState, Thread};
 
 const URL: &str = "https://gitlab.example.com";
@@ -69,7 +72,7 @@ fn polled(requests: Vec<MergeRequest>, reviews: Vec<(Key, Activity)>) -> Polled 
 
 fn check(state: &mut SeenState, polled: &Polled) -> Vec<AlertKind> {
     state
-        .check(URL, polled, &[APP, LIB])
+        .check(URL, polled, &[APP, LIB], &Reminding::default())
         .into_iter()
         .map(|alert| alert.kind)
         .collect()
@@ -110,7 +113,12 @@ fn a_project_seen_for_the_first_time_is_recorded_without_alerts() {
     let polled = polled(vec![request(APP, 3, BOB, false)], Vec::new());
     assert!(
         state
-            .check("https://other.example.com", &polled, &[APP])
+            .check(
+                "https://other.example.com",
+                &polled,
+                &[APP],
+                &Reminding::default()
+            )
             .is_empty()
     );
 }
@@ -228,7 +236,12 @@ fn closed_merge_requests_and_unsubscribed_projects_go_and_failed_lists_stay() {
     );
     assert!(check(&mut state, &polled(Vec::new(), Vec::new())).is_empty());
     assert!(state.seen(URL, (APP, 1)).is_none(), "merged or closed");
-    state.check(URL, &polled(Vec::new(), Vec::new()), &[APP]);
+    state.check(
+        URL,
+        &polled(Vec::new(), Vec::new()),
+        &[APP],
+        &Reminding::default(),
+    );
     assert!(state.seen(URL, (LIB, 5)).is_none(), "unsubscribed");
 }
 
@@ -263,7 +276,20 @@ fn alert_texts_name_the_project_and_iid() {
         alert(AlertKind::Comments(4)).text(),
         "group/app !12 · 4 new comments"
     );
-    assert_eq!(summary_text(5), "5 merge requests have news");
+    let news = vec![alert(opened(BOB)); 5];
+    assert_eq!(summary_text(&news), "5 merge requests have news");
+    let mut both = news.clone();
+    both.push(alert(AlertKind::Reminder(
+        "Reminder: no review yet".to_owned(),
+    )));
+    assert_eq!(
+        summary_text(&both),
+        "6 merge requests have news or reminders"
+    );
+    assert_eq!(
+        alert(AlertKind::Reminder("Reminder: no review yet".to_owned())).text(),
+        "group/app !12 · Reminder: no review yet"
+    );
 }
 
 /// Whether `request` is new for Ada with `notes` (author, time) read, or none read.
@@ -372,9 +398,19 @@ fn each_change_of_the_file_gives_a_newer_snapshot() {
     let file = SeenFile::new(dir.join("merge_requests.json"));
     let theirs = request(APP, 1, BOB, false);
     let first = file
-        .check(URL, &polled(Vec::new(), Vec::new()), &[APP])
+        .check(
+            URL,
+            &polled(Vec::new(), Vec::new()),
+            &[APP],
+            &Reminding::default(),
+        )
         .snapshot;
-    let second = file.check(URL, &polled(vec![theirs.clone()], Vec::new()), &[APP]);
+    let second = file.check(
+        URL,
+        &polled(vec![theirs.clone()], Vec::new()),
+        &[APP],
+        &Reminding::default(),
+    );
     let (first, second) = (first.unwrap(), second.snapshot.unwrap());
     assert!(second.version > first.version);
     assert!(second.state.is_new(URL, &theirs, None));
@@ -391,7 +427,8 @@ fn a_file_from_before_the_count_reads_as_opened() {
     let text =
         r#"{"instances":{"u":{"projects":{"10":{"1":{"draft":false,"alerted":5,"read":5}}}}}}"#;
     let state: SeenState = serde_json::from_str(text).unwrap();
-    assert!(!state.seen("u", (APP, 1)).unwrap().unopened);
+    let seen = state.seen("u", (APP, 1)).unwrap();
+    assert!(!seen.unopened && seen.reminded == 0 && !seen.reminder_unseen);
 }
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -406,7 +443,7 @@ fn the_file_is_read_before_each_change_and_written_when_it_changed() {
     let path = dir.join("merge_requests.json");
     let file = SeenFile::new(path.clone());
     let first = polled(vec![request(APP, 1, BOB, true)], Vec::new());
-    let changed = file.check(URL, &first, &[APP]);
+    let changed = file.check(URL, &first, &[APP], &Reminding::default());
     assert!(changed.result.is_empty() && changed.written.is_ok());
     assert!(file.load().unwrap().seen(URL, (APP, 1)).unwrap().draft);
     // Another instance recorded the merge request out of Draft (and alerted it).
@@ -415,18 +452,25 @@ fn the_file_is_read_before_each_change_and_written_when_it_changed() {
         URL,
         &polled(vec![request(APP, 1, BOB, false)], Vec::new()),
         &[APP],
+        &Reminding::default(),
     );
     fs::write(&path, serde_json::to_string(&other).unwrap()).unwrap();
     let ready = polled(vec![request(APP, 1, BOB, false)], Vec::new());
     assert!(
-        file.check(URL, &ready, &[APP]).result.is_empty(),
+        file.check(URL, &ready, &[APP], &Reminding::default())
+            .result
+            .is_empty(),
         "taken by the other instance"
     );
     file.mark_read(URL, (APP, 1), 700).written.unwrap();
     assert_eq!(file.load().unwrap().seen(URL, (APP, 1)).unwrap().read, 700);
     // A broken file is nothing seen: the project is recorded again, silently.
     fs::write(&path, "{not json").unwrap();
-    assert!(file.check(URL, &ready, &[APP]).result.is_empty());
+    assert!(
+        file.check(URL, &ready, &[APP], &Reminding::default())
+            .result
+            .is_empty()
+    );
     assert!(file.load().unwrap().seen(URL, (APP, 1)).is_some());
     let _ = fs::remove_dir_all(&dir);
 }
@@ -440,7 +484,7 @@ fn a_read_error_other_than_a_missing_file_changes_nothing() {
     let file = SeenFile::new(path.clone());
     assert!(file.load().is_err());
     let first = polled(vec![request(APP, 1, BOB, true)], Vec::new());
-    let changed = file.check(URL, &first, &[APP]);
+    let changed = file.check(URL, &first, &[APP], &Reminding::default());
     assert!(changed.result.is_empty() && changed.written.is_err());
     assert!(changed.snapshot.is_none(), "nothing read, no state");
     assert!(file.mark_read(URL, (APP, 1), 700).written.is_err());
@@ -450,4 +494,193 @@ fn a_read_error_other_than_a_missing_file_changes_nothing() {
         file.load().unwrap() == SeenState::default(),
         "a missing file is nothing seen"
     );
+}
+
+const DAY: i64 = 24 * 3600;
+
+/// A day's delays, at `now`, with merge request `key` reminding since 200 (no review yet).
+fn reminding(now: i64, keys: &[Key]) -> Reminding {
+    reminding_since(now, 200, keys)
+}
+
+fn reminding_since(now: i64, since: i64, keys: &[Key]) -> Reminding {
+    let reminder = Arc::new(Reminder {
+        state: ReminderState {
+            reason: ReminderReason::NoReviewYet,
+            since,
+        },
+        detail: ReminderDetail::NoReviewYet,
+    });
+    Reminding {
+        delays: Some(ReminderDelays {
+            after: ReminderHours::new(24.),
+            again: ReminderHours::new(24.),
+        }),
+        now,
+        reminders: keys.iter().map(|&key| (key, reminder.clone())).collect(),
+    }
+}
+
+fn remind(state: &mut SeenState, polled: &Polled, reminding: &Reminding) -> Vec<AlertKind> {
+    state
+        .check(URL, polled, &[APP], reminding)
+        .into_iter()
+        .map(|alert| alert.kind)
+        .collect()
+}
+
+fn reminder_text(days: i64) -> AlertKind {
+    AlertKind::Reminder(format!("Reminder: no review yet, ready for {days} d"))
+}
+
+#[test]
+fn a_due_reminder_comes_once_then_again_after_the_repeat_delay() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    let poll = polled(theirs, Vec::new());
+    let at = |now| reminding(now, &[(APP, 1)]);
+    assert!(
+        remind(&mut state, &poll, &at(200 + DAY - 1)).is_empty(),
+        "not yet"
+    );
+    assert_eq!(
+        remind(&mut state, &poll, &at(200 + DAY)),
+        [reminder_text(1)]
+    );
+    assert!(
+        remind(&mut state, &poll, &at(200 + DAY + 60)).is_empty(),
+        "given"
+    );
+    assert!(remind(&mut state, &poll, &at(200 + 2 * DAY - 1)).is_empty());
+    assert_eq!(
+        remind(&mut state, &poll, &at(200 + 2 * DAY)),
+        [reminder_text(2)]
+    );
+    assert_eq!(state.seen(URL, (APP, 1)).unwrap().reminded, 200 + 2 * DAY);
+}
+
+#[test]
+fn a_new_state_waits_its_own_first_delay_whatever_the_local_clock_says() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    let poll = polled(theirs, Vec::new());
+    assert_eq!(
+        remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)])),
+        [reminder_text(1)]
+    );
+    // A new state that began (GitLab time) before the local time of the last reminder, as
+    // with a local clock running ahead: it is due after its own delay, not the repeat one.
+    let since = 200 + DAY - 100;
+    let now = since + DAY;
+    assert_eq!(
+        remind(&mut state, &poll, &reminding_since(now, since, &[(APP, 1)])),
+        [reminder_text(1)]
+    );
+    let seen = state.seen(URL, (APP, 1)).unwrap();
+    assert_eq!((seen.reminded, seen.reminded_since), (now, since));
+}
+
+#[test]
+fn nothing_reminds_while_reminders_are_off() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    let off = Reminding {
+        delays: None,
+        ..reminding(200 + 9 * DAY, &[(APP, 1)])
+    };
+    assert!(remind(&mut state, &polled(theirs, Vec::new()), &off).is_empty());
+    assert_eq!(state.seen(URL, (APP, 1)).unwrap().reminded, 0);
+}
+
+#[test]
+fn an_alert_beats_a_reminder_that_still_counts_as_given() {
+    let mut state = known(Vec::new(), Vec::new());
+    let poll = polled(vec![request(APP, 1, BOB, false)], Vec::new());
+    let now = 200 + 3 * DAY;
+    assert_eq!(
+        remind(&mut state, &poll, &reminding(now, &[(APP, 1)])),
+        [opened(BOB)]
+    );
+    let seen = state.seen(URL, (APP, 1)).unwrap();
+    assert!(seen.reminded == now && seen.reminder_unseen);
+}
+
+#[test]
+fn a_project_seen_for_the_first_time_reminds_of_what_is_stuck() {
+    let mut state = SeenState::default();
+    let poll = polled(vec![request(APP, 1, BOB, false)], Vec::new());
+    assert_eq!(
+        remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)])),
+        [reminder_text(1)],
+        "no alert, but the reminder"
+    );
+}
+
+#[test]
+fn a_reminder_given_for_an_earlier_state_shows_no_clock() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    let poll = polled(theirs.clone(), Vec::new());
+    remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)]));
+    assert_eq!(clocks(&state, &theirs), [(APP, 1)], "given for this state");
+    let later = Reminder {
+        state: ReminderState {
+            reason: ReminderReason::NoReviewYet,
+            since: 200 + DAY + 1,
+        },
+        detail: ReminderDetail::NoReviewYet,
+    };
+    assert!(
+        state
+            .reminder_keys(URL, &theirs, |_| Some(&later))
+            .is_empty()
+    );
+}
+
+/// The keys of `requests` with a reminder Ada hasn't seen, all reminding since 200.
+fn clocks(state: &SeenState, requests: &[MergeRequest]) -> Vec<Key> {
+    let reminders = reminding(0, &[(APP, 1)]).reminders;
+    let reminder = |key| reminders.get(&key).map(|reminder| &**reminder);
+    state
+        .reminder_keys(URL, requests, reminder)
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn a_reminder_shows_until_opened_or_marked_read_and_comes_back_at_the_repeat() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    let poll = polled(theirs.clone(), Vec::new());
+    assert!(clocks(&state, &theirs).is_empty(), "none given yet");
+    remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)]));
+    assert_eq!(clocks(&state, &theirs), [(APP, 1)]);
+    assert!(
+        state.mark_read(URL, (APP, 1), 200),
+        "a reminder seen is a change"
+    );
+    assert!(clocks(&state, &theirs).is_empty(), "seen");
+    remind(&mut state, &poll, &reminding(200 + 2 * DAY, &[(APP, 1)]));
+    assert_eq!(clocks(&state, &theirs), [(APP, 1)], "the repeat");
+    let no_reminder = |_| None;
+    assert!(
+        state.reminder_keys(URL, &theirs, no_reminder).is_empty(),
+        "the reason ended"
+    );
+}
+
+#[test]
+fn turning_draft_drops_a_reminder_and_drafts_never_remind() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    remind(
+        &mut state,
+        &polled(theirs, Vec::new()),
+        &reminding(200 + DAY, &[(APP, 1)]),
+    );
+    let draft = vec![request(APP, 1, BOB, true)];
+    let later = reminding(200 + 5 * DAY, &[(APP, 1)]);
+    assert!(remind(&mut state, &polled(draft.clone(), Vec::new()), &later).is_empty());
+    assert!(!state.seen(URL, (APP, 1)).unwrap().reminder_unseen);
+    assert!(clocks(&state, &draft).is_empty());
 }

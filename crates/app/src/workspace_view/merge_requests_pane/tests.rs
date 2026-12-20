@@ -506,3 +506,73 @@ fn a_toast_click_shows_the_page_with_the_keyboard(cx: &mut gpui_kit::TestAppCont
         "the merge request left the list: the page alone"
     );
 }
+
+fn reminder(iid: u64) -> Alert {
+    Alert {
+        kind: AlertKind::Reminder("Reminder: no review yet, ready for 3 d".to_owned()),
+        ..alert(iid)
+    }
+}
+
+#[gpui::test]
+fn reminders_toast_like_alerts_sharing_their_key(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-reminder-toasts", cx);
+    raise(&mut h, vec![reminder(1), alert(2)]);
+    assert_eq!(toasts(&mut h), 2);
+    raise(&mut h, vec![alert(1)]);
+    assert_eq!(toasts(&mut h), 2, "an alert replaces the reminder's toast");
+    raise(&mut h, vec![reminder(2)]);
+    assert_eq!(toasts(&mut h), 2, "and a reminder the alert's");
+    clear_toasts(&mut h);
+    raise(&mut h, vec![reminder(1), alert(2), alert(3), alert(4)]);
+    assert_eq!(toasts(&mut h), 1, "one summary");
+}
+
+#[gpui::test]
+fn the_tooltip_mentions_reminders_only_when_one_is_counted_beyond_the_news(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("mr-reminder-tooltip", cx);
+    set_switch(&mut h, true);
+    let workspace = h.workspace.clone();
+    let tooltip = |h: &mut PanesHarness| {
+        h.cx.update(|_, cx| workspace.read(cx).merge_requests_tooltip(cx))
+    };
+    set_new_count(&mut h, 2);
+    h.cx.update(|_, cx| merge_request_poller::inject_reminder_keys([(0, 1)], cx));
+    h.cx.run_until_parked();
+    let text = tooltip(&mut h);
+    assert!(
+        text.ends_with(" · 2 merge requests with something new"),
+        "a reminder on a row with news adds nothing: {text}"
+    );
+    h.cx.update(|_, cx| merge_request_poller::inject_reminder_keys([(0, 1), (0, 5)], cx));
+    h.cx.run_until_parked();
+    let text = tooltip(&mut h);
+    assert!(
+        text.ends_with(" · 3 merge requests with something new or a reminder"),
+        "{text}"
+    );
+    h.cx.update(|_, cx| merge_request_poller::inject_reminder_keys([(0, 5)], cx));
+    h.cx.run_until_parked();
+    let text = tooltip(&mut h);
+    assert!(
+        text.ends_with(" · 3 merge requests with something new or a reminder"),
+        "{text}"
+    );
+}
+
+#[gpui::test]
+fn the_count_takes_each_merge_request_with_news_or_a_reminder_once(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("mr-reminder-count", cx);
+    set_switch(&mut h, true);
+    set_new_count(&mut h, 2);
+    h.cx.update(|_, cx| merge_request_poller::inject_reminder_keys([(0, 1), (0, 5)], cx));
+    h.cx.run_until_parked();
+    let workspace = h.workspace.clone();
+    let count =
+        h.cx.update(|_, cx| workspace.read(cx).merge_requests.new_count);
+    assert_eq!(count, 3, "(0, 1) has both");
+}

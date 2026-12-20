@@ -444,6 +444,14 @@ fn a_failed_read_keeps_the_last_state_and_is_read_again() {
     let failed = Err(Failure::Failed("not found, or no access".to_owned()));
     assert_eq!(read(&mut states, &mr, failed), None);
     assert_eq!(states.state(KEY), ReviewState::WaitingForReview);
+    let reason = states.reminder(KEY).map(|reminder| reminder.state.reason);
+    assert_eq!(
+        reason,
+        Some(reminders::ReminderReason::NoReviewYet),
+        "and its reminder"
+    );
+    assert!(states.reminders(ADA).contains_key(&KEY));
+    assert!(states.reminders(CAROL).is_empty(), "read for another user");
     assert!(states.needs_reading(&mr, ADA));
     let wait = Failure::RateLimited(Duration::from_secs(30));
     let mut fresh = ReviewStates::default();
