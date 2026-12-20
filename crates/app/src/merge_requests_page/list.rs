@@ -1,7 +1,8 @@
 //! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under
-//! the banner of a failed refresh. Each row reads the merge request's title (a Draft chip in
-//! Mine) and its review state's chip at the right, over its project, !iid, author (To review
-//! only) and the age since its last update, recomputed on each render.
+//! the banner of a failed refresh. In each section the merge requests are grouped under a muted
+//! header per project (its path and count), not selectable. Each row reads the merge request's
+//! title (a Draft chip in Mine) and its review state's chip at the right, over its !iid, author
+//! (To review only) and the age since its last update, recomputed on each render.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,7 +15,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
-use workspace_model::gitlab::merge_requests::{self, MergeRequest};
+use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
 use workspace_model::gitlab::review_state::{ReviewState, StateIcon};
 
 use super::MergeRequestsPage;
@@ -30,12 +31,16 @@ const NOTHING_TO_REVIEW: &str = "Nothing to review";
 const CHIP_TINT: f32 = 0.15;
 
 /// Where the merge request at `index` (in list order) is among the list's children: Mine's
-/// header, its rows (or its empty line), To review's header, its rows.
-pub(super) fn child_index(index: usize, mine: usize) -> usize {
-    if index < mine {
-        return 1 + index;
+/// header, its project headers and rows (or its empty line), then the same for To review.
+pub(super) fn child_index(index: usize, sections: &Sections) -> usize {
+    let mine = &sections.mine;
+    if index < mine.len() {
+        return 1 + index + merge_requests::groups_through(mine, index);
     }
-    1 + mine.max(1) + 1 + (index - mine)
+    // An empty Mine still draws its muted line.
+    let mine_children = (mine.len() + merge_requests::groups_through(mine, mine.len())).max(1);
+    let at = index - mine.len();
+    1 + mine_children + 1 + at + merge_requests::groups_through(&sections.to_review, at)
 }
 
 /// The time now in seconds since 1970, for the rows' ages.
@@ -113,7 +118,8 @@ impl MergeRequestsPage {
             .child(list)
     }
 
-    /// One section's header with its count, then its rows, or its muted line when it has none.
+    /// One section's header with its count, then its project groups, or its muted line when it
+    /// has none.
     fn section(
         &self,
         list: gpui_kit::Stateful<Div>,
@@ -127,11 +133,21 @@ impl MergeRequestsPage {
         if requests.is_empty() {
             return list.child(muted_line(section.empty_line(), cx));
         }
-        list.children(
-            requests.iter().enumerate().map(|(index, request)| {
-                self.request_row(offset + index, request, section, rows, cx)
-            }),
-        )
+        let mut list = list;
+        let mut start = offset;
+        for group in merge_requests::project_groups(requests) {
+            list = list.child(project_header(
+                start,
+                &group[0].project_path,
+                group.len(),
+                cx,
+            ));
+            list = list.children(group.iter().enumerate().map(|(index, request)| {
+                self.request_row(start + index, request, section, rows, cx)
+            }));
+            start += group.len();
+        }
+        list
     }
 
     fn request_row(
@@ -266,10 +282,10 @@ fn state_icon(icon: StateIcon) -> Icon {
     }
 }
 
-/// The project path, !iid and the author (To review only), then the age since the last update
-/// with the created and updated dates as its tooltip.
+/// The !iid and the author (To review only), then the age since the last update with the
+/// created and updated dates as its tooltip.
 fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64, cx: &App) -> Div {
-    let mut parts = vec![request.project_path.clone(), format!("!{}", request.iid)];
+    let mut parts = vec![format!("!{}", request.iid)];
     if section == Section::ToReview {
         parts.push(request.author.clone());
     }
@@ -305,6 +321,22 @@ fn section_header(title: &'static str, count: usize, cx: &App) -> Div {
                 .child(title),
         )
         .child(count.to_string())
+}
+
+/// A project's header in a section, above its first row (`first`, in list order): its path,
+/// then its count, quieter than the section header.
+fn project_header(first: usize, path: &str, count: usize, cx: &App) -> Div {
+    div()
+        .debug_selector(move || format!("merge-request-group-{first}"))
+        .flex()
+        .gap_2()
+        .min_w_0()
+        .px_4()
+        .pt_2()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(div().min_w_0().truncate().child(path.to_owned()))
+        .child(div().flex_none().child(count.to_string()))
 }
 
 fn muted_line(text: impl Into<SharedString>, cx: &App) -> Div {

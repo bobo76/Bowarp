@@ -410,8 +410,8 @@ impl Board {
             request.review = self.reviews.state((request.project_id, request.iid));
             sections.add(request, user_id);
         }
-        sections.mine.sort_by(by_state);
-        sections.to_review.sort_by(by_state);
+        group_by_project(&mut sections.mine);
+        group_by_project(&mut sections.to_review);
         sections
     }
 }
@@ -437,6 +437,50 @@ fn failure_line(failure: &Failure, updated: Option<&str>) -> String {
     line
 }
 
+/// Each project's merge requests together, by state; the projects by their most urgent one,
+/// then by path.
+fn group_by_project(requests: &mut [MergeRequest]) {
+    let urgency = project_urgency(requests);
+    let project_rank = |request: &MergeRequest| urgency[&request.project_id];
+    requests.sort_by(|a, b| {
+        project_rank(a)
+            .cmp(&project_rank(b))
+            .then_with(|| a.project_path.cmp(&b.project_path))
+            .then_with(|| a.project_id.cmp(&b.project_id))
+            .then_with(|| by_state(a, b))
+    });
+}
+
+/// Each project's most urgent rank among `requests`.
+fn project_urgency(requests: &[MergeRequest]) -> BTreeMap<u64, u8> {
+    let mut urgency = BTreeMap::new();
+    for request in requests {
+        let rank = request.review.rank();
+        urgency
+            .entry(request.project_id)
+            .and_modify(|best: &mut u8| *best = (*best).min(rank))
+            .or_insert(rank);
+    }
+    urgency
+}
+
+/// The project groups of a section's merge requests (grouped by [`Board::sections`]), in
+/// list order: one slice per project.
+pub fn project_groups(requests: &[MergeRequest]) -> impl Iterator<Item = &[MergeRequest]> {
+    requests.chunk_by(|a, b| a.project_id == b.project_id)
+}
+
+/// How many project groups start at or before `index` in a section's merge requests: the
+/// group headers drawn above its row.
+pub fn groups_through(requests: &[MergeRequest], index: usize) -> usize {
+    let starts = requests
+        .windows(2)
+        .take(index)
+        .filter(|pair| pair[0].project_id != pair[1].project_id)
+        .count();
+    usize::from(!requests.is_empty()) + starts
+}
+
 /// What waits on the user first, then the longest waiting.
 fn by_state(a: &MergeRequest, b: &MergeRequest) -> Ordering {
     a.review
@@ -453,7 +497,8 @@ fn longest_waiting_first(a: &MergeRequest, b: &MergeRequest) -> Ordering {
         .then_with(|| a.iid.cmp(&b.iid))
 }
 
-/// "Mine" and "To review", each sorted, and the count of others' Drafts hidden.
+/// "Mine" and "To review", each grouped by project and sorted, and the count of others'
+/// Drafts hidden.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sections {
     pub mine: Vec<MergeRequest>,

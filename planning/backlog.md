@@ -20,6 +20,13 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
   JSON written read-modify-write like `tabs.json` (a write racing another instance may lose
   an entry, accepted; JSON Lines with compaction if that annoys); an entry is dropped once its
   merge request is merged or closed.
+- **Mark merge requests with something new** with a green dot on the row, like an agent tab
+  that is Ready for review: a merge request the user hasn't seen yet, or one with a comment
+  (or reply) by someone else since the user last looked. Cleared when the user opens it
+  (click or Enter) or uses "Mark as read" in its right-click menu. Uses the same "seen" state
+  in `merge_requests.json` as the alerts; the decision of what is new is a pure
+  `workspace-model` function, unit-tested. The group header (above) shows a dot when one of
+  its rows has one.
 - **Remind about stuck merge requests.** The rules in `workspace-model`, pure and
   unit-tested: from a merge request's author, draft flag, discussions (resolvable, resolved,
   note authors and times), last push and the user, who is reminded and why: nobody reviewed
@@ -30,6 +37,29 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
 - **Snooze or clear a reminder.** Each reminder offers Snooze (a chosen number of hours) or
   Clear (no reminder for that merge request until its state changes), kept in
   `merge_requests.json` keyed by merge request and state.
+- **Show who approved each merge request**: "Approved by you" when the user approved it, and
+  "Approved by N" (names on hover) when others did, on both lists. A pure `workspace-model`
+  function from `GET /projects/:id/merge_requests/:iid/approvals` (`approved_by`), fetched
+  with the discussions only for merge requests whose `updated_at` changed (check that
+  approving changes it, else fetch every poll). Reverses "Approvals are not read in v1"
+  (docs/ux-decisions.md "Merge Requests page" decision 5): update it and docs/features.md.
+- **Start an agent on a merge request from its status**, e.g. `/gitlab-mr-review !112` on one
+  waiting for review. Settings → Merge Requests: a prompt per review state (empty: no action),
+  with `{iid}`, `{url}`, `{project}` and `{branch}` (source branch) filled in by a pure,
+  unit-tested `workspace-model` function, and the agent to run it (Claude Code or Copilot CLI).
+  The row's right-click menu shows "Run <prompt>" (filled in) and A runs it on the selected
+  row; a click still opens the browser. It opens a new agent tab in the selected tab's folder
+  and types the prompt (raw bytes, `TerminalView::type_text`). The app knows no skill: the
+  user writes the prompt. Update docs/features.md and docs/ux-decisions.md.
+- **Open a merge request's agent tab in its project's folder**: a local folder per subscribed
+  project (Settings → Merge Requests, next to each subscription; empty: the selected tab's
+  folder as before), and an option to check out the merge request's source branch there first
+  (fetch, then switch; refused with the reason when the working tree isn't clean, never
+  stashing or discarding, like the Git page's pull). Off the UI thread. The new tab opens in the
+  group of a tab whose folder is inside that repo (same git root; first match in sidebar order),
+  else in the selected tab's group as today; groups store no folder and none is added. With the
+  folder empty, suggest one from the open tabs: a repo whose `origin` matches the project's
+  GitLab path (ssh and https forms, a pure, unit-tested `workspace-model` function).
 
 ### General
 
@@ -66,6 +96,14 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
   and, when inactive, scrolls the scrollback (`WheelAction::Scrollback`) or, with none (the
   alternate screen), does nothing. Never focuses or activates the window. Decide in
   `mouse::wheel_action` (an `active` flag) so it stays unit-tested.
+- **List each command once in the history popup, keeping the copy run in the tab's folder.**
+  Sort the matches first (run elsewhere, then run in the tab's folder next to the prompt), then
+  drop the duplicates farthest from the prompt, so a command shows once, in its nearest place.
+  Today a command is kept once per shell, and under "All" `newest_use_per_command` dedups
+  before `by_folder` (`workspace-model/src/history.rs`): the newest use wins, so a command
+  run here in one shell and later elsewhere in another lands in the "elsewhere" group. Dedup
+  after the split instead (`here` counts the kept entries; the rule row follows), unit-tested
+  with the same command in two shells and two folders.
 
 ### UX review items
 

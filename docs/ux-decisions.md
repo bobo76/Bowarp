@@ -467,10 +467,15 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   projects: all subscribers are reviewers). Others' Drafts are hidden, with a muted count
   line at the end of To review; no toggle in v1. [UX agent]
 - **Rows**: title (one line, ellipsis) with the state chip right-aligned (icon plus text,
-  never color alone); a muted second line with project path, !iid, the author (To review
-  only) and a coarse age ("3 d") recomputed when the page renders, no timer. Sorted by state,
-  what waits on the user first, then longest waiting first. Click or Enter opens it in the
-  browser; right-click offers Open in browser and Copy link. [UX agent]
+  never color alone); a muted second line with !iid, the author (To review only) and a
+  coarse age ("3 d") recomputed when the page renders, no timer. In each section the rows are
+  grouped under a header per project with an open merge request (its path and count), the
+  projects sorted by their most urgent merge request, then by path; within a project, sorted
+  by state, what waits on the user first, then longest waiting first. Keyboard order follows
+  the drawn order and headers are not selectable. Click or Enter opens it in the browser;
+  right-click offers Open in browser and Copy link. [UX agent] The project header is a muted
+  sub-header (path, then count) quieter than the section header: not selectable, clickable or
+  collapsible. [pipeline]
 - **Keys on the page** (plain letters, like Git's S / U / B): Up/Down/Home/End/PageUp/PageDown
   move through both sections, Enter opens, R refreshes, P opens the project picker; Tab walks
   header buttons and the list. [UX agent]
