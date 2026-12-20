@@ -370,7 +370,8 @@ impl WorkspaceView {
     /// Open a new tab running `run`'s agent on its prompt like a `+` menu agent (below the
     /// selected tab, in its folder, on its host when remote) and select it, the page hiding
     /// behind its row. The prompt is the first start's argument only (`open_tab_once`). A
-    /// folder set for the merge request's project changes the folder and place (`folder_run`).
+    /// folder set for the merge request's project changes the folder and place (`folder_run`),
+    /// and its branch may be checked out there first (`checkout`).
     pub(super) fn run_agent(
         &mut self,
         run: &AgentRun,
@@ -378,7 +379,11 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         if let Some(folder) = project_folder(run.project_id, cx) {
-            return self.run_agent_in(run, folder, window, cx);
+            let branch = match settings_file::settings(cx).gitlab_checkout_branch {
+                true => Branch::CheckOutFirst,
+                false => Branch::AsIs,
+            };
+            return self.run_agent_in(run, folder, branch, window, cx);
         }
         let spec = match self.agent_spec(run.agent, cx) {
             Ok(spec) => spec,
@@ -443,7 +448,8 @@ pub(crate) fn close_merge_request_toast(key: Key, window: &mut Window, cx: &mut 
     window.remove_notification1::<MergeRequestAlert>(alert_id(key), cx);
 }
 
+mod checkout;
 mod folder_run;
-use self::folder_run::project_folder;
+use self::folder_run::{Branch, project_folder};
 #[cfg(test)]
 mod tests;

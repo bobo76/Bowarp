@@ -114,9 +114,31 @@ pub(super) fn execute_capped(
     } else {
         Stdio::null()
     };
-    let mut child = git_command(dir, args, access, stdin)
-        .spawn()
-        .map_err(|_| GitError::Missing)?;
+    let command = git_command(dir, args, access, stdin);
+    run_command(command, input, deadline, max_stdout)
+}
+
+/// [`execute`] with no input and `env` added to git's environment (a fetch's settings).
+pub(super) fn execute_with_env(
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, String)],
+    access: Access,
+    deadline: Instant,
+) -> Result<Output, GitError> {
+    let mut command = git_command(dir, args, access, Stdio::null());
+    command.envs(env.iter().map(|(name, value)| (name, value)));
+    run_command(command, None, deadline, usize::MAX)
+}
+
+/// Spawn `command`, feed it `input` and wait for it until `deadline` (see [`execute_capped`]).
+fn run_command(
+    mut command: Command,
+    input: Option<Vec<u8>>,
+    deadline: Instant,
+    max_stdout: usize,
+) -> Result<Output, GitError> {
+    let mut child = command.spawn().map_err(|_| GitError::Missing)?;
     feed(child.stdin.take(), input);
     // Read while waiting, so a large output cannot fill a pipe and stall git.
     let stdout = Capture::start(child.stdout.take(), max_stdout);

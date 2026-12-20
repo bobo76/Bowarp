@@ -1187,6 +1187,23 @@ fn reminder_settings_round_trip_and_fall_back_when_mistyped() {
 }
 
 #[test]
+fn checking_out_the_branch_defaults_off_round_trips_and_falls_back_when_mistyped() {
+    for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
+        assert!(!settings.gitlab_checkout_branch);
+    }
+    let on = Settings {
+        gitlab_checkout_branch: true,
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_checkout_branch"], Value::Bool(true));
+    assert_eq!(Settings::from_json(&json).unwrap(), on);
+    let wrong = r#"{"gitlab_checkout_branch": "yes"}"#;
+    assert!(!Settings::from_json(wrong).unwrap().gitlab_checkout_branch);
+}
+
+#[test]
 fn agent_prompts_are_empty_and_run_with_claude_with_no_settings_file() {
     for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
         assert_eq!(settings.prompt_agent(), CLAUDE);

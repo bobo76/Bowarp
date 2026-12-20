@@ -182,7 +182,10 @@ directly to model APIs.
   (Settings → Merge Requests, empty: the selected tab's folder), checked off the UI thread, and
   suggested from the open tabs' repositories whose `origin` is the project. The tab opens next
   to that repository's tabs (in the group of its first one) unless the selected tab is in it;
-  a folder that is gone opens nothing and says so.
+  a folder that is gone opens nothing and says so. Optionally (one switch, off by default) the
+  merge request's branch is fetched and checked out there first, like the Git page's branch
+  picker switch: refused with the reason while the working tree has changes, never stashing or
+  discarding, and the tab opens only once the branch is checked out.
 - Show the alerts and reminders as in-app notifications and as a count on the page's sidebar
   row; checking GitLab runs off the UI thread, every few minutes, and never while the page is
   switched off or no project is subscribed.

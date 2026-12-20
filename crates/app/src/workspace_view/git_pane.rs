@@ -238,6 +238,6 @@ impl WorkspaceView {
     }
 }
 
-mod branch_switch;
+pub(super) mod branch_switch;
 #[cfg(test)]
 mod tests;

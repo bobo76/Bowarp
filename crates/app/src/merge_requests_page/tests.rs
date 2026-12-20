@@ -195,6 +195,7 @@ fn row(project_id: u64, iid: u64) -> MergeRequest {
         title: String::new(),
         web_url: String::new(),
         source_branch: String::new(),
+        from_fork: false,
         author_id: 2,
         author: String::new(),
         draft: false,
@@ -791,6 +792,8 @@ fn review(prompt: &str) -> AgentRun {
         agent: workspace_model::agents::CLAUDE,
         prompt: prompt.to_owned(),
         project_id: 3,
+        branch: String::new(),
+        from_fork: false,
     }
 }
 

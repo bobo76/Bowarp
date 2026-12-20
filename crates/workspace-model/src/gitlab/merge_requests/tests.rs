@@ -30,6 +30,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool, updated: i64)
         title: format!("MR {iid}"),
         web_url: format!("{URL}/group/p{project_id}/-/merge_requests/{iid}"),
         source_branch: String::new(),
+        from_fork: false,
         author_id,
         author: "Someone".to_owned(),
         draft,
@@ -51,7 +52,8 @@ fn polled(projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>) -> PollO
 
 const PAGE: &str = r#"[{"id":900,"iid":7,"project_id":3,"title":"Fix the login","state":"opened",
   "web_url":"https://gitlab.example.com/group/app/-/merge_requests/7","source_branch":"fix-login",
-  "author":{"id":2,"username":"bob","name":"Bob"},"draft":false,"work_in_progress":true,
+  "source_project_id":3,"author":{"id":2,"username":"bob","name":"Bob"},"draft":false,
+  "work_in_progress":true,
   "created_at":"2026-12-01T10:00:00.000Z","updated_at":"2026-12-02T10:00:00.500+01:00"}]"#;
 
 #[test]
@@ -66,6 +68,7 @@ fn a_page_reads_each_merge_request_with_its_project_and_times() {
     assert_eq!((request.project_id, request.iid), (3, 7));
     assert_eq!(request.project_path, "group/app");
     assert_eq!(request.source_branch, "fix-login");
+    assert!(!request.from_fork, "its branch is in the project");
     assert_eq!((request.author_id, request.author.as_str()), (BOB, "Bob"));
     assert!(
         request.draft,
@@ -85,6 +88,22 @@ fn a_merge_request_without_a_source_branch_still_reads() {
         URL,
     );
     assert_eq!(read.unwrap().merge_requests[0].source_branch, "");
+}
+
+#[test]
+fn a_merge_request_from_another_project_is_from_a_fork() {
+    let fork = PAGE.replace(r#""source_project_id":3"#, r#""source_project_id":44"#);
+    let old_server = PAGE.replace(r#""source_project_id":3,"#, "");
+    let from_fork = |page: &str| {
+        let read = list_answer(
+            answer(200, page, Headers::default()),
+            &project(3, "a/b"),
+            URL,
+        );
+        read.unwrap().merge_requests[0].from_fork
+    };
+    assert!(from_fork(&fork));
+    assert!(!from_fork(&old_server), "missing: the project's own");
 }
 
 #[test]

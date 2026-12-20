@@ -36,6 +36,9 @@ const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", 
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
 const REMINDER_KEYWORDS: [&str; 6] = ["gitlab", "merge", "remind", "stuck", "review", "hours"];
 const PROMPT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "agent", "prompt", "claude", "copilot"];
+const CHECKOUT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "branch", "checkout", "fetch", "switch"];
+/// The checkout switch's title, also named by the fork refusal (`AgentRun::checkout_refusal`).
+const CHECKOUT_TITLE: &str = "Check out the merge request's branch first";
 /// "Remind after" and "Remind again every": whole hours, 1 to a week.
 const REMINDER_SLIDER: SliderRange = SliderRange {
     min: ReminderHours::MIN as f32,
@@ -77,8 +80,24 @@ fn agent_prompts_group() -> SettingGroup {
              projects above), else the selected tab's. {iid}, {url}, {project} and {branch} are \
              filled in with its number, link, project path and source branch. Empty: no action.",
         )
-        .item(prompt_agent_row())
+        .items([prompt_agent_row(), checkout_row()])
         .items(PromptSlot::ALL.map(prompt_row))
+}
+
+/// "Check out the merge request's branch first" (disabled while the page's switch is off).
+fn checkout_row() -> SettingItem {
+    gated_switch_row(
+        CHECKOUT_TITLE,
+        "Before a run in a project's folder, fetch the merge request's branch from origin and \
+         switch to it there, as the Git page's branch picker does. Refused while the folder has \
+         uncommitted changes: nothing is stashed or discarded. Not for merge requests from forks.",
+        SettingsField::new(
+            |settings| settings.gitlab_checkout_branch,
+            |settings, value| settings.gitlab_checkout_branch = value,
+        ),
+        subscriptions_editable,
+    )
+    .keywords(CHECKOUT_KEYWORDS)
 }
 
 fn prompt_agent_row() -> SettingItem {

@@ -9,16 +9,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
-### Merge Requests
-
-The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
-
-- **Check out the merge request's branch before running its agent**: a switch in Settings →
-  Merge Requests → Agent prompts (fetch, then switch in the project's folder; refused with the
-  reason when the working tree isn't clean, never stashing or discarding, like the branch
-  picker's switch). Off the UI thread. docs/ux-decisions.md "Merge Requests page", the checkout
-  entry.
-
 ### General
 
 - **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or

@@ -4,6 +4,7 @@
 
 mod actions;
 mod branches;
+mod checkout;
 mod diff;
 mod patch;
 mod runner;
@@ -25,6 +26,7 @@ pub use self::branches::{
     BranchChoice, Branches, LocalBranch, RemoteBranch, SwitchPlan, read_branches, switch_blocker,
     switch_branch, switch_plan,
 };
+pub use self::checkout::{Checkout, check_out_branch, is_branch_name, tree_blocker};
 pub use self::diff::{
     DiffLine, DiffRow, FileDiff, Hunk, LineKind, MAX_DIFF_BYTES, TextDiff, read_diff,
 };
