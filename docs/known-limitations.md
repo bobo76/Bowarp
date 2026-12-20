@@ -430,8 +430,10 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   read (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
-  Approvals are not read, so an approved merge request with no comment still waits for review
-  (and keeps its "no review yet" reminders).
+  Approvals don't count as a review, so an approved merge request with no comment still waits for
+  review (and keeps its "no review yet" reminders); its row says who approved it. Approvals are
+  read with the comments, so only once the merge request was updated (GitLab's approval note
+  updates it); an instance or project answering the approvals request with 403/404 shows none.
   Pushes come from diff versions: a rebase or a force-push counts as a push (To re-check) even
   when nothing changed. Only the first 2,000 threads and versions of a merge request are read
   (20 pages of 100). A state that couldn't be read shows "State unknown" until the next check

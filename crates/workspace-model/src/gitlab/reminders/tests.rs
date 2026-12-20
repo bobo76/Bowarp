@@ -21,6 +21,7 @@ fn request(author_id: u64, draft: bool) -> MergeRequest {
         updated_at: String::new(),
         updated: 0,
         review: ReviewState::Unknown,
+        approval: None,
     }
 }
 
@@ -53,6 +54,7 @@ fn activity(threads: Vec<Thread>, pushes: &[i64]) -> Activity {
         threads,
         pushes: pushes.to_vec(),
         marked_ready: None,
+        approvers: Vec::new(),
     }
 }
 

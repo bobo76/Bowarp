@@ -467,8 +467,8 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   projects: all subscribers are reviewers). Others' Drafts are hidden, with a muted count
   line at the end of To review; no toggle in v1. [UX agent]
 - **Rows**: title (one line, ellipsis) with the state chip right-aligned (icon plus text,
-  never color alone); a muted second line with !iid, the author (To review only) and a
-  coarse age ("3 d") recomputed when the page renders, no timer. In each section the rows are
+  never color alone); a muted second line with !iid, the author (To review only), who approved
+  it (see States) and a coarse age ("3 d") recomputed when the page renders, no timer. In each section the rows are
   grouped under a header per project with an open merge request (its path and count), the
   projects sorted by their most urgent merge request, then by path; within a project, sorted
   by state, what waits on the user first, then longest waiting first. Keyboard order follows
@@ -499,16 +499,21 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   "To re-check" (the author pushed, or replied in a thread the user wrote in, after the
   user's last note), "Waiting on author" (the user commented, nothing since), "Reviewed by
   others" (others commented, the user didn't). Only the first state of each list and "To
-  re-check" draw as accented chips; the passive ones are muted. Approvals are not read in v1.
-  [UX agent]
+  re-check" draw as accented chips; the passive ones are muted. [UX agent] Approvals don't change
+  the state (an approval without a comment still waits for review) but are shown, reversing
+  "Approvals are not read in v1": muted on the row's second line after the author and before
+  the age, "Approved by you", "Approved by 2" or "Approved by you and 2", its tooltip naming
+  them (the user as "you", first); nothing when nobody approved. Read from the merge request's
+  approvals (`approved_by`) with its discussions, so only once its update time changed (an
+  approval adds a system note, which touches the merge request). [pipeline]
 - **Polling**: "Check every" N minutes on Settings → Merge Requests, default 5, 1 to 60.
   Polls run off the UI thread while the switch is on, a URL and token are set and a project is
   subscribed, whether the page shows or not, starting at launch (token read then, off the UI
   thread): alerts that wait for the page to be opened once per run would miss the point; a
   locked Linux keyring prompting at launch is accepted. Refresh (button or R) resets the
   timer and shows a static busy state. Each instance polls on its own. [UX agent]
-- **Request budget**: per poll, one open-merge-requests list per project, then discussions and
-  versions only for merge requests whose update time changed since the last poll (a note or a
+- **Request budget**: per poll, one open-merge-requests list per project, then discussions,
+  versions and approvals only for merge requests whose update time changed since the last poll (a note or a
   push changes it), a few requests at a time. A 429 waits for its Retry-After; a network error
   keeps the lists and retries at the next interval. [UX agent]
 - **Seen state** (merge_requests.json, per instance URL, by GitLab timestamps, never the local

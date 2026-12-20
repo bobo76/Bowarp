@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: each merge request says who approved it ("Approved by you", "Approved by
+  2", "Approved by you and 2"), with their names on hover.
+
 - Merge Requests page: snooze a reminder for 1 hour, 4 hours, 1 day or 1 week, or stop reminders
   for a merge request until its state changes, from its right-click menu or with S and X;
   the row says "Snoozed until …" or "Reminders stopped", and Resume reminders undoes either.

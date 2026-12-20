@@ -6,11 +6,13 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
+use super::approvals::Approval;
 use super::connection::{self, Headers, HttpOutcome, TestResult};
 use super::projects::Project;
 use super::reminders::{Reminder, Reminders};
@@ -57,6 +59,9 @@ pub struct MergeRequest {
     pub updated: i64,
     /// Its review state, set by [`Board::sections`] (unknown until read).
     pub review: ReviewState,
+    /// Who approved it, as its row says it, set by [`Board::sections`] (none until read, or
+    /// when nobody approved).
+    pub approval: Option<Arc<Approval>>,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +100,7 @@ impl MergeRequestJson {
             updated: seconds(&self.updated_at),
             updated_at: self.updated_at,
             review: ReviewState::Unknown,
+            approval: None,
         }
     }
 }
@@ -267,7 +273,7 @@ pub type PollOutcome = Result<Polled, Failure>;
 pub struct Polled {
     pub user_id: u64,
     pub projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>,
-    /// The discussions and versions read, by merge request ([`Board::stale_reviews`]).
+    /// The discussions, versions and approvals read, by merge request ([`Board::stale_reviews`]).
     pub reviews: Vec<(Key, Result<Activity, Failure>)>,
 }
 
@@ -423,7 +429,9 @@ impl Board {
         let mut sections = Sections::default();
         for request in self.lists.values().flatten() {
             let mut request = request.clone();
-            request.review = self.reviews.state((request.project_id, request.iid));
+            let key = (request.project_id, request.iid);
+            request.review = self.reviews.state(key);
+            request.approval = self.reviews.approval(key);
             sections.add(request, user_id);
         }
         group_by_project(&mut sections.mine);

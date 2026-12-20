@@ -13,6 +13,16 @@ not what was already tested. Remove an entry once checked; a failed check become
   locked keyring and a project subscribed, the app start raises the unlock prompt once. The
   "Merge Requests page" switch off closes a shown page live and hides the button.
 
+- Merge request approvals (a real GitLab with a second account; tests used canned answers and
+  checked the words and that the row draws them, not their look or tooltip): approving one of
+  the other account's merge requests shows "Approved by you" muted on its row's second line,
+  between the author and the age, within a check or two (an approval touches the merge request);
+  the other account approving yours shows "Approved by 1" and both "Approved by you and 1";
+  hovering the words shows "Approved by you and <name>"; revoking the approval removes them at
+  the next check; a long title or narrow page truncates the !iid and author first, keeping the
+  approval and age; the words keep the muted color on a hovered and a selected row and while the
+  row's menu is open; the review state chip stays "Waiting for review".
+
 - Merge request reminder settings (Windows; Xvfb drove the Reminders group on Linux: the
   switch saving `gitlab_reminders`, a slider click saving `gitlab_remind_after_hours`, and the
   sliders disabled and unchanged by a click with the switch off): with the Merge Requests page

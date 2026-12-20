@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use gpui_kit::TestAppContext;
 use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::TokenState;
+use workspace_model::gitlab::approvals;
 use workspace_model::gitlab::connection::{Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::CheckInterval;
 use workspace_model::gitlab::review_state::ReviewState;
@@ -34,7 +35,8 @@ impl Server {
             .insert(path.to_owned(), outcome);
     }
 
-    /// The paths asked since the last call, but the merge requests' discussions and versions.
+    /// The paths asked since the last call, but the merge requests' discussions, versions and
+    /// approvals.
     fn take(&self) -> Vec<String> {
         self.take_all()
             .into_iter()
@@ -97,17 +99,19 @@ fn path(id: u64) -> String {
     merge_requests::list_path(id, 1)
 }
 
-/// The discussions and versions asked for merge request `iid` of project 3.
-fn review_paths(iid: u64) -> [String; 2] {
+/// The discussions, versions and approvals asked for merge request `iid` of project 3.
+fn review_paths(iid: u64) -> [String; 3] {
     [
         review_state::discussions_path((3, iid), 1),
         review_state::versions_path((3, iid), 1),
+        approvals::approvals_path((3, iid)),
     ]
 }
 
-/// Merge request `iid` of project 3 answers `discussions` and one push.
+/// Merge request `iid` of project 3 answers `discussions` and one push (its approvals: 404,
+/// nobody).
 fn reply_review(server: &Server, iid: u64, discussions: &str) {
-    let [notes, versions] = review_paths(iid);
+    let [notes, versions, _] = review_paths(iid);
     server.reply(&notes, ok(discussions));
     server.reply(&versions, ok(r#"[{"created_at":"2026-12-01T10:00:00Z"}]"#));
 }
@@ -431,6 +435,44 @@ fn review_states_are_read_only_for_merge_requests_that_changed(cx: &mut TestAppC
     assert_eq!(asked, expected, "mine, and the one that changed");
 }
 
+/// Ada (the user) and Carol approved.
+const APPROVED: &str = r#"{"approved_by":[{"user":{"id":1,"name":"Ada","username":"ada"}},
+    {"user":{"id":3,"name":"Carol","username":"carol"}}]}"#;
+
+#[gpui::test]
+fn approvals_are_read_with_the_review_and_kept_when_a_read_fails(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    server.reply(&path(3), list(&[merge_request(2, 2, false)]));
+    reply_review(&server, 2, "[]");
+    let [notes, _, approved] = review_paths(2);
+    server.reply(&approved, ok(APPROVED));
+    start_polling(cx);
+    let approval = |cx: &mut TestAppContext| shown(cx).sections.to_review[0].approval.clone();
+    let read = approval(cx).expect("approved");
+    assert_eq!(read.text, "Approved by you and 1");
+    assert_eq!(read.tooltip, "Approved by you and Carol");
+    assert_eq!(
+        shown(cx).sections.to_review[0].review,
+        ReviewState::WaitingForReview,
+        "an approval is no review note"
+    );
+    server.reply(
+        &path(3),
+        list(&[merge_request(2, 2, false).replace("-02T", "-09T")]),
+    );
+    server.reply(&notes, status(500));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(
+        approval(cx),
+        Some(read),
+        "a failed read keeps the approvers"
+    );
+    server.reply(&notes, ok("[]"));
+    server.reply(&approved, ok(r#"{"approved_by":[]}"#));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(approval(cx), None, "approvals withdrawn");
+}
+
 #[gpui::test]
 fn a_failed_review_read_leaves_the_state_unknown_and_is_read_again(cx: &mut TestAppContext) {
     let server = setup(cx, &[3]);
@@ -590,7 +632,7 @@ fn the_new_count_follows_polls_and_merge_requests_opened(cx: &mut TestAppContext
         "Bob's new merge request, Bob's comment on the user's"
     );
 
-    let [notes, _] = review_paths(3);
+    let [notes, ..] = review_paths(3);
     server.reply(&notes, status(500));
     advance(cx, FIVE_MINUTES);
     assert_eq!(count(cx), 2, "a failed read keeps the notes last read");

@@ -2,6 +2,7 @@
 //! settings page says about the token kept for it in the OS credential store. Test connection
 //! is in `connection`, project subscriptions in `projects`.
 
+pub mod approvals;
 pub mod connection;
 pub mod merge_requests;
 pub mod page;

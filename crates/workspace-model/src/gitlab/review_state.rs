@@ -4,7 +4,8 @@
 //! "marked as ready" time, which reminders read) and its diff
 //! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
 //! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
-//! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed.
+//! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed,
+//! with who approved it (`approvals`), read along.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use super::approvals::{self, Approval, Approver};
 use super::connection::HttpOutcome;
 use super::merge_requests::{self, Failure, MergeRequest};
 use super::reminders::{self, Reminder, Reminders};
@@ -21,7 +23,7 @@ mod tests;
 
 /// Notes or versions per page asked for: GitLab's maximum.
 const PER_PAGE: usize = 100;
-/// Merge requests whose discussions and versions are read at once in one poll.
+/// Merge requests whose discussions, versions and approvals are read at once in one poll.
 pub const CONCURRENT_REVIEWS: usize = 4;
 
 /// A merge request by project id and !iid.
@@ -195,6 +197,8 @@ pub struct Activity {
     pub pushes: Vec<i64>,
     /// When a system note last said it was marked ready (out of Draft); none when none did.
     pub marked_ready: Option<i64>,
+    /// Who approved it.
+    pub approvers: Vec<Approver>,
 }
 
 impl Activity {
@@ -212,6 +216,7 @@ impl Activity {
             threads,
             pushes,
             marked_ready,
+            approvers: Vec::new(),
         }
     }
 
@@ -435,6 +440,8 @@ struct Entry {
     notes: Option<NoteTimes>,
     /// Its reminder as last read (none until read, or when it reminds of nothing).
     reminder: Option<Arc<Reminder>>,
+    /// Its approval words as last read (none until read, or when nobody approved).
+    approval: Option<Arc<Approval>>,
 }
 
 /// The review states the last polls read, for one user.
@@ -485,6 +492,11 @@ impl ReviewStates {
         self.entries.get(&key)?.reminder.as_deref()
     }
 
+    /// Merge request `key`'s approval words as last read; a failed read keeps them.
+    pub fn approval(&self, key: Key) -> Option<Arc<Approval>> {
+        self.entries.get(&key)?.approval.clone()
+    }
+
     /// Take the activities a poll read for `user_id`; `request` finds a merge request by key.
     /// A failed read keeps the last state; a 429 is returned (that merge request is read
     /// again at the next poll).
@@ -516,6 +528,7 @@ impl ReviewStates {
             state: review_state(request, activity, user_id),
             notes: Some(NoteTimes::of(activity, user_id)),
             reminder: reminders::reminder(request, activity, user_id).map(Arc::new),
+            approval: approvals::approval_text(&activity.approvers, user_id).map(Arc::new),
         };
         self.entries
             .insert((request.project_id, request.iid), entry);
@@ -530,6 +543,7 @@ impl ReviewStates {
                 .entries
                 .get(&key)
                 .and_then(|entry| entry.reminder.clone()),
+            approval: self.approval(key),
         };
         self.entries.insert(key, entry);
     }

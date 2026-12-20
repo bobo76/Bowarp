@@ -1,0 +1,110 @@
+use super::*;
+use crate::gitlab::connection::Headers;
+
+const URL: &str = "https://gitlab.example.com";
+const ADA: u64 = 1;
+
+fn answer(status: u16, body: &str) -> HttpOutcome {
+    HttpOutcome::Answer {
+        status,
+        body: body.to_owned(),
+        headers: Headers::default(),
+    }
+}
+
+fn approver(id: u64, name: &str) -> Approver {
+    Approver {
+        id,
+        name: name.to_owned(),
+    }
+}
+
+fn text(approvers: &[Approver]) -> Option<(String, String)> {
+    approval_text(approvers, ADA).map(|approval| (approval.text, approval.tooltip))
+}
+
+const APPROVALS: &str = r#"{"id":900,"iid":7,"approved":true,"approvals_required":0,
+  "approved_by":[{"user":{"id":2,"name":"Bob Stone","username":"bob"}},
+                 {"user":{"id":3,"name":"","username":"carol"}}]}"#;
+
+#[test]
+fn approvers_read_with_their_names_or_usernames() {
+    let approvers = approvals_answer(answer(200, APPROVALS), URL).unwrap();
+    assert_eq!(
+        approvers,
+        vec![approver(2, "Bob Stone"), approver(3, "carol")]
+    );
+    let nobody = approvals_answer(answer(200, r#"{"approved_by":[]}"#), URL).unwrap();
+    assert!(nobody.is_empty());
+}
+
+#[test]
+fn no_approvals_on_the_instance_reads_as_nobody_and_other_failures_say_why() {
+    for status in [403, 404] {
+        assert_eq!(approvals_answer(answer(status, ""), URL), Ok(Vec::new()));
+    }
+    assert!(matches!(
+        approvals_answer(answer(429, ""), URL),
+        Err(Failure::RateLimited(_))
+    ));
+    assert!(matches!(
+        approvals_answer(answer(200, "<html>"), URL),
+        Err(Failure::Failed(_))
+    ));
+    assert!(matches!(
+        approvals_answer(answer(401, ""), URL),
+        Err(Failure::Rejected(_))
+    ));
+}
+
+#[test]
+fn the_path_asks_for_one_merge_requests_approvals() {
+    assert_eq!(
+        approvals_path((3, 7)),
+        "/api/v4/projects/3/merge_requests/7/approvals"
+    );
+}
+
+#[test]
+fn nobody_approving_says_nothing() {
+    assert_eq!(text(&[]), None);
+}
+
+#[test]
+fn the_user_alone_is_you() {
+    let words = text(&[approver(ADA, "Ada")]);
+    let you = "Approved by you".to_owned();
+    assert_eq!(words, Some((you.clone(), you)));
+}
+
+#[test]
+fn others_are_counted_and_named_on_hover() {
+    let words = text(&[approver(2, "Bob"), approver(3, "Carol")]);
+    let expected = ("Approved by 2", "Approved by Bob and Carol");
+    assert_eq!(words, Some((expected.0.to_owned(), expected.1.to_owned())));
+    let one = text(&[approver(2, "Bob")]);
+    let expected = ("Approved by 1", "Approved by Bob");
+    assert_eq!(one, Some((expected.0.to_owned(), expected.1.to_owned())));
+}
+
+#[test]
+fn the_user_and_others_name_the_user_first() {
+    let words = text(&[
+        approver(2, "Bob"),
+        approver(ADA, "Ada"),
+        approver(3, "Carol"),
+    ]);
+    let expected = ("Approved by you and 2", "Approved by you, Bob and Carol");
+    assert_eq!(words, Some((expected.0.to_owned(), expected.1.to_owned())));
+}
+
+#[test]
+fn an_author_approving_their_own_merge_request_reads_like_anyone() {
+    // GitLab can let authors approve: in Mine that is the user, in To review one of the others.
+    let author = 2;
+    let words = text(&[approver(author, "Bob")]);
+    assert_eq!(
+        words.map(|(text, _)| text),
+        Some("Approved by 1".to_owned())
+    );
+}

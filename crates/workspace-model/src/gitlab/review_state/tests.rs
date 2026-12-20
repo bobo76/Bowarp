@@ -31,6 +31,7 @@ fn request(author_id: u64, draft: bool, updated_at: &str) -> MergeRequest {
         updated_at: updated_at.to_owned(),
         updated: 0,
         review: ReviewState::Unknown,
+        approval: None,
     }
 }
 
@@ -63,6 +64,7 @@ fn activity(threads: Vec<Thread>, pushes: &[i64]) -> Activity {
         threads,
         pushes: pushes.to_vec(),
         marked_ready: None,
+        approvers: Vec::new(),
     }
 }
 
@@ -469,4 +471,29 @@ fn another_user_forgets_the_states_and_unlisted_ones_go() {
     read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
     states.retain(|key| key != KEY);
     assert_eq!(states.state(KEY), ReviewState::Unknown);
+}
+
+#[test]
+fn approvers_read_as_the_rows_words_and_a_failed_read_keeps_them() {
+    let mut states = ReviewStates::default();
+    let mr = request(BOB, false, "a");
+    let approved = Activity {
+        approvers: vec![approvals::Approver {
+            id: ADA,
+            name: "Ada".to_owned(),
+        }],
+        ..activity(Vec::new(), &[10])
+    };
+    read(&mut states, &mr, Ok(approved));
+    let text = |states: &ReviewStates| states.approval(KEY).map(|approval| approval.text.clone());
+    assert_eq!(text(&states).as_deref(), Some("Approved by you"));
+    assert_eq!(
+        states.state(KEY),
+        ReviewState::WaitingForReview,
+        "an approval is no review note"
+    );
+    read(&mut states, &mr, Err(Failure::Failed("down".to_owned())));
+    assert_eq!(text(&states).as_deref(), Some("Approved by you"));
+    read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
+    assert_eq!(text(&states), None, "nobody approves any more");
 }
