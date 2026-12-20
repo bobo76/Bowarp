@@ -5,6 +5,7 @@
 //! (docs/ux-decisions.md "Merge Requests page").
 
 use std::fmt::Display;
+use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
@@ -368,13 +369,17 @@ impl WorkspaceView {
 impl WorkspaceView {
     /// Open a new tab running `run`'s agent on its prompt like a `+` menu agent (below the
     /// selected tab, in its folder, on its host when remote) and select it, the page hiding
-    /// behind its row. The prompt is the first start's argument only (`open_tab_once`).
+    /// behind its row. The prompt is the first start's argument only (`open_tab_once`). A
+    /// folder set for the merge request's project changes the folder and place (`folder_run`).
     pub(super) fn run_agent(
         &mut self,
         run: &AgentRun,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(folder) = project_folder(run.project_id, cx) {
+            return self.run_agent_in(run, folder, window, cx);
+        }
         let spec = match self.agent_spec(run.agent, cx) {
             Ok(spec) => spec,
             Err(toast) => return window.push_notification(*toast, cx),
@@ -394,12 +399,22 @@ impl WorkspaceView {
             .map_err(|error| arguments_toast(agent, error))
     }
 
-    /// `agent`'s launch on this machine, or the toast saying why there is none.
+    /// `agent`'s launch on this machine in the new tab folder, or the toast saying why there
+    /// is none.
     fn local_agent_spec(&self, agent: AgentId, cx: &App) -> Result<LaunchSpec, Box<Notification>> {
+        self.local_agent_spec_in(agent, self.new_tab_folder(cx), cx)
+    }
+
+    /// `agent`'s launch on this machine in `folder`, or the toast saying why there is none.
+    fn local_agent_spec_in(
+        &self,
+        agent: AgentId,
+        folder: Option<PathBuf>,
+        cx: &App,
+    ) -> Result<LaunchSpec, Box<Notification>> {
         let settings = settings_file::settings(cx);
         let kind = SessionKind::Agent(agent);
         let launcher = self.launchers.iter().find(|launcher| launcher.kind == kind);
-        let folder = self.new_tab_folder(cx);
         match launcher.map(|launcher| launcher.configured_spec(folder, settings)) {
             Some(Ok(Some(spec))) => Ok(spec),
             Some(Err(error)) => Err(arguments_toast(agent, error)),
@@ -428,5 +443,7 @@ pub(crate) fn close_merge_request_toast(key: Key, window: &mut Window, cx: &mut 
     window.remove_notification1::<MergeRequestAlert>(alert_id(key), cx);
 }
 
+mod folder_run;
+use self::folder_run::project_folder;
 #[cfg(test)]
 mod tests;

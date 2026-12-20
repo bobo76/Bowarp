@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod connection;
 pub mod merge_requests;
 pub mod page;
+pub mod project_folder;
 pub mod projects;
 pub mod proxy;
 pub mod reminder_hold;

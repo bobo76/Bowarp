@@ -23,11 +23,29 @@ const PAGE_PART: &str = "/-/";
 const SSH_SCHEME: &str = "ssh";
 const GIT_SUFFIX: &str = ".git";
 
-/// A GitLab project as subscribed: its id and its path (`group/subgroup/project`).
+/// A GitLab project as subscribed: its id, its path (`group/subgroup/project`) and the local
+/// folder its agent tabs open in (none: the selected tab's), read leniently.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: u64,
     pub path: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::settings::lenient"
+    )]
+    pub folder: Option<String>,
+}
+
+impl Project {
+    /// Project `id` at `path`, with no folder set.
+    pub fn new(id: u64, path: impl Into<String>) -> Self {
+        Self {
+            id,
+            path: path.into(),
+            folder: None,
+        }
+    }
 }
 
 /// What the picker asks GitLab for the text typed in its filter.
@@ -119,6 +137,35 @@ fn project_path(rest: &str) -> Option<String> {
     path.contains('/').then(|| path.to_owned())
 }
 
+/// The project path the git remote `remote` names on `instance_url` (normalized): ssh
+/// (`git@host:group/project.git`, `ssh://git@host:port/group/project`) or http(s), with
+/// `.git` or not, the host compared ignoring case; `None` for another server's remote or one
+/// without a server (a local path).
+pub fn remote_project(remote: &str, instance_url: &str) -> Option<String> {
+    let text = remote.trim();
+    if !text.contains(SCHEME_SEPARATOR) && ssh_parts(text).is_none() {
+        return None;
+    }
+    let instance = instance_url
+        .split_once(SCHEME_SEPARATOR)
+        .map_or(instance_url, |(_, rest)| rest);
+    project_path(without_server(text, instance)?)
+}
+
+/// Whether `remote` is project `path` on `instance_url`, ignoring case as GitLab does.
+pub fn is_project_remote(remote: &str, instance_url: &str, path: &str) -> bool {
+    remote_project(remote, instance_url).is_some_and(|named| named.eq_ignore_ascii_case(path))
+}
+
+/// `remote` as shown to the user: without a `user:password@` part, which may hold a token.
+pub fn shown_remote(remote: &str) -> String {
+    let text = remote.trim();
+    match text.split_once(SCHEME_SEPARATOR) {
+        Some((scheme, rest)) => format!("{scheme}{SCHEME_SEPARATOR}{}", without_userinfo(rest)),
+        None => text.to_owned(),
+    }
+}
+
 /// The request listing the user's projects matching `text` (all of them when empty).
 pub fn search_path(text: &str) -> String {
     let mut path = format!("{PROJECTS_PATH}?{SEARCH_PARAMETERS}&per_page={PAGE_SIZE}");
@@ -154,10 +201,7 @@ struct ProjectJson {
 
 impl From<ProjectJson> for Project {
     fn from(json: ProjectJson) -> Self {
-        Self {
-            id: json.id,
-            path: json.path_with_namespace,
-        }
+        Self::new(json.id, json.path_with_namespace)
     }
 }
 
@@ -249,6 +293,23 @@ impl Subscriptions {
         let projects = self.0.entry(url.to_owned()).or_default();
         projects.push(project);
         sort_by_path(projects);
+    }
+
+    /// The local folder set for project `id` on `url`.
+    pub fn folder(&self, url: &str, id: u64) -> Option<&str> {
+        let project = self.projects(url).iter().find(|project| project.id == id)?;
+        project.folder.as_deref()
+    }
+
+    /// Set project `id`'s folder on `url` to `folder`, trimmed (empty: none).
+    pub fn set_folder(&mut self, url: &str, id: u64, folder: &str) {
+        let Some(projects) = self.0.get_mut(url) else {
+            return;
+        };
+        let folder = folder.trim();
+        if let Some(project) = projects.iter_mut().find(|project| project.id == id) {
+            project.folder = (!folder.is_empty()).then(|| folder.to_owned());
+        }
     }
 
     /// Unsubscribe from project `id` on `url`; an instance left without any is dropped.

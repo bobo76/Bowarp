@@ -23,6 +23,18 @@ not what was already tested. Remove an entry once checked; a failed check become
   approval and age; the words keep the muted color on a hovered and a selected row and while the
   row's menu is open; the review state chip stays "Waiting for review".
 
+- Merge request project folders (a real GitLab with a prompt set; Xvfb drove the settings rows:
+  the suggestion with Use, the folder checks, the no-portal toast; gpui tests drove the run with
+  stand-in sessions): with a desktop portal (GNOME, KDE) and on Windows/macOS, Browse… opens the
+  system folder dialog and the folder picked is saved, Cancel changes nothing. Run a prompt on a
+  merge request of a project with a folder set, from a tab elsewhere: the agent tab opens in that
+  folder after the repository's tabs in their group (a collapsed group expands), selected, with
+  the keyboard on its terminal; from a tab in that repository it opens below that tab; from a
+  remote tab it opens on this machine; with the folder deleted, an error toast names it and no tab
+  opens. Hover, focus and disabled looks (the page's switch off) of the field, Use, Browse… and ×
+  in light and dark themes; a long folder path truncates its line with the whole path in the
+  tooltip.
+
 - Merge request agent prompts (a real GitLab, Claude Code and Copilot CLI; tests checked the
   launch arguments with a stand-in session, nothing ran a real agent): set To review's "Waiting
   for review" to `/gitlab-mr-review !{iid}`; right-click a merge request waiting for your review

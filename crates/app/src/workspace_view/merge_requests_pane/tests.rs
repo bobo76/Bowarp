@@ -1,6 +1,7 @@
 use gpui_kit::Focusable;
 use gpui_kit::component::WindowExt;
 use workspace_model::FeatureSwitch;
+use workspace_model::git;
 use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::agent_prompt::AgentRun;
 use workspace_model::gitlab::projects::Project;
@@ -286,6 +287,7 @@ fn subscribe(h: &mut PanesHarness) {
             let project = Project {
                 id: 1,
                 path: "group/app".to_owned(),
+                folder: None,
             };
             settings.gitlab_subscriptions.subscribe(URL, project);
         })
@@ -612,6 +614,7 @@ fn review_run() -> AgentRun {
     AgentRun {
         agent: workspace_model::agents::CLAUDE,
         prompt: "/gitlab-mr-review !7".to_owned(),
+        project_id: 1,
     }
 }
 
@@ -684,4 +687,158 @@ fn a_run_with_the_agent_not_found_warns_and_opens_nothing(cx: &mut gpui_kit::Tes
     });
     assert_eq!((tabs, toasts), (1, 1));
     assert!(page_focused(&mut h), "the page stays");
+}
+
+/// A git repository at `dir` whose origin is `group/app` on `URL`; false without git.
+fn init_repo_at(dir: &std::path::Path) -> bool {
+    std::fs::create_dir_all(dir).unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    let origin = "git@gitlab.example.com:group/app.git";
+    git(&["init", "-q"]) && git(&["remote", "add", "origin", origin])
+}
+
+fn shell_in(folder: &std::path::Path) -> term_core::LaunchSpec {
+    term_core::LaunchSpec::new(
+        term_core::SessionKind::Shell,
+        Some("/bin/sh".into()),
+        Vec::new(),
+        Some(folder.to_path_buf()),
+    )
+}
+
+/// Project 1 (`group/app`) subscribed on `URL` with `folder` set, tabs detached.
+fn subscribe_with_folder(h: &mut PanesHarness, folder: &std::path::Path) {
+    h.cx.update(|_, cx| {
+        cx.set_global(DetachedSessions);
+        settings_file::update(cx, |settings| {
+            settings.gitlab_url = URL.to_owned();
+            let subscriptions = &mut settings.gitlab_subscriptions;
+            subscriptions.subscribe(URL, Project::new(1, "group/app"));
+            subscriptions.set_folder(URL, 1, &folder.to_string_lossy());
+        });
+    });
+}
+
+#[gpui::test]
+fn a_run_with_a_project_folder_opens_there_after_that_repositorys_tabs(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-folder", launchers, cx);
+    let repo = h.folder.join("repo");
+    if !init_repo_at(&repo) {
+        return;
+    }
+    let (inside, elsewhere) = (repo.join("src"), h.folder.join("elsewhere"));
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    subscribe_with_folder(&mut h, &repo);
+    let workspace = h.workspace.clone();
+    // Tab 0 (not in the repository) selected; group G (collapsed): the repository's tab, then
+    // another.
+    let (first, in_repo, other, group) = h.cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| {
+            let first = w.tabs[0].id;
+            w.open_tab(shell_in(&inside), window, cx).unwrap();
+            let in_repo = w.tabs.last().unwrap().id;
+            w.open_tab(shell_in(&elsewhere), window, cx).unwrap();
+            let other = w.tabs.last().unwrap().id;
+            let group = w.layout.new_group_with(in_repo, "G").unwrap();
+            w.layout.move_to_group(other, group);
+            w.layout.group_mut(group).unwrap().collapsed = true;
+            w.sync_order(cx);
+            let index = w.tab_index(first).unwrap();
+            w.activate(index, window, cx);
+            (first, in_repo, other, group)
+        })
+    });
+    open(&mut h);
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(&review_run(), window, cx)));
+    h.cx.run_until_parked();
+    assert_eq!(
+        last_launch(&mut h).cwd,
+        Some(repo.clone()),
+        "in the project's folder"
+    );
+    let (members, selected, collapsed, focused, first_place) = h.cx.update(|window, cx| {
+        let w = workspace.read(cx);
+        let group = w.layout.group(group).unwrap();
+        let selected = w.active_tab().unwrap();
+        let focused = selected.view.focus_handle(cx).is_focused(window);
+        let first_place = w.layout.group_of(first).map(|group| group.id);
+        (
+            group.tabs().to_vec(),
+            selected.id,
+            group.collapsed,
+            focused,
+            first_place,
+        )
+    });
+    assert_eq!(members.len(), 3);
+    assert_eq!(
+        [members[0], members[2]],
+        [in_repo, other],
+        "after the repository's tab"
+    );
+    assert_eq!(selected, members[1], "the new tab, selected");
+    assert!(!collapsed, "its group expanded");
+    assert!(focused, "the keyboard on its terminal");
+    assert_eq!(first_place, None, "the selected tab's group isn't used");
+}
+
+#[gpui::test]
+fn a_run_whose_folder_is_gone_opens_nothing_and_says_so(cx: &mut gpui_kit::TestAppContext) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-no-folder", launchers, cx);
+    let gone = h.folder.join("gone");
+    subscribe_with_folder(&mut h, &gone);
+    open(&mut h);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(&review_run(), window, cx)));
+    h.cx.run_until_parked();
+    let (tabs, toasts) = h.cx.update(|window, cx| {
+        (
+            workspace.read(cx).tabs.len(),
+            window.notifications(cx).len(),
+        )
+    });
+    assert_eq!((tabs, toasts), (1, 1));
+    assert!(page_focused(&mut h), "the page stays");
+}
+
+#[gpui::test]
+fn a_run_with_a_folder_outside_any_repository_opens_there_below_the_selected_tab(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-outside", launchers, cx);
+    let plain = h.folder.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    if git::locate(&plain).is_some() {
+        return;
+    }
+    subscribe_with_folder(&mut h, &plain);
+    let workspace = h.workspace.clone();
+    let first = h.cx.update(|_, cx| workspace.read(cx).tabs[0].id);
+    open(&mut h);
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(&review_run(), window, cx)));
+    h.cx.run_until_parked();
+    assert_eq!(
+        last_launch(&mut h).cwd,
+        Some(plain),
+        "in the project's folder"
+    );
+    let (order, selected) = h.cx.update(|_, cx| {
+        let w = workspace.read(cx);
+        (w.layout.tabs(), w.active_tab().map(|tab| tab.id))
+    });
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[0], first, "below the selected tab");
+    assert_eq!(selected, Some(order[1]), "the new tab, selected");
 }

@@ -303,6 +303,7 @@ fn a_poll_takes_the_reminders_it_read_and_keeps_the_others() {
             crate::gitlab::projects::Project {
                 id: 3,
                 path: "group/app".to_owned(),
+                folder: None,
             },
             Ok(listed(draft)),
         )],

@@ -92,6 +92,7 @@ fn open(cx: &mut TestAppContext, server: Server) -> Harness {
             let project = Project {
                 id: 3,
                 path: "group/app".to_owned(),
+                folder: None,
             };
             settings.gitlab_subscriptions.subscribe(URL, project);
         });
@@ -789,6 +790,7 @@ fn review(prompt: &str) -> AgentRun {
     AgentRun {
         agent: workspace_model::agents::CLAUDE,
         prompt: prompt.to_owned(),
+        project_id: 3,
     }
 }
 

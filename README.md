@@ -787,7 +787,12 @@ until the URL or token changes or you refresh.
 **Run <prompt>** (or A) starts an agent on the merge request with the prompt set for its state in
 Settings → Merge Requests → Agent prompts, e.g. `/gitlab-mr-review !112` on one waiting for your
 review: a new agent tab opens below the selected tab, in its folder (on its host when remote),
-and is selected, with the keyboard on its terminal; the page stays behind its sidebar row. The
+and is selected, with the keyboard on its terminal; with a folder set for the merge request's
+project (Settings → Merge Requests, Subscribed projects) it opens in that folder on this machine:
+below the selected tab when that tab is in the same git repository (same top folder: a linked
+worktree is another one), else after the tabs of that repository in the group of its first tab in
+the sidebar (a collapsed group expands), else below the selected tab. A folder that no longer
+exists opens nothing and an error toast names it; the page stays behind its sidebar row. The
 prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's `-i`), submitted once
 the agent is ready (after a folder-trust question, if any); it is used once, never saved in
 `tabs.json` nor reused by Restart or Duplicate. A merge request's values holding a control
@@ -1090,7 +1095,17 @@ also when leaving Settings; changing the token resets them.
 
 **Subscribed projects** lists the projects subscribed on the current GitLab URL
 (`gitlab_subscriptions` in `settings.json`, per server URL, each project by id and path), each
-with a × that unsubscribes at once; **Add projects…** opens the project picker (see
+with its folder and a × that unsubscribes at once. The folder (`folder` in the project's entry)
+is where the project's agent runs open (see [Merge Requests page](#merge-requests-page)); empty,
+the selected tab's folder. **Browse…** opens the system folder dialog (when there is none, as on
+Linux without a desktop portal, a warning says to type the path). The line under it says what
+the folder holds, checked off the UI thread when saved and each time Settings show, never
+refusing it: the repository's top folder, or a warning: "Folder not found", "Not a git
+repository" (runs open there, below the selected tab), "Its origin is <path>, not this project"
+(a fork or mirror) or "It has no origin remote". With no folder set, the open local tabs' git
+repositories whose `origin` is the project on this server (ssh or https) are suggested ("Open
+in a tab: <folder>", the selected tab's first, "and N others" with all of them in the tooltip)
+with **Use** to set it. **Add projects…** opens the project picker (see
 [Merge Requests page](#merge-requests-page)), and needs the GitLab URL. A project renamed or
 moved on GitLab keeps its subscription and shows its new path once a search lists it. With the
 Merge Requests page switch off, the rows and the button are disabled and the subscriptions

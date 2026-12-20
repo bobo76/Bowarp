@@ -613,7 +613,8 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   command); A runs it on the selected row and does nothing when there is none, as M does
   (rejected: a hint toast on a plain letter key; the menu shows when a run exists). The new
   agent tab opens like a `+` menu tab (below the selected tab, in its group and folder, on its
-  host when remote; with no tab, the empty state's folder rule) and is selected, the page
+  host when remote; with no tab, the empty state's folder rule; a project folder changes
+  this, see below) and is selected, the page
   hiding behind its sidebar row, keyboard on its terminal: a trust prompt or a failed start
   must be seen. Each A is a new tab, no deduplication. [UX agent]
 - **The prompt is passed as the agent's launch argument, not typed**: Claude Code takes it as
@@ -625,6 +626,46 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   agent started through a `.cmd`/`.bat` script refuses a prompt holding characters cmd.exe
   interprets, naming them. An agent not found keeps the menu item, disabled with "not
   found"; A then shows the same as a warning toast. [UX agent]
+- **A project folder per subscription, in its subscription row**: the row's control becomes a
+  path field (placeholder: the selected tab's folder), Browse… (the system folder dialog; when
+  it fails, as without a Linux portal, a warning toast says to type the path) and the ×, like
+  the token field with its button; empty keeps today's rule. Rejected: a group per project
+  (three rows each, a long page). Local folders only: with one set the tab opens on this
+  machine whatever the selected tab's host; a host per project waits. [UX agent]
+- **The folder is checked, never refused when saved**: off the UI thread when saved and once
+  per page show, the result on a line under the field (a row description takes text only),
+  icon plus text: "Folder not found"
+  (warning), "Not a git repository" (warning: runs open there, without group matching or
+  checkout), "Its origin is <path>, not this project" (warning: a fork or mirror may be
+  meant), else the repository's top folder. A run whose folder is missing opens nothing and
+  shows an error toast naming the folder and where to change it: silently falling back to the
+  selected tab's folder would run the agent in another repository. [UX agent; line placement reworded: pipeline]
+- **Suggestion from open tabs, never applied by itself**: for an empty folder, the local tabs'
+  repositories whose `origin` is the project on this instance (ssh and https forms, a pure
+  `workspace-model` function), computed off the UI thread when the page shows and when a
+  project is subscribed. That line then names it, with a "Use" button before Browse…;
+  several: the selected tab's repository first, else the first in sidebar order, "and N
+  others" with a tooltip listing them. Rejected: the path as placeholder (reads as a set
+  value) and filling it in silently (a second clone or worktree may be the one meant).
+  [UX agent; line placement reworded: pipeline]
+- **The tab's place with a folder set**: the selected tab when it is in that repository (same
+  git top folder, so a linked worktree is another one) keeps today's rule; else the first tab
+  of that repository in sidebar order gives the group, the new tab going after the last tab of
+  that group in that repository, so a repository's tabs stay together; else the selected tab's
+  group, below it, as today. A collapsed group expands, as selecting a tab in it does. Groups
+  keep storing no folder. [UX agent]
+- **"Check out the merge request's branch first"**: one switch in the Agent prompts group, off
+  by default (it changes a working tree), acting only on projects with a folder set. Rejected
+  for now: a switch per project (a fourth control in each row); revisit if users ask. The run
+  fetches the source branch from `origin` (no credential prompt, with a timeout) and switches
+  as the Git page's branch picker does (a new local branch tracking it, else the existing one
+  fast-forwarded; the same clean-tree refusal, never stash or discard; the same busy-tabs
+  question). Meanwhile a static "Checking out <branch>…" toast, like "Connecting to <host>…";
+  the tab opens only after a successful switch, so the agent never reads the wrong branch.
+  Any refusal or failure (changes, fetch failed, a local branch tracking something else, a
+  fork's merge request, not a git repository) opens no tab and shows an error toast with the
+  reason in the Git page's words; A again retries. Tabs in that working tree re-read their
+  branch, as after a Git page switch. [UX agent]
 
 ## Remote hosts (Settings page)
 

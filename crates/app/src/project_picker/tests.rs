@@ -126,6 +126,7 @@ fn project(id: u64, path: &str) -> Project {
     Project {
         id,
         path: path.to_owned(),
+        folder: None,
     }
 }
 

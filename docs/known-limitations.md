@@ -446,3 +446,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   Code prompt equal to one of its commands (`update`, `mcp`…) runs that command. Invisible
   Unicode in a GitLab value (direction overrides, zero-width spaces) isn't refused, so the menu
   label may read differently from what the agent gets.
+- A subscribed project's folder is a folder on this machine: there is no project folder on a
+  remote host, so with one set the run opens here even from a remote tab, and remote tabs are
+  neither suggested nor matched for the tab's group. The folder is used as typed (no `~`), a
+  relative one from the app's working directory. Suggestions and checks are made when Settings
+  show and when the subscriptions or folders change, not when a tab changes folder meanwhile.
+  An origin written `host:path` without a user (scp form) isn't recognized as the project.

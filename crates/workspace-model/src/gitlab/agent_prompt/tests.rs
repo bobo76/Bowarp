@@ -135,6 +135,7 @@ fn an_offer_names_the_filled_prompt_and_what_stops_it() {
     let run = AgentRun {
         agent: CLAUDE,
         prompt: "/review !112".to_owned(),
+        project_id: 3,
     };
     assert_eq!(ready.run, Ok(run));
     let missing = offer("/review !{iid}", &request(), COPILOT, None, false);
