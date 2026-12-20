@@ -43,6 +43,21 @@ not what was already tested. Remove an entry once checked; a failed check become
   once; at zero both chips go. In-app notifications off: the count still shows; the window
   title has no "(N)" for it. Light, Sepia and Dark themes: the chip reads on the button.
 
+- Merge request reminders (Windows and Linux against a real GitLab with a second account; tests
+  used canned answers, the real clock and injected reminders; not driven in Xvfb, no GitLab
+  stand-in): with Remind after at 1 h, a merge request by the other account nobody reviewed for
+  over an hour toasts "group/project !N · Reminder: no review yet, ready for N h" at the next
+  check; one of yours with an unanswered thread toasts "Reminder: your turn, Name commented ..."
+  and one where the author replied in your open thread "Reminder: Name replied ..., 1 thread
+  still open". The row shows an alarm clock in the dot's spot, centered like the dot, in the
+  dot's color, selected and unselected, hovered, with the context menu open, in Light, Sepia
+  and Dark; its project header shows one after its count unless a row there has a dot; a row
+  both new and reminded shows the dot. The count includes it once. Right-click offers Mark as
+  read on a clock row; it, M or opening clears the clock and the count until the next repeat
+  (Remind again every), when it toasts again. Toast click selects the row. Reminders off: no
+  toast, no clock, no count. Restart the app: a reminder already given doesn't come again
+  before its repeat; `merge_requests.json` holds `reminded` and `reminder_unseen`.
+
 - Merge request dots (Windows and Linux against a real GitLab with a second account; tests used
   canned answers and gpui draw checks, nothing drove the page): the other account opens a merge
   request: after one check its row has a green dot left of its title, centered in the padding

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::connection::{self, Headers, HttpOutcome, TestResult};
 use super::projects::Project;
+use super::reminders::{Reminder, Reminders};
 use super::review_state::{Activity, Key, NoteTimes, ReviewState, ReviewStates};
 use crate::time::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 
@@ -364,6 +365,16 @@ impl Board {
     /// The newest notes of merge request `key` as last read ([`ReviewStates::note_times`]).
     pub fn note_times(&self, key: Key) -> Option<NoteTimes> {
         self.reviews.note_times(key)
+    }
+
+    /// The reminders as last read for `user_id` ([`ReviewStates::reminders`]).
+    pub fn reminders(&self, user_id: u64) -> Reminders {
+        self.reviews.reminders(user_id)
+    }
+
+    /// Merge request `key`'s reminder as last read.
+    pub fn reminder(&self, key: Key) -> Option<&Reminder> {
+        self.reviews.reminder(key)
     }
 
     /// Whether any poll was good: the lists can show.

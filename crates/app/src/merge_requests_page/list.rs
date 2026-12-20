@@ -4,7 +4,8 @@
 //! title (a Draft chip in Mine) and its review state's chip at the right, over its !iid, author
 //! (To review only) and the age since its last update, recomputed on each render. A merge
 //! request with something new has a green dot in the row's left padding, and its project header
-//! one after its count, until it is opened or marked read.
+//! one after its count, until it is opened or marked read; one with a reminder not seen has an
+//! alarm clock there instead (the dot wins), on its header too when no row there has a dot.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
 
 use super::MergeRequestsPage;
-use crate::assets::{CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
+use crate::assets::{ALARM_CLOCK_ICON, CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
 use crate::merge_request_poller::{self, PollView};
 use crate::{sidebar, window_background};
 
@@ -35,6 +36,9 @@ const NOTHING_TO_REVIEW: &str = "Nothing to review";
 const CHIP_TINT: f32 = 0.15;
 /// The new dot's left edge from the title's: centered in the row's 16 px left padding.
 const NEW_DOT_INSET: f32 = -11.5;
+/// The reminder clock's size, and its left edge from the title's, centered like the dot.
+const REMINDER_SIZE: f32 = 12.;
+const REMINDER_INSET: f32 = -14.;
 
 /// Where the merge request at `index` (in list order) is among the list's children: Mine's
 /// header, its project headers and rows (or its empty line), then the same for To review.
@@ -87,6 +91,46 @@ struct RowContext {
     selected: Option<usize>,
     /// The merge requests with something new.
     new_keys: Arc<BTreeSet<Key>>,
+    /// The merge requests with a reminder not seen.
+    reminder_keys: Arc<BTreeSet<Key>>,
+}
+
+/// The mark in a row's left padding or after a project header's count.
+/// Ordered by precedence: the dot wins over the clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Mark {
+    /// Something new: the green dot.
+    New,
+    /// A reminder not seen: the alarm clock.
+    Reminder,
+}
+
+impl Mark {
+    /// The name in the mark's debug selector.
+    fn name(self) -> &'static str {
+        match self {
+            Mark::New => "new",
+            Mark::Reminder => "reminder",
+        }
+    }
+}
+
+impl RowContext {
+    /// Merge request `key`'s mark: the dot wins over the clock.
+    fn mark(&self, key: Key) -> Option<Mark> {
+        if self.new_keys.contains(&key) {
+            return Some(Mark::New);
+        }
+        self.reminder_keys.contains(&key).then_some(Mark::Reminder)
+    }
+
+    /// A project group's mark: a dot when a row has one, else a clock when a row has one.
+    fn group_mark(&self, group: &[MergeRequest]) -> Option<Mark> {
+        let marks = group
+            .iter()
+            .filter_map(|request| self.mark((request.project_id, request.iid)));
+        marks.min()
+    }
 }
 
 impl MergeRequestsPage {
@@ -97,6 +141,7 @@ impl MergeRequestsPage {
             now: now(),
             selected: self.selected.and_then(|key| sections.position(key)),
             new_keys: view.new_keys.clone(),
+            reminder_keys: view.reminder_keys.clone(),
         };
         let mut list = div()
             .id("merge-requests-list")
@@ -145,14 +190,11 @@ impl MergeRequestsPage {
         let mut list = list;
         let mut start = offset;
         for group in merge_requests::project_groups(requests) {
-            let has_new = group
-                .iter()
-                .any(|request| rows.new_keys.contains(&(request.project_id, request.iid)));
             list = list.child(project_header(
                 start,
                 &group[0].project_path,
                 group.len(),
-                has_new,
+                rows.group_mark(group),
                 cx,
             ));
             list = list.children(group.iter().enumerate().map(|(index, request)| {
@@ -173,7 +215,7 @@ impl MergeRequestsPage {
     ) -> AnyElement {
         let selected = rows.selected == Some(index);
         let key = (request.project_id, request.iid);
-        let is_new = rows.new_keys.contains(&key);
+        let mark = rows.mark(key);
         let url: SharedString = request.web_url.clone().into();
         let menu_url = url.clone();
         let updated = request.updated;
@@ -201,10 +243,12 @@ impl MergeRequestsPage {
             }))
             .child(
                 title_line(index, request, section, cx)
-                    .children(is_new.then(|| new_dot(index, cx))),
+                    .children(mark.map(|mark| row_mark(index, mark, cx))),
             )
             .child(detail_line(index, request, section, rows.now, cx))
-            .context_menu(move |menu, _, _| request_menu(menu, &menu_url, key, updated, is_new))
+            .context_menu(move |menu, _, _| {
+                request_menu(menu, &menu_url, key, updated, mark.is_some())
+            })
             .into_any_element()
     }
 
@@ -217,13 +261,13 @@ impl MergeRequestsPage {
 }
 
 /// Right-click on a row: Open in browser (marking it read), Copy link, and Mark as read when it
-/// has something new.
+/// has something new or a reminder not seen (`marked`).
 fn request_menu(
     menu: PopupMenu,
     url: &SharedString,
     key: Key,
     updated: i64,
-    is_new: bool,
+    marked: bool,
 ) -> PopupMenu {
     let (opened, copied) = (url.clone(), url.clone());
     let mark_read = PopupMenuItem::new("Mark as read")
@@ -235,20 +279,42 @@ fn request_menu(
     .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
     }))
-    .when(is_new, |menu| menu.item(mark_read))
+    .when(marked, |menu| menu.item(mark_read))
 }
 
-/// The dot of a row with something new, in the row's left padding, centered on the title line.
-fn new_dot(index: usize, cx: &App) -> Div {
+/// A row's mark (`merge-request-new-<index>` or `merge-request-reminder-<index>`), in its left
+/// padding, centered on the title line.
+fn row_mark(index: usize, mark: Mark, cx: &App) -> Div {
+    let name = mark.name();
     div()
-        .debug_selector(move || format!("merge-request-new-{index}"))
+        .debug_selector(move || format!("merge-request-{name}-{index}"))
         .absolute()
         .top_0()
         .bottom_0()
-        .left(px(NEW_DOT_INSET))
+        .left(px(mark_inset(mark)))
         .flex()
         .items_center()
-        .child(sidebar::new_dot(cx))
+        .child(mark_element(mark, cx))
+}
+
+/// The mark's left edge from the title's, so both center in the 16 px padding.
+fn mark_inset(mark: Mark) -> f32 {
+    match mark {
+        Mark::New => NEW_DOT_INSET,
+        Mark::Reminder => REMINDER_INSET,
+    }
+}
+
+/// The green dot, or the alarm clock in the same color (a shape, not a second color).
+fn mark_element(mark: Mark, cx: &App) -> AnyElement {
+    match mark {
+        Mark::New => sidebar::new_dot(cx).into_any_element(),
+        Mark::Reminder => Icon::empty()
+            .path(ALARM_CLOCK_ICON)
+            .size(px(REMINDER_SIZE))
+            .text_color(sidebar::new_color(cx))
+            .into_any_element(),
+    }
 }
 
 /// The title, cut with an ellipsis, then in Mine a Draft's chip, and the review state's chip.
@@ -366,14 +432,16 @@ fn section_header(title: &'static str, count: usize, cx: &App) -> Div {
 }
 
 /// A project's header in a section, above its first row (`first`, in list order): its path,
-/// then its count, quieter than the section header, and a dot when one of its rows has one.
-fn project_header(first: usize, path: &str, count: usize, has_new: bool, cx: &App) -> Div {
-    let dot = has_new.then(|| {
+/// then its count, quieter than the section header, and its rows' mark (`Mark`): a dot when a
+/// row has one, else a clock when a row has one.
+fn project_header(first: usize, path: &str, count: usize, mark: Option<Mark>, cx: &App) -> Div {
+    let dot = mark.map(|mark| {
+        let name = mark.name();
         div()
-            .debug_selector(move || format!("merge-request-group-new-{first}"))
+            .debug_selector(move || format!("merge-request-group-{name}-{first}"))
             .flex()
             .items_center()
-            .child(sidebar::new_dot(cx))
+            .child(mark_element(mark, cx))
     });
     div()
         .debug_selector(move || format!("merge-request-group-{first}"))

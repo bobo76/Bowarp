@@ -465,3 +465,97 @@ fn enter_marks_the_merge_request_read_until_its_last_update(cx: &mut TestAppCont
     assert_eq!(seen().read, merge_requests::seconds("2026-12-08T10:00:00Z"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The page with merge_requests.json in a temp dir and !1 by someone else nobody reviewed: its
+/// project's first sight reminds of it. Then !2 by someone else, unreviewed too, is listed at a
+/// refresh: new (opened) and reminded at once.
+fn open_with_reminder(cx: &mut TestAppContext, name: &str) -> (Harness, std::path::PathBuf) {
+    use workspace_model::gitlab::review_state;
+    use workspace_model::gitlab::seen::SeenFile;
+
+    let dir = std::env::temp_dir().join(format!("agentws-page-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("merge_requests.json");
+    cx.update(|cx| merge_request_poller::use_seen_file(SeenFile::new(path), cx));
+    let server = Server::default();
+    for iid in [1, 2] {
+        server.reply(
+            &review_state::discussions_path((3, iid), 1),
+            ok("[]".into()),
+        );
+        server.reply(&review_state::versions_path((3, iid), 1), ok("[]".into()));
+    }
+    lists(&server, &[merge_request(1, 2)]);
+    let h = open(cx, server);
+    (h, dir)
+}
+
+fn reminder_keys(h: &mut Harness) -> Vec<(u64, u64)> {
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    view.reminder_keys.iter().copied().collect()
+}
+
+#[gpui::test]
+fn a_reminder_shows_a_clock_until_opened_and_the_dot_wins(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "reminder-clock");
+    assert_eq!(reminder_keys(&mut h), [(3, 1)]);
+    assert_eq!(new_count(&mut h), 1);
+    if cfg!(debug_assertions) {
+        assert!(h.drawn("merge-request-reminder-0") && !h.drawn("merge-request-new-0"));
+        assert!(h.drawn("merge-request-group-reminder-0"));
+    }
+    let server = h.server.clone();
+    lists(&server, &[merge_request(1, 2), merge_request(2, 2)]);
+    h.press("r");
+    assert_eq!(reminder_keys(&mut h), [(3, 1), (3, 2)]);
+    assert_eq!(new_count(&mut h), 2, "!2 once, new and reminded");
+    if cfg!(debug_assertions) {
+        assert!(h.drawn("merge-request-new-1") && !h.drawn("merge-request-reminder-1"));
+        assert!(h.drawn("merge-request-group-new-0") && !h.drawn("merge-request-group-reminder-0"));
+    }
+    h.press("down");
+    h.press("down");
+    h.press("enter");
+    assert_eq!(
+        new_count(&mut h),
+        1,
+        "opening !2 clears its dot and its clock"
+    );
+    if cfg!(debug_assertions) {
+        assert!(!h.drawn("merge-request-new-1") && !h.drawn("merge-request-reminder-1"));
+        assert!(
+            h.drawn("merge-request-group-reminder-0"),
+            "!1's clock on the header"
+        );
+    }
+    h.press("up");
+    h.press("m");
+    assert_eq!(
+        (new_count(&mut h), reminder_keys(&mut h)),
+        (0, Vec::new()),
+        "M"
+    );
+    assert_eq!(
+        h.cx.opened_url(),
+        Some(format!("{URL}/g/a/-/merge_requests/2"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn mark_as_read_clears_a_reminder_clock(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "reminder-mark-read");
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = h.cx.debug_bounds("merge-request-0").unwrap().center();
+    h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    // Open in browser, Copy link, Mark as read.
+    h.cx.simulate_keystrokes("down down down enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(new_count(&mut h), 0);
+    assert!(!h.drawn("merge-request-reminder-0") && !h.drawn("merge-request-group-reminder-0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

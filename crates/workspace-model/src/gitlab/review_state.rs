@@ -7,12 +7,14 @@
 //! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::connection::HttpOutcome;
 use super::merge_requests::{self, Failure, MergeRequest};
+use super::reminders::{self, Reminder, Reminders};
 
 #[cfg(test)]
 mod tests;
@@ -431,6 +433,8 @@ struct Entry {
     state: ReviewState,
     /// Its newest notes as last read (none until read).
     notes: Option<NoteTimes>,
+    /// Its reminder as last read (none until read, or when it reminds of nothing).
+    reminder: Option<Arc<Reminder>>,
 }
 
 /// The review states the last polls read, for one user.
@@ -467,6 +471,20 @@ impl ReviewStates {
         self.entries.get(&key).and_then(|entry| entry.notes)
     }
 
+    /// The reminders as last read, when they were read for `user_id`.
+    pub fn reminders(&self, user_id: u64) -> Reminders {
+        if self.user_id != Some(user_id) {
+            return Reminders::new();
+        }
+        let reminder = |(key, entry): (&Key, &Entry)| Some((*key, entry.reminder.clone()?));
+        self.entries.iter().filter_map(reminder).collect()
+    }
+
+    /// Merge request `key`'s reminder as last read.
+    pub fn reminder(&self, key: Key) -> Option<&Reminder> {
+        self.entries.get(&key)?.reminder.as_deref()
+    }
+
     /// Take the activities a poll read for `user_id`; `request` finds a merge request by key.
     /// A failed read keeps the last state; a 429 is returned (that merge request is read
     /// again at the next poll).
@@ -497,6 +515,7 @@ impl ReviewStates {
             updated_at: Some(request.updated_at.clone()),
             state: review_state(request, activity, user_id),
             notes: Some(NoteTimes::of(activity, user_id)),
+            reminder: reminders::reminder(request, activity, user_id).map(Arc::new),
         };
         self.entries
             .insert((request.project_id, request.iid), entry);
@@ -507,6 +526,10 @@ impl ReviewStates {
             updated_at: None,
             state: self.state(key),
             notes: self.note_times(key),
+            reminder: self
+                .entries
+                .get(&key)
+                .and_then(|entry| entry.reminder.clone()),
         };
         self.entries.insert(key, entry);
     }

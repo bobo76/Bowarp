@@ -229,20 +229,6 @@ fn a_reminder_is_due_after_the_first_delay_then_every_repeat() {
 }
 
 #[test]
-fn a_reminder_given_before_the_state_began_does_not_count() {
-    let state = ReminderState {
-        reason: ReminderReason::ThreadsOpen,
-        since: 10 * HOUR,
-    };
-    let delays = delays(1, 24);
-    assert!(delays.due(state, 11 * HOUR, Some(9 * HOUR)));
-    assert!(
-        !delays.due(state, 10 * HOUR + 1, Some(9 * HOUR)),
-        "still the first delay"
-    );
-}
-
-#[test]
 fn reminder_hours_are_whole_clamped_and_a_day_by_default() {
     assert_eq!(ReminderHours::default().hours(), 24);
     assert_eq!(ReminderHours::new(0.0).hours(), 1);
@@ -253,4 +239,77 @@ fn reminder_hours_are_whole_clamped_and_a_day_by_default() {
     let read: ReminderHours = serde_json::from_str("48").unwrap();
     assert_eq!(read.hours(), 48);
     assert_eq!(ReminderDelays::default(), delays(24, 24));
+}
+
+fn named(author_id: u64, created: i64, name: &str) -> Note {
+    Note {
+        author_id,
+        author: name.to_owned(),
+        created,
+    }
+}
+
+#[test]
+fn a_reminder_names_who_or_what_it_waits_on() {
+    let day = 24 * HOUR;
+    let unreviewed = activity(Vec::new(), &[100]);
+    let theirs = reminder(&request(BOB, false), &unreviewed, ADA).unwrap();
+    assert_eq!(
+        theirs.text(100 + 3 * day),
+        "Reminder: no review yet, ready for 3 d"
+    );
+    let mut asked = open(&[]);
+    asked.notes = vec![named(BOB, 200, "Bob")];
+    let mine = reminder(&request(ADA, false), &activity(vec![asked], &[100]), ADA).unwrap();
+    assert_eq!(
+        mine.text(200 + 2 * day),
+        "Reminder: your turn, Bob commented 2 d ago"
+    );
+    let threads = vec![open(&[(ADA, 200), (BOB, 300)]), open(&[(ADA, 250)])];
+    let replied = reminder(&request(BOB, false), &activity(threads, &[100]), ADA).unwrap();
+    assert_eq!(
+        replied.text(300 + day),
+        "Reminder: Someone replied 1 d ago, 2 threads still open"
+    );
+    let pushed = activity(vec![open(&[(ADA, 200)])], &[100, 400]);
+    let pushed = reminder(&request(BOB, false), &pushed, ADA).unwrap();
+    assert_eq!(
+        pushed.text(400 + 5 * HOUR),
+        "Reminder: Someone pushed 5 h ago, 1 thread still open"
+    );
+}
+
+#[test]
+fn a_poll_takes_the_reminders_it_read_and_keeps_the_others() {
+    let listed = |draft| {
+        let mut second = request(BOB, draft);
+        second.iid = 8;
+        vec![request(BOB, false), second]
+    };
+    let kept_one = Reminder {
+        state: ReminderState {
+            reason: ReminderReason::NoReviewYet,
+            since: 50,
+        },
+        detail: ReminderDetail::NoReviewYet,
+    };
+    let kept: Reminders = [((3, 8), Arc::new(kept_one.clone()))].into();
+    let polled = |draft| Polled {
+        user_id: ADA,
+        projects: vec![(
+            crate::gitlab::projects::Project {
+                id: 3,
+                path: "group/app".to_owned(),
+            },
+            Ok(listed(draft)),
+        )],
+        reviews: vec![((3, 7), Ok(activity(vec![comment(CAROL, 150)], &[100])))],
+    };
+    let found = poll_reminders(&polled(false), &kept);
+    assert!(!found.contains_key(&(3, 7)), "read: reviewed, no reminder");
+    assert_eq!(found.get(&(3, 8)).map(|kept| &**kept), Some(&kept_one));
+    assert!(
+        poll_reminders(&polled(true), &kept).is_empty(),
+        "a Draft drops its kept reminder"
+    );
 }

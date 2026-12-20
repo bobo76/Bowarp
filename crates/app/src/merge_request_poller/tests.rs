@@ -652,3 +652,42 @@ fn without_a_seen_file_nothing_alerts(cx: &mut TestAppContext) {
     assert_eq!(shown(cx).sections.to_review.len(), 1);
     assert_eq!(raised(cx), (0, Vec::new()));
 }
+
+fn reminder_keys(cx: &mut TestAppContext) -> Vec<Key> {
+    shown(cx).reminder_keys.iter().copied().collect()
+}
+
+#[gpui::test]
+fn polls_remind_of_stuck_merge_requests_and_count_them_until_seen(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("reminders");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    reply_review(&server, 1, "[]");
+    start_polling(cx);
+    let (polls, raised_now) = raised(cx);
+    assert_eq!(polls, 1, "a project's first sight reminds of what is stuck");
+    let [((3, 1), AlertKind::Reminder(text))] = raised_now.as_slice() else {
+        panic!("one reminder: {raised_now:?}");
+    };
+    assert!(text.starts_with("Reminder: no review yet, ready for "));
+    assert_eq!((count(cx), reminder_keys(cx)), (1, vec![(3, 1)]));
+
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(false)
+    });
+    assert_eq!(count(cx), 0, "no clock while reminders are off");
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(true)
+    });
+    assert_eq!(count(cx), 1);
+
+    let day = merge_requests::seconds("2026-12-01T10:00:00Z");
+    cx.update(|cx| mark_read((3, 1), day, cx));
+    cx.run_until_parked();
+    assert_eq!((count(cx), reminder_keys(cx)), (0, Vec::new()), "seen");
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(raised(cx).0, 1, "not again before the repeat delay");
+    assert_eq!(count(cx), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -197,7 +197,8 @@ impl MergeRequestsPage {
         cx.notify();
     }
 
-    /// Mark the selected merge request read without opening it; nothing unless it is new.
+    /// Mark the selected merge request read without opening it; nothing unless it is new or
+    /// has a reminder not seen.
     fn mark_selected_read(&self, cx: &mut App) {
         let view = merge_request_poller::view(cx);
         let Some(index) = self.selected.and_then(|key| view.sections.position(key)) else {
@@ -205,7 +206,7 @@ impl MergeRequestsPage {
         };
         let request = view.sections.get(index).expect("found");
         let key = (request.project_id, request.iid);
-        if view.new_keys.contains(&key) {
+        if view.new_keys.contains(&key) || view.reminder_keys.contains(&key) {
             merge_request_poller::mark_read(key, request.updated, cx);
         }
     }

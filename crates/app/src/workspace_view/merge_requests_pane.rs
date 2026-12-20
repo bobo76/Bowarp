@@ -1,7 +1,8 @@
 //! The Merge Requests page's place in the workspace: shown in place of the selected tab like
 //! the Git and settings pages (the three take turns), with its row in the sidebar while open,
-//! the toasts of the merge request alerts, and the count of merge requests with something new
-//! on the row and the title-bar button (docs/ux-decisions.md "Merge Requests page").
+//! the toasts of the merge request alerts and reminders, and the count of merge requests with
+//! something new or a reminder not seen on the row and the title-bar button
+//! (docs/ux-decisions.md "Merge Requests page").
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
@@ -46,6 +47,8 @@ pub(super) struct MergeRequestsPane {
     _alerts: Option<Subscription>,
     /// [`merge_request_poller::new_count`] as last drawn.
     new_count: usize,
+    /// [`merge_request_poller::counts_a_reminder`] as last drawn (the tooltip's words).
+    counts_reminder: bool,
 }
 
 /// Keys the alert toasts: one per merge request, one summary.
@@ -67,6 +70,7 @@ impl MergeRequestsPane {
             alerts_seen: merge_request_poller::alerts(cx).0,
             _alerts: Some(alerts),
             new_count: merge_request_poller::new_count(cx),
+            counts_reminder: merge_request_poller::counts_a_reminder(cx),
             ..Self::default()
         }
     }
@@ -204,15 +208,22 @@ impl WorkspaceView {
     fn follow_merge_request_poller(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_merge_request_alerts(window, cx);
         let count = merge_request_poller::new_count(cx);
-        if count != self.merge_requests.new_count {
+        let counts_reminder = merge_request_poller::counts_a_reminder(cx);
+        if (count, counts_reminder)
+            != (
+                self.merge_requests.new_count,
+                self.merge_requests.counts_reminder,
+            )
+        {
             self.merge_requests.new_count = count;
+            self.merge_requests.counts_reminder = counts_reminder;
             cx.notify();
         }
     }
 
-    /// Toast the poller's new alerts, one per merge request or one summary for more than
-    /// [`seen::MAX_TOASTS`]; none while the page shows or in-app notifications are off (held
-    /// back for good).
+    /// Toast the poller's new alerts and reminders, one per merge request or one summary for
+    /// more than [`seen::MAX_TOASTS`]; none while the page shows or in-app notifications are
+    /// off (held back for good).
     fn show_merge_request_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (polls, alerts) = merge_request_poller::alerts(cx);
         if polls == self.merge_requests.alerts_seen {
@@ -234,7 +245,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         if alerts.len() > seen::MAX_TOASTS {
-            let summary = Notification::info(seen::summary_text(alerts.len()))
+            let summary = Notification::info(seen::summary_text(alerts))
                 .id1::<MergeRequestAlert>("merge-request-alerts");
             self.push_merge_request_toast(summary, None, window, cx);
             return;
@@ -301,10 +312,15 @@ impl WorkspaceView {
     /// The button's name and key, then the count in words.
     fn merge_requests_tooltip(&self, cx: &App) -> SharedString {
         let name = shortcuts::with_shortcut(TITLE, &ToggleMergeRequestsPage, cx);
-        match self.merge_requests.new_count {
-            0 => name,
-            count => format!("{name} · {}", seen::new_count_text(count)).into(),
-        }
+        let words = match (
+            self.merge_requests.new_count,
+            self.merge_requests.counts_reminder,
+        ) {
+            (0, _) => return name,
+            (count, true) => seen::new_or_reminder_count_text(count),
+            (count, false) => seen::new_count_text(count),
+        };
+        format!("{name} · {words}").into()
     }
 
     /// The sidebar's Merge Requests row, while it is open. `list_focused`: the tab list has

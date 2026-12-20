@@ -1481,7 +1481,12 @@ pub fn new_dot(cx: &App) -> Div {
         .flex_none()
         .size(px(STATUS_DOT_SIZE))
         .rounded_full()
-        .bg(TabStatus::ReadyForReview.color(cx))
+        .bg(new_color(cx))
+}
+
+/// The color of things with something new: Ready for review's.
+pub fn new_color(cx: &App) -> Hsla {
+    TabStatus::ReadyForReview.color(cx)
 }
 
 /// A count of things with something new on element `id`, drawn like a group's

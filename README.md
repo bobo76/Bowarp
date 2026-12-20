@@ -805,14 +805,31 @@ seen for the first time (first start, newly subscribed, another GitLab URL) is r
 alerts, and what changed while the app was closed or offline alerts at the next check. Writing
 a comment yourself marks everything before it read.
 
+Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge
+Requests): someone else's that nobody reviewed since it was opened or marked ready ("Reminder:
+no review yet, ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name
+commented 2 d ago"); someone else's where you wrote in a thread still open and its author
+replied or pushed since your last comment ("Reminder: Name replied 1 d ago, 2 threads still
+open"). A reminder comes once the reason has lasted **Remind after**, then again every **Remind
+again every** while it holds; Drafts never remind. Reminders are toasts like alerts, after the
+project and !iid, sharing their merge request's toast, click and the summary ("N merge requests
+have news or reminders"); in one check an alert wins over a reminder for the same merge request.
+A reminder held back (page showing, In-app notifications off) still counts as given. A reminder
+you haven't seen puts an alarm clock where the green dot goes (the dot wins when both apply),
+and on its project header when no row there has a dot; opening the merge request, Mark as read
+or M clears it until the next repeat. A project seen for the first time reminds too (in the
+summary toast past three), and one that fell due while the app was closed comes once at the
+next check. When each merge request was last reminded is kept in `merge_requests.json`.
+
 The Merge Requests row (while it is open) and the title bar button show how many listed merge
-requests have something new, as a green check and a number (the button's tooltip says it in
-words): someone else's merge request you haven't opened since it appeared, or one with a comment
-or reply by someone else since you last opened it, yours and others' alike. It counts each merge
-request once, whatever the number of comments, and isn't hidden by In-app notifications nor
-added to the window title. Opening a merge request (click, Enter or Open in browser), Mark as
-read or writing a comment on it takes it out of the count; just showing the page doesn't.
-Nothing counts at a project's first sight, and no chip shows at zero.
+requests have something new or a reminder due you haven't seen, as a green check and a number
+(the button's tooltip says it in words): someone else's merge request you haven't opened since
+it appeared, one with a comment or reply by someone else since you last opened it, yours and
+others' alike, or one with an alarm clock. It counts each merge request once, whatever the
+number of comments, and isn't hidden by In-app notifications nor added to the window title.
+Opening a merge request (click, Enter or Open in browser), Mark as read or writing a comment on
+it takes it out of the count; just showing the page doesn't. Nothing new counts at a project's
+first sight (its reminders do), and no chip shows at zero.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a
@@ -1005,7 +1022,7 @@ Settings → Notifications has one switch, **In-app notifications** (`in_app_not
 by default; missing or non-boolean means on). Off (applies live): no toast appears when a
 background tab's agent needs attention, is ready for review or exits cleanly; the sidebar
 status, status dots, attention badges and the "(N)" in the window title are unchanged, no
-attention request goes to the system, no merge request alert toasts (see
+attention request goes to the system, no merge request alert or reminder toasts (see
 [Merge Requests page](#merge-requests-page)), and a toast already on screen stays until it hides.
 An agent that exits with a nonzero or unknown exit code still shows its toast.
 Toasts that answer something you did (save or delete errors, history cleared, failed starts)
@@ -1052,8 +1069,11 @@ again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the
 
 **Reminders** (`gitlab_reminders`, on by default) is followed by **Remind after**
 (`gitlab_remind_after_hours`) and **Remind again every** (`gitlab_remind_again_hours`), 1 to
-168 hours (24 by default each). With the Merge Requests page switch off the Reminders switch is
-disabled, and the two sliders are disabled while either switch is off.
+168 hours (24 by default each): a merge request reminds once its reason has lasted Remind
+after, then again every Remind again every while it holds (see
+[Merge Requests page](#merge-requests-page)). Off, no reminder toasts, clocks or counts. With
+the Merge Requests page switch off the Reminders switch is disabled (and reminders are off), and
+the two sliders are disabled while either switch is off.
 
 ### Remote hosts
 
