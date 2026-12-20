@@ -7,6 +7,7 @@ use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext}
 use workspace_model::gitlab::connection::{self, Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::{MergeRequest, Sections};
 use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::review_state::ReviewState;
 
 use super::*;
@@ -558,4 +559,148 @@ fn mark_as_read_clears_a_reminder_clock(cx: &mut TestAppContext) {
     assert_eq!(new_count(&mut h), 0);
     assert!(!h.drawn("merge-request-reminder-0") && !h.drawn("merge-request-group-reminder-0"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn holds(h: &mut Harness) -> Vec<((u64, u64), ReminderHold)> {
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    view.reminder_holds
+        .iter()
+        .map(|(key, hold)| (*key, *hold))
+        .collect()
+}
+
+fn page_focused(h: &mut Harness) -> bool {
+    let page = h.page.clone();
+    h.cx.update(|window, cx| page.read(cx).focus_handle().is_focused(window))
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn stop_reminding_from_the_row_menu_says_so_on_the_row(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "stop-menu");
+    assert_eq!(holds(&mut h), [((3, 1), ReminderHold::Active)]);
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = h.cx.debug_bounds("merge-request-0").unwrap().center();
+    h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    // Up from no selection picks the last item: Stop reminding.
+    h.cx.simulate_keystrokes("up enter");
+    h.cx.run_until_parked();
+    assert_eq!(holds(&mut h), [((3, 1), ReminderHold::Stopped)]);
+    assert_eq!(new_count(&mut h), 0, "the clock leaves the count at once");
+    assert!(page_focused(&mut h), "the keyboard goes back to the list");
+    assert!(h.drawn("merge-request-hold-0") && !h.drawn("merge-request-reminder-0"));
+    // Stopped, the menu's last item is Resume reminders.
+    h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("up enter");
+    h.cx.run_until_parked();
+    assert_eq!(holds(&mut h), [((3, 1), ReminderHold::Active)]);
+    assert!(!h.drawn("merge-request-hold-0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn s_snoozes_the_selected_reminded_row_from_a_menu_at_it(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "s-key");
+    h.press("s");
+    assert!(page_focused(&mut h), "nothing selected: no menu");
+    h.press("down");
+    h.press("s");
+    assert!(!page_focused(&mut h), "the menu has the keyboard");
+    if cfg!(debug_assertions) {
+        assert!(h.drawn("merge-requests-snooze-menu"));
+    }
+    // 1 hour.
+    h.press("down enter");
+    let [((3, 1), ReminderHold::Snoozed { until })] = holds(&mut h)[..] else {
+        panic!("snoozed: {:?}", holds(&mut h));
+    };
+    let hour = until - jiff::Timestamp::now().as_second();
+    assert!((3590..=3600).contains(&hour), "an hour from now: {hour}");
+    assert_eq!(new_count(&mut h), 0);
+    assert!(page_focused(&mut h), "the keyboard goes back to the list");
+    assert_eq!(h.selected(), Some((3, 1)), "the selection stays");
+    if cfg!(debug_assertions) {
+        assert!(!h.drawn("merge-requests-snooze-menu"));
+        assert!(h.drawn("merge-request-hold-0"));
+    }
+    // Snoozed, S's menu ends with Resume reminders; Esc closes it, giving the keyboard back.
+    h.press("s");
+    h.press("escape");
+    assert!(page_focused(&mut h));
+    h.press("s");
+    h.press("up enter");
+    assert_eq!(holds(&mut h), [((3, 1), ReminderHold::Active)]);
+    assert_eq!(new_count(&mut h), 0, "resuming waits for the next check");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn s_menu_whose_row_left_the_list_is_dropped_and_the_keyboard_comes_back(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "s-menu-row-gone");
+    h.press("down");
+    h.press("s");
+    assert!(!page_focused(&mut h), "the menu has the keyboard");
+    // A poll that no longer lists the merge request.
+    lists(&h.server, &[]);
+    h.cx.update(|_, cx| merge_request_poller::refresh(cx));
+    h.cx.run_until_parked();
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    h.cx.run_until_parked();
+    assert!(page_focused(&mut h), "the keyboard is back on the page");
+    if cfg!(debug_assertions) {
+        assert!(!h.drawn("merge-requests-snooze-menu"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn x_stops_the_selected_rows_reminders_and_resumes_them(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "x-key");
+    h.press("x");
+    assert_eq!(
+        holds(&mut h),
+        [((3, 1), ReminderHold::Active)],
+        "nothing selected"
+    );
+    h.press("down");
+    h.press("x");
+    assert_eq!(holds(&mut h), [((3, 1), ReminderHold::Stopped)]);
+    assert_eq!(new_count(&mut h), 0);
+    h.press("x");
+    assert_eq!(holds(&mut h), [((3, 1), ReminderHold::Active)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn s_and_x_do_nothing_on_a_row_never_reminded(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_new(cx, "s-x-unreminded");
+    h.press("down");
+    h.press("s");
+    assert!(page_focused(&mut h), "no menu");
+    h.press("x");
+    assert!(holds(&mut h).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn a_snooze_that_ended_drops_its_words(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2), merge_request(2, 2)]);
+    let mut h = open(cx, server);
+    let later = jiff::Timestamp::now().as_second() + 3600;
+    let zone = jiff::tz::TimeZone::UTC;
+    h.cx.update(|_, cx| {
+        let holds = [
+            ((3, 1), ReminderHold::Snoozed { until: 1 }),
+            ((3, 2), ReminderHold::Snoozed { until: later }),
+        ];
+        merge_request_poller::inject_reminder_holds(holds, zone, cx);
+    });
+    assert!(!h.drawn("merge-request-hold-0"), "ended");
+    assert!(h.drawn("merge-request-hold-1"));
 }

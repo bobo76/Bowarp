@@ -17,7 +17,8 @@ mod tests;
 const SECONDS_PER_HOUR: i64 = 3600;
 
 /// Why the user is reminded about a merge request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReminderReason {
     /// Someone else's, ready for review, and nobody reviewed it yet.
     NoReviewYet,
@@ -29,8 +30,8 @@ pub enum ReminderReason {
 }
 
 /// A reason and the GitLab time it started: a new reason or start is a new state (what
-/// snoozing and clearing key on).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// snoozing and stopping key on).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReminderState {
     pub reason: ReminderReason,
     pub since: i64,

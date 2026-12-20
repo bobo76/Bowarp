@@ -3,6 +3,7 @@ use crate::gitlab::merge_requests::Failure;
 use crate::gitlab::projects::Project;
 use std::sync::Arc;
 
+use crate::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use crate::gitlab::reminders::{ReminderDetail, ReminderHours, ReminderReason, ReminderState};
 use crate::gitlab::review_state::{NoteTimes, ReviewState, Thread};
 
@@ -683,4 +684,181 @@ fn turning_draft_drops_a_reminder_and_drafts_never_remind() {
     assert!(remind(&mut state, &polled(draft.clone(), Vec::new()), &later).is_empty());
     assert!(!state.seen(URL, (APP, 1)).unwrap().reminder_unseen);
     assert!(clocks(&state, &draft).is_empty());
+}
+
+fn choose(state: &mut SeenState, choice: ReminderChoice) -> bool {
+    state.choose_reminders(URL, (APP, 1), choice)
+}
+
+fn no_review_since(since: i64) -> ReminderState {
+    ReminderState {
+        reason: ReminderReason::NoReviewYet,
+        since,
+    }
+}
+
+/// Merge request !1 by Bob in a known project, reminded once at a day past 200.
+fn reminded_once() -> (SeenState, Polled, Vec<MergeRequest>) {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let mut state = known(theirs.clone(), Vec::new());
+    let poll = polled(theirs.clone(), Vec::new());
+    assert_eq!(
+        remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)])),
+        [reminder_text(1)]
+    );
+    (state, poll, theirs)
+}
+
+fn hold(state: &SeenState, theirs: &[MergeRequest], since: i64) -> Option<ReminderHold> {
+    let reminder = Reminder {
+        state: no_review_since(since),
+        detail: ReminderDetail::NoReviewYet,
+    };
+    state.reminder_hold(URL, &theirs[0], Some(&reminder))
+}
+
+#[test]
+fn a_snooze_hides_the_clock_at_once_then_reminds_afresh_once_it_ends() {
+    let (mut state, poll, theirs) = reminded_once();
+    assert_eq!(hold(&state, &theirs, 200), Some(ReminderHold::Active));
+    let until = 200 + 3 * DAY;
+    let snooze = ReminderChoice::Snooze {
+        state: no_review_since(200),
+        until,
+    };
+    assert!(choose(&mut state, snooze));
+    assert!(clocks(&state, &theirs).is_empty(), "the clock goes at once");
+    assert_eq!(
+        hold(&state, &theirs, 200),
+        Some(ReminderHold::Snoozed { until })
+    );
+    let at = |now| reminding(now, &[(APP, 1)]);
+    let due_repeat = remind(&mut state, &poll, &at(200 + 2 * DAY));
+    assert!(due_repeat.is_empty(), "the repeat is due, but snoozed");
+    assert!(
+        remind(&mut state, &poll, &at(until - 1)).is_empty(),
+        "snoozed"
+    );
+    assert_eq!(
+        remind(&mut state, &poll, &at(until)),
+        [reminder_text(3)],
+        "fresh"
+    );
+    let seen = state.seen(URL, (APP, 1)).unwrap();
+    assert_eq!(
+        (seen.snooze, seen.reminded),
+        (None, until),
+        "repeats count from then"
+    );
+    assert_eq!(clocks(&state, &theirs), [(APP, 1)]);
+    assert!(remind(&mut state, &poll, &at(until + DAY - 1)).is_empty());
+    assert_eq!(
+        remind(&mut state, &poll, &at(until + DAY)),
+        [reminder_text(4)]
+    );
+}
+
+#[test]
+fn a_new_state_forgets_a_snooze_or_a_stop_and_waits_its_own_delay() {
+    for choice in [
+        ReminderChoice::Stop(no_review_since(200)),
+        ReminderChoice::Snooze {
+            state: no_review_since(200),
+            until: 200 + 30 * DAY,
+        },
+    ] {
+        let (mut state, poll, theirs) = reminded_once();
+        choose(&mut state, choice);
+        let since = 200 + 2 * DAY;
+        assert!(
+            remind(
+                &mut state,
+                &poll,
+                &reminding_since(since + DAY - 1, since, &[(APP, 1)])
+            )
+            .is_empty()
+        );
+        let seen = state.seen(URL, (APP, 1)).unwrap();
+        assert_eq!((seen.snooze, seen.stop), (None, None), "forgotten");
+        assert_eq!(hold(&state, &theirs, since), None, "not reminded yet");
+        assert_eq!(
+            remind(
+                &mut state,
+                &poll,
+                &reminding_since(since + DAY, since, &[(APP, 1)])
+            ),
+            [reminder_text(1)]
+        );
+    }
+}
+
+#[test]
+fn a_stop_holds_until_the_state_changes_and_resuming_follows_the_usual_timing() {
+    let (mut state, poll, theirs) = reminded_once();
+    assert!(choose(
+        &mut state,
+        ReminderChoice::Stop(no_review_since(200))
+    ));
+    assert!(
+        !choose(&mut state, ReminderChoice::Stop(no_review_since(200))),
+        "no change"
+    );
+    assert!(clocks(&state, &theirs).is_empty());
+    assert_eq!(hold(&state, &theirs, 200), Some(ReminderHold::Stopped));
+    let at = |now| reminding(now, &[(APP, 1)]);
+    assert!(
+        remind(&mut state, &poll, &at(200 + 9 * DAY)).is_empty(),
+        "stopped"
+    );
+    assert!(choose(&mut state, ReminderChoice::Resume));
+    assert_eq!(hold(&state, &theirs, 200), Some(ReminderHold::Active));
+    assert_eq!(
+        remind(&mut state, &poll, &at(200 + 9 * DAY)),
+        [reminder_text(9)],
+        "the repeat was due long ago"
+    );
+}
+
+#[test]
+fn reminder_holds_are_offered_only_on_a_state_reminded_at_least_once() {
+    let theirs = vec![request(APP, 1, BOB, false)];
+    let state = known(theirs.clone(), Vec::new());
+    assert_eq!(hold(&state, &theirs, 200), None, "never reminded");
+    let (state, _, theirs) = reminded_once();
+    assert_eq!(
+        hold(&state, &theirs, 201),
+        None,
+        "reminded for another state"
+    );
+    let holds = state.reminder_holds(URL, &theirs, |_| None);
+    assert!(holds.is_empty(), "no reminder now");
+    let draft = vec![request(APP, 1, BOB, true)];
+    assert_eq!(hold(&state, &draft, 200), None, "a Draft");
+}
+
+#[test]
+fn a_snooze_is_kept_in_the_file_and_a_file_without_one_reads() {
+    let (mut state, _, _) = reminded_once();
+    let snooze = ReminderChoice::Snooze {
+        state: no_review_since(200),
+        until: 9,
+    };
+    choose(&mut state, snooze);
+    let text = serde_json::to_string(&state).unwrap();
+    assert!(text.contains(r#""snooze":{"reason":"no_review_yet","since":200,"until":9}"#));
+    let read: SeenState = serde_json::from_str(&text).unwrap();
+    assert_eq!(read, state);
+    let seen: Seen = serde_json::from_str("{}").unwrap();
+    assert_eq!((seen.snooze, seen.stop), (None, None));
+}
+
+#[test]
+fn a_hold_with_an_unknown_reason_reads_as_none_and_keeps_the_rest() {
+    let json = concat!(
+        r#"{"reminded":5,"snooze":{"reason":"later","since":1,"until":2},"#,
+        r#""stop":{"reason":"x","since":1}}"#
+    );
+    let seen: Seen = serde_json::from_str(json).unwrap();
+    assert_eq!(seen.reminded, 5);
+    assert_eq!((seen.snooze, seen.stop), (None, None));
 }

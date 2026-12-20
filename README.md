@@ -751,34 +751,35 @@ the row with its × or Ctrl+Shift+W. Ctrl+Shift+M again while the page shows goe
 tab; clicking the button again while the page has the keyboard does too. The **Merge Requests
 page** switch (Settings → Merge Requests) turns the page off.
 
-Until it is connected (no GitLab URL, no token stored for it, or a credential store that can't
-be read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on
-the Merge Requests page. Connected with no project subscribed, it says so with **Subscribe to
-projects** (also Enter), which opens the project picker. Once projects are subscribed, the page
-lists their open merge requests in two sections: **Mine** (yours, Drafts included with a Draft
-chip) and **To review** (everyone else's; their Drafts are hidden, counted on a muted line),
-each with its count. In each section the merge requests are grouped under a header per project
-(its path and count). A row shows the title with its review state at the right (an icon and its
-text), then the !iid, the author (To review) and the age since the last update
-("updated 3 d"; hover it for the created and updated dates). States in Mine: "N threads to
-address" (open threads where you didn't write last), "Waiting for review"
-(nobody else wrote yet), "Waiting on reviewers" (you answered in every open thread), "No open
-threads". In To review: "Waiting for review" (nobody but the author wrote yet), "To re-check"
-(the author pushed, or answered in a thread you wrote in, since your last comment), "Waiting on
-author" (you commented, nothing since), "Reviewed by others" (others commented, you didn't).
-"State unknown" means its comments couldn't be read; it is read again at the next check. The
-first state of each section and "To re-check" are highlighted. Each section lists first the
-project whose merge request waits on you most (ties by path), and in each project what waits on
-you first, then the longest waiting (least recently updated). A click or Enter opens it in the
-browser and marks it read for the alerts; right-click offers Open in browser (the same) and Copy
-link. A merge request with something new (see the count below) has a green dot at the left of its
-title, like a tab Ready for review, and its project header one after its count; opening it or **Mark
-as read** (right-click, shown only then; it doesn't open the browser) clears it. Up/Down, Home/End
-and PageUp/PageDown move through both sections; **M** marks the selected one read. The header
-shows "Updated HH:MM" (the last good refresh), **Refresh** (also R) and **Projects** (also P, the same picker). A failed refresh keeps
-the last lists under a banner naming the error, with Retry; a project that fails alone (deleted, no
-access) is named there while the others list. A rejected token stops checking until the URL or token
-changes or you refresh.
+Until it is connected (no GitLab URL, no token stored for it, or a credential store that can't be
+read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on the
+Merge Requests page. Connected with no project subscribed, it says so with **Subscribe to projects**
+(also Enter), which opens the project picker. Once projects are subscribed, the page lists their
+open merge requests in two sections: **Mine** (yours, Drafts included with a Draft chip) and **To
+review** (everyone else's; their Drafts are hidden, counted on a muted line), each with its count.
+In each section the merge requests are grouped under a header per project (its path and count). A
+row shows the title with its review state at the right (an icon and its text), then the !iid, the
+author (To review) and the age since the last update ("updated 3 d"; hover it for the created and
+updated dates). States in Mine: "N threads to address" (open threads where you didn't write last),
+"Waiting for review" (nobody else wrote yet), "Waiting on reviewers" (you answered in every open
+thread), "No open threads". In To review: "Waiting for review" (nobody but the author wrote yet),
+"To re-check" (the author pushed, or answered in a thread you wrote in, since your last comment),
+"Waiting on author" (you commented, nothing since), "Reviewed by others" (others commented, you
+didn't). "State unknown" means its comments couldn't be read; it is read again at the next check.
+The first state of each section and "To re-check" are highlighted. Each section lists first the
+project whose merge request waits on you most (ties by path), and in each project what waits on you
+first, then the longest waiting (least recently updated). A click or Enter opens it in the browser
+and marks it read for the alerts; right-click offers Open in browser (the same) and Copy link, and
+on a merge request already reminded of (see the reminders below) **Snooze** and **Stop reminding**.
+A merge request with something new (see the count below) has a green dot at the left of its title,
+like a tab Ready for review, and its project header one after its count; opening it or **Mark as
+read** (right-click, shown only then; it doesn't open the browser) clears it. Up/Down, Home/End and
+PageUp/PageDown move through both sections; **M** marks the selected one read; **S** and **X**
+snooze or stop its reminders. The header shows "Updated HH:MM" (the last good refresh), **Refresh**
+(also R) and **Projects** (also P, the same picker). A failed refresh keeps the last lists under a
+banner naming the error, with Retry; a project that fails alone (deleted, no access) is named there
+while the others list. A rejected token stops checking until the URL or token changes or you
+refresh.
 
 The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
 thread, from the app's start, whether the page shows or not; never while the switch is off, no
@@ -805,31 +806,43 @@ seen for the first time (first start, newly subscribed, another GitLab URL) is r
 alerts, and what changed while the app was closed or offline alerts at the next check. Writing
 a comment yourself marks everything before it read.
 
-Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge
-Requests): someone else's that nobody reviewed since it was opened or marked ready ("Reminder:
-no review yet, ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name
-commented 2 d ago"); someone else's where you wrote in a thread still open and its author
-replied or pushed since your last comment ("Reminder: Name replied 1 d ago, 2 threads still
-open"). A reminder comes once the reason has lasted **Remind after**, then again every **Remind
-again every** while it holds; Drafts never remind. Reminders are toasts like alerts, after the
-project and !iid, sharing their merge request's toast, click and the summary ("N merge requests
-have news or reminders"); in one check an alert wins over a reminder for the same merge request.
-A reminder held back (page showing, In-app notifications off) still counts as given. A reminder
-you haven't seen puts an alarm clock where the green dot goes (the dot wins when both apply),
-and on its project header when no row there has a dot; opening the merge request, Mark as read
-or M clears it until the next repeat. A project seen for the first time reminds too (in the
-summary toast past three), and one that fell due while the app was closed comes once at the
-next check. When each merge request was last reminded is kept in `merge_requests.json`.
+Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge Requests):
+someone else's that nobody reviewed since it was opened or marked ready ("Reminder: no review yet,
+ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name commented 2 d
+ago"); someone else's where you wrote in a thread still open and its author replied or pushed since
+your last comment ("Reminder: Name replied 1 d ago, 2 threads still open"). A reminder comes once
+the reason has lasted **Remind after**, then again every **Remind again every** while it holds,
+unless snoozed or stopped; Drafts never remind. Reminders are toasts like alerts, after the project
+and !iid, sharing their merge request's toast, click and the summary ("N merge requests have news or
+reminders"); in one check an alert wins over a reminder for the same merge request. A reminder held
+back (page showing, In-app notifications off) still counts as given. A reminder you haven't seen
+puts an alarm clock where the green dot goes (the dot wins when both apply), and on its project
+header when no row there has a dot; opening the merge request, Mark as read or M clears it until the
+next repeat, and snoozing or stopping clears it. A project seen for the first time reminds too (in
+the summary toast past three), and one that fell due while the app was closed comes once at the next
+check. When each merge request was last reminded, and its snooze or stop, is kept in
+`merge_requests.json`.
+
+A merge request reminded of at least once for its current reason offers, on right-click, a
+**Snooze** submenu (1 hour, 4 hours, 1 day, 1 week) and **Stop reminding**; with it selected,
+**S** opens the same presets as a menu at the row and **X** stops its reminders. Either clears
+the clock and the count at once and closes its toast (the green dot stays); its row then ends
+with "Snoozed until Fri 14:00" (this computer's time, with the date a week ahead) or "Reminders
+stopped" (hidden while Reminders is off). When a snooze ends, the next check where the reason
+still holds reminds afresh, the repeats counting from then; a stop lasts until the reason or
+its start changes, and a new reason or start forgets either, following the usual delays.
+**Resume reminders** (in both menus once snoozed or stopped; X again on a stopped one) undoes it,
+the usual timing deciding at the next check.
 
 The Merge Requests row (while it is open) and the title bar button show how many listed merge
-requests have something new or a reminder due you haven't seen, as a green check and a number
-(the button's tooltip says it in words): someone else's merge request you haven't opened since
-it appeared, one with a comment or reply by someone else since you last opened it, yours and
-others' alike, or one with an alarm clock. It counts each merge request once, whatever the
-number of comments, and isn't hidden by In-app notifications nor added to the window title.
-Opening a merge request (click, Enter or Open in browser), Mark as read or writing a comment on
-it takes it out of the count; just showing the page doesn't. Nothing new counts at a project's
-first sight (its reminders do), and no chip shows at zero.
+requests have something new or a reminder due you haven't seen, as a green check and a number (the
+button's tooltip says it in words): someone else's merge request you haven't opened since it
+appeared, one with a comment or reply by someone else since you last opened it, yours and others'
+alike, or one with an alarm clock. It counts each merge request once, whatever the number of
+comments, and isn't hidden by In-app notifications nor added to the window title. Opening a merge
+request (click, Enter or Open in browser), Mark as read or writing a comment on it takes it out of
+the count, as does snoozing or stopping a reminder-only one; just showing the page doesn't. Nothing
+new counts at a project's first sight (its reminders do), and no chip shows at zero.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a

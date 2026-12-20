@@ -8,7 +8,8 @@
 //! [`SeenState::is_new`] says which merge requests have something new ("Count", the rows' dot).
 //! The same check gives the reminders due (the reminder entries): when each merge request was
 //! last reminded (the local clock) and whether the user saw it since
-//! ([`SeenState::reminder_unseen`], the rows' clock).
+//! ([`SeenState::reminder_unseen`], the rows' clock), and a snooze or stop of its reminders
+//! ([`SeenState::choose_reminders`], `super::reminder_hold`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -18,7 +19,8 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use super::merge_requests::{MergeRequest, Polled};
-use super::reminders::{Reminder, ReminderDelays, Reminders};
+use super::reminder_hold::{ReminderChoice, ReminderHold, Snooze};
+use super::reminders::{Reminder, ReminderDelays, ReminderState, Reminders};
 use super::review_state::{Activity, Key, Note, NoteTimes};
 use crate::window_state::write_atomic;
 
@@ -68,6 +70,63 @@ pub struct Seen {
     /// A reminder was given that the user hasn't seen yet (opened, or marked read).
     #[serde(default)]
     pub reminder_unseen: bool,
+    /// The reminders of a state snoozed until a local time. A hold this version can't read (a
+    /// later version's reason) reads as none, so the rest of the file survives.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<Snooze>,
+    /// The reminders of a state stopped until it changes.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<ReminderState>,
+}
+
+impl Seen {
+    /// Apply `choice`: a snooze or stop replaces the other and takes the reminder out of the
+    /// clocks; resuming drops both.
+    fn choose(&mut self, choice: ReminderChoice) {
+        let (snooze, stop) = match choice {
+            ReminderChoice::Snooze { state, until } => (Some(Snooze { state, until }), None),
+            ReminderChoice::Stop(state) => (None, Some(state)),
+            ReminderChoice::Resume => (None, None),
+        };
+        if snooze.is_some() || stop.is_some() {
+            self.reminder_unseen = false;
+        }
+        (self.snooze, self.stop) = (snooze, stop);
+    }
+
+    /// Drop a snooze or stop given for another state than `state`.
+    fn forget_other_holds(&mut self, state: ReminderState) {
+        self.snooze = self.snooze.filter(|snooze| snooze.state == state);
+        self.stop = self.stop.filter(|stop| *stop == state);
+    }
+
+    /// Where `state`'s reminders stand (a snooze or stop for another state doesn't count).
+    fn hold(&self, state: ReminderState) -> ReminderHold {
+        if self.stop == Some(state) {
+            return ReminderHold::Stopped;
+        }
+        match self.snooze {
+            Some(snooze) if snooze.state == state => ReminderHold::Snoozed {
+                until: snooze.until,
+            },
+            _ => ReminderHold::Active,
+        }
+    }
+
+    /// When `state` was last reminded, for the repeat delay (none: never, or a snooze of it
+    /// ended, so a fresh reminder is due); `Err` while snoozed or stopped at `now`.
+    fn last_reminded(&self, state: ReminderState, now: i64) -> Result<Option<i64>, ReminderHold> {
+        match self.hold(state).at(now) {
+            ReminderHold::Active if self.snooze.is_some() => Ok(None),
+            ReminderHold::Active => {
+                Ok((self.reminded != 0 && self.reminded_since == state.since)
+                    .then_some(self.reminded))
+            }
+            held => Err(held),
+        }
+    }
 }
 
 /// What a check needs to remind: the delays (none while reminders are off), the local time
@@ -170,13 +229,8 @@ impl SeenState {
 
     /// The user opened merge request `key` of instance `url`, last updated at `time`:
     /// it is opened and everything until then is read. Whether anything changed.
-    pub fn mark_read(&mut self, url: &str, (project_id, iid): Key, time: i64) -> bool {
-        let Some(seen) = self
-            .instances
-            .get_mut(url)
-            .and_then(|instance| instance.projects.get_mut(&project_id))
-            .and_then(|requests| requests.get_mut(&iid))
-        else {
+    pub fn mark_read(&mut self, url: &str, key: Key, time: i64) -> bool {
+        let Some(seen) = self.seen_mut(url, key) else {
             return false;
         };
         let before = *seen;
@@ -247,6 +301,53 @@ impl SeenState {
             .filter(|&(request, key)| self.reminder_unseen(url, request, reminder(key)))
             .map(|(_, key)| key)
             .collect()
+    }
+
+    /// The user snoozed, stopped or resumed the reminders of merge request `key` of instance
+    /// `url` (`choice`). Whether anything changed.
+    pub fn choose_reminders(&mut self, url: &str, key: Key, choice: ReminderChoice) -> bool {
+        let Some(seen) = self.seen_mut(url, key) else {
+            return false;
+        };
+        let before = *seen;
+        seen.choose(choice);
+        *seen != before
+    }
+
+    /// Where the reminders of merge request `request` of instance `url` stand, `reminder`
+    /// being its reminder now: none unless that state was reminded at least once (what
+    /// Snooze and Stop reminding are offered on). A Draft has none.
+    pub fn reminder_hold(
+        &self,
+        url: &str,
+        request: &MergeRequest,
+        reminder: Option<&Reminder>,
+    ) -> Option<ReminderHold> {
+        let seen = self.seen(url, (request.project_id, request.iid))?;
+        let state = reminder?.state;
+        let reminded = seen.reminded != 0 && seen.reminded_since == state.since;
+        (reminded && !request.draft).then(|| seen.hold(state))
+    }
+
+    /// [`Self::reminder_hold`] of each of `requests` (the listed ones) that has one.
+    pub fn reminder_holds<'a, 'r>(
+        &self,
+        url: &str,
+        requests: impl IntoIterator<Item = &'a MergeRequest>,
+        reminder: impl Fn(Key) -> Option<&'r Reminder>,
+    ) -> BTreeMap<Key, ReminderHold> {
+        requests
+            .into_iter()
+            .filter_map(|request| {
+                let key = (request.project_id, request.iid);
+                Some((key, self.reminder_hold(url, request, reminder(key))?))
+            })
+            .collect()
+    }
+
+    fn seen_mut(&mut self, url: &str, (project_id, iid): Key) -> Option<&mut Seen> {
+        let requests = self.instances.get_mut(url)?.projects.get_mut(&project_id)?;
+        requests.get_mut(&iid)
     }
 
     /// What is known of merge request `key` of instance `url`.
@@ -322,7 +423,8 @@ impl<'a> PollCheck<'a> {
     }
 
     /// `request`'s reminder when one is due: it counts as given (also when an alert shows
-    /// instead). A Draft drops the one not seen.
+    /// instead), and ends a snooze. A Draft drops the one not seen. Snoozed or stopped, none;
+    /// a snooze or stop of another state is dropped.
     fn remind(&self, request: &MergeRequest, seen: &mut Seen) -> Option<AlertKind> {
         if request.draft {
             seen.reminder_unseen = false;
@@ -331,13 +433,14 @@ impl<'a> PollCheck<'a> {
         let (delays, now) = (self.reminding.delays?, self.reminding.now);
         let key = (request.project_id, request.iid);
         let reminder = self.reminding.reminders.get(&key)?;
+        seen.forget_other_holds(reminder.state);
         // The last reminder counts only when it was for this state (GitLab's `since`, so no
         // comparing of clocks); `reminded` is the local time, for the repeat delay.
-        let last = (seen.reminded != 0 && seen.reminded_since == reminder.state.since)
-            .then_some(seen.reminded);
+        let last = seen.last_reminded(reminder.state, now).ok()?;
         if !delays.due(reminder.state, now, last) {
             return None;
         }
+        seen.snooze = None;
         seen.reminded = now;
         seen.reminded_since = reminder.state.since;
         seen.reminder_unseen = true;
@@ -488,6 +591,11 @@ impl SeenFile {
     /// [`SeenState::mark_read`] on the file.
     pub fn mark_read(&self, url: &str, key: Key, time: i64) -> Changed<bool> {
         self.change(|state| state.mark_read(url, key, time))
+    }
+
+    /// [`SeenState::choose_reminders`] on the file.
+    pub fn choose_reminders(&self, url: &str, key: Key, choice: ReminderChoice) -> Changed<bool> {
+        self.change(|state| state.choose_reminders(url, key, choice))
     }
 
     /// What the file holds now: nothing seen when it is missing or not valid JSON, an error

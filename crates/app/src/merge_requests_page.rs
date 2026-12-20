@@ -7,6 +7,7 @@
 //! `project_picker`); a failed refresh keeps the lists under a banner with Retry. The page
 //! makes no network call itself; polling starts at launch. Opening a merge request (click,
 //! Enter, "Open in browser") marks it read for the alerts (`merge_request_poller::mark_read`).
+//! A reminded row can be snoozed or stopped (`reminder_menu`, keys S and X).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
@@ -24,6 +25,7 @@ use crate::project_picker;
 use crate::settings_file::{self, AppSettings};
 
 mod list;
+mod reminder_menu;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +50,8 @@ pub struct MergeRequestsPage {
     /// The selected merge request, by project id and !iid: it survives a refresh.
     selected: Option<(u64, u64)>,
     scroll: ScrollHandle,
+    /// The Snooze menu S opened, while it shows.
+    snooze_menu: Option<reminder_menu::SnoozeMenu>,
     _tokens: Subscription,
     _settings: Subscription,
     _poller: Subscription,
@@ -81,6 +85,7 @@ impl MergeRequestsPage {
             shown: false,
             selected: None,
             scroll: ScrollHandle::new(),
+            snooze_menu: None,
             _tokens: tokens,
             _settings: settings,
             _poller: poller,
@@ -115,6 +120,7 @@ impl MergeRequestsPage {
 
     pub fn hide(&mut self) {
         self.shown = false;
+        self.snooze_menu = None;
     }
 
     fn read_token(&self, cx: &mut App) {
@@ -131,8 +137,8 @@ impl MergeRequestsPage {
     }
 
     /// Enter presses the message's button; P opens the project picker once connected; with
-    /// projects subscribed, R refreshes, M marks the selection read and the list takes the
-    /// other keys.
+    /// projects subscribed, R refreshes, M marks the selection read, S snoozes its reminders and
+    /// X stops them (or resumes a stop), and the list takes the other keys.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if !self.focus.is_focused(window) || keystroke.modifiers.modified() {
@@ -158,6 +164,14 @@ impl MergeRequestsPage {
             }
             "m" if matches!(state, PageState::Subscribed(_)) => {
                 self.mark_selected_read(cx);
+                true
+            }
+            "s" if matches!(state, PageState::Subscribed(_)) => {
+                self.open_snooze_menu(window, cx);
+                true
+            }
+            "x" if matches!(state, PageState::Subscribed(_)) => {
+                self.toggle_stop(window, cx);
                 true
             }
             key if matches!(state, PageState::Subscribed(_)) => self.list_key(key, cx),
@@ -314,6 +328,8 @@ impl Render for MergeRequestsPage {
         let (state, url) = Self::state(cx);
         let view = merge_request_poller::view(cx);
         let header = Self::header(&state, &view, cx);
+        let listed = matches!(state, PageState::Subscribed(_)) && view.listed;
+        self.drop_unshown_snooze_menu(listed, &view.sections, window, cx);
         let body = match &state {
             PageState::Subscribed(_) if view.listed => self.lists(&view, window, cx),
             PageState::Subscribed(_) if !view.banner.is_empty() => Self::not_listed(&view, cx),

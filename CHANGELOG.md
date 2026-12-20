@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: snooze a reminder for 1 hour, 4 hours, 1 day or 1 week, or stop reminders
+  for a merge request until its state changes, from its right-click menu or with S and X;
+  the row says "Snoozed until …" or "Reminders stopped", and Resume reminders undoes either.
+
 - Merge Requests: reminders about stuck merge requests, as an in-app notification and an alarm
   clock on the row and its project header, counted with the news: one nobody has reviewed yet,
   yours with threads to address, or one where the author answered but your threads are still

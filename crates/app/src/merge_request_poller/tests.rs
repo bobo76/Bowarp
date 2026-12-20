@@ -691,3 +691,49 @@ fn polls_remind_of_stuck_merge_requests_and_count_them_until_seen(cx: &mut TestA
     assert_eq!(count(cx), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn holds(cx: &mut TestAppContext) -> Vec<(Key, ReminderHold)> {
+    shown(cx)
+        .reminder_holds
+        .iter()
+        .map(|(key, hold)| (*key, *hold))
+        .collect()
+}
+
+#[gpui::test]
+fn a_snooze_takes_a_reminder_out_of_the_count_at_once(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("snooze");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    reply_review(&server, 1, "[]");
+    start_polling(cx);
+    assert_eq!(
+        (count(cx), holds(cx)),
+        (1, vec![((3, 1), ReminderHold::Active)])
+    );
+    cx.update(|cx| snooze((3, 1), 24, cx));
+    cx.run_until_parked();
+    let [((3, 1), ReminderHold::Snoozed { until })] = holds(cx)[..] else {
+        panic!("snoozed: {:?}", holds(cx));
+    };
+    assert!(until > jiff::Timestamp::now().as_second() + 23 * 3600);
+    assert_eq!((count(cx), reminder_keys(cx)), (0, Vec::new()));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(raised(cx).0, 1, "no reminder while snoozed");
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(false)
+    });
+    assert!(
+        holds(cx).is_empty(),
+        "nothing to offer while reminders are off"
+    );
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(true)
+    });
+    cx.update(|cx| resume_reminders((3, 1), cx));
+    cx.run_until_parked();
+    assert_eq!(holds(cx), [((3, 1), ReminderHold::Active)]);
+    assert_eq!(count(cx), 0, "resuming waits for the next check");
+    let _ = std::fs::remove_dir_all(&dir);
+}
