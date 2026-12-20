@@ -362,6 +362,71 @@ fn p_does_nothing_while_not_connected(cx: &mut gpui_kit::TestAppContext) {
     assert!(!picker_open(&mut h));
 }
 
+fn set_new_count(h: &mut PanesHarness, count: usize) {
+    h.cx.update(|_, cx| merge_request_poller::inject_new_count(count, cx));
+    h.cx.run_until_parked();
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+/// Whether the row's and the button's chips are drawn (always false without debug assertions).
+fn chips_drawn(h: &mut PanesHarness) -> (bool, bool) {
+    (
+        h.cx.debug_bounds("merge-requests-row-count").is_some(),
+        h.cx.debug_bounds("open-merge-requests-count").is_some(),
+    )
+}
+
+#[gpui::test]
+fn the_new_count_shows_on_the_row_and_the_button_but_not_at_zero(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("mr-new-count", cx);
+    set_switch(&mut h, true);
+    set_new_count(&mut h, 2);
+    let workspace = h.workspace.clone();
+    let state = |h: &mut PanesHarness| {
+        h.cx.update(|_, cx| {
+            let workspace = workspace.read(cx);
+            (
+                workspace.merge_requests.new_count,
+                workspace.merge_requests_tooltip(cx),
+            )
+        })
+    };
+    let (count, tooltip) = state(&mut h);
+    assert_eq!(count, 2);
+    assert!(
+        tooltip.ends_with(" · 2 merge requests with something new"),
+        "{tooltip}"
+    );
+    if cfg!(debug_assertions) {
+        assert_eq!(
+            chips_drawn(&mut h),
+            (false, true),
+            "no row while it is closed"
+        );
+    }
+    open(&mut h);
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    if cfg!(debug_assertions) {
+        assert_eq!(chips_drawn(&mut h), (true, true), "selected");
+    }
+    // Back to the tab: the row stays, unselected, with its chip.
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.activate(0, window, cx)));
+    h.cx.run_until_parked();
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    if cfg!(debug_assertions) {
+        assert_eq!(chips_drawn(&mut h), (true, true), "unselected");
+    }
+    set_new_count(&mut h, 0);
+    let (count, tooltip) = state(&mut h);
+    assert_eq!(count, 0);
+    assert!(!tooltip.contains("something new"), "{tooltip}");
+    if cfg!(debug_assertions) {
+        assert_eq!(chips_drawn(&mut h), (false, false), "nothing at zero");
+    }
+}
+
 fn alert(iid: u64) -> Alert {
     Alert {
         key: (3, iid),

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::connection::{self, Headers, HttpOutcome, TestResult};
 use super::projects::Project;
-use super::review_state::{Activity, Key, ReviewState, ReviewStates};
+use super::review_state::{Activity, Key, NoteTimes, ReviewState, ReviewStates};
 use crate::time::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 
 #[cfg(test)]
@@ -359,6 +359,11 @@ impl Board {
         self.lists.retain(|id, _| ids.contains(id));
         self.reviews
             .retain(|(project_id, _)| ids.contains(&project_id));
+    }
+
+    /// The newest notes of merge request `key` as last read ([`ReviewStates::note_times`]).
+    pub fn note_times(&self, key: Key) -> Option<NoteTimes> {
+        self.reviews.note_times(key)
     }
 
     /// Whether any poll was good: the lists can show.

@@ -224,6 +224,7 @@ impl WorkspaceView {
                 icon: Icon::empty().path(GIT_BRANCH_ICON),
                 selected: self.git.shown,
                 focused: list_focused && self.git.shown,
+                count: 0,
             },
             // Back to the page: the repository it shows stays.
             cx.listener(|workspace, _, window, cx| workspace.show_git(None, window, cx)),

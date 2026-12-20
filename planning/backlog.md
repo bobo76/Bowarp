@@ -13,9 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Count the merge requests with something new** on the Merge Requests sidebar row and the
-  title bar button (docs/ux-decisions.md "Merge Requests page", the count entry), from the
-  same state in `merge_requests.json`.
 - **Mark merge requests with something new** with a green dot on the row, like an agent tab
   that is Ready for review: a merge request the user hasn't seen yet, or one with a comment
   (or reply) by someone else since the user last looked. Cleared when the user opens it

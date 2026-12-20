@@ -5,7 +5,9 @@
 //! while the switch is on, a URL and a token are set and a project is subscribed; a change of
 //! those restarts it at once, dropping a poll under way. After each good poll the alerts are
 //! checked against `merge_requests.json` off the UI thread (`workspace_model::gitlab::seen`)
-//! and handed to the workspace's observer ([`alerts`]), which shows them as toasts.
+//! and handed to the workspace's observer ([`alerts`]), which shows them as toasts; the state
+//! the file was left in gives how many listed merge requests have something new
+//! ([`new_count`]), counted again after each poll and each merge request opened.
 //! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions and diff versions of the merge requests whose `updated_at` changed since they
 //! were read (their review states), a few at a time; a failed read keeps that state.
@@ -24,7 +26,7 @@ use workspace_model::gitlab::merge_requests::{
 };
 use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
-use workspace_model::gitlab::seen::{Alert, SeenFile};
+use workspace_model::gitlab::seen::{Alert, SeenFile, SeenState, Snapshot};
 
 use crate::gitlab_connection::{self, Fetch};
 use crate::gitlab_token::{self, GitLabTokens};
@@ -67,6 +69,10 @@ pub struct MergeRequestPoller {
     /// The last poll's alerts that raised any, and how many polls did.
     alerts: Arc<[Alert]>,
     alert_polls: u64,
+    /// The newest state `merge_requests.json` was left in by this instance's changes.
+    seen_state: Option<Snapshot>,
+    /// How many listed merge requests have something new, by [`Self::seen_state`].
+    new_count: usize,
 }
 
 impl Global for MergeRequestPoller {}
@@ -117,6 +123,12 @@ pub fn inject_alerts(alerts: Vec<Alert>, cx: &mut App) {
     poller_mut(cx).record_alerts(alerts);
 }
 
+/// A count of merge requests with something new as a poll would leave it (tests of the chips).
+#[cfg(test)]
+pub fn inject_new_count(count: usize, cx: &mut App) {
+    poller_mut(cx).new_count = count;
+}
+
 /// The last poll's alerts that raised any, with how many polls did: a new count means new
 /// alerts.
 pub fn alerts(cx: &App) -> (u64, Arc<[Alert]>) {
@@ -125,8 +137,15 @@ pub fn alerts(cx: &App) -> (u64, Arc<[Alert]>) {
         .unwrap_or_default()
 }
 
+/// How many listed merge requests have something new (the sidebar row's and the title bar
+/// button's count).
+pub fn new_count(cx: &App) -> usize {
+    cx.try_global::<MergeRequestPoller>()
+        .map_or(0, |poller| poller.new_count)
+}
+
 /// The user opened merge request `key`, last updated at `updated` (GitLab's time): it is
-/// read until then, in `merge_requests.json` (off the UI thread).
+/// read until then, in `merge_requests.json` (off the UI thread); the count follows.
 pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
     let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
         return;
@@ -135,12 +154,28 @@ pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
         return;
     };
     let url = poller.board_url.clone();
-    cx.background_spawn(async move {
-        if let Err(error) = seen.mark_read(&url, key, updated) {
+    cx.spawn(async move |cx| {
+        let changed = cx
+            .background_spawn(async move { seen.mark_read(&url, key, updated) })
+            .await;
+        if let Err(error) = changed.written {
             log::warn!("failed to update merge_requests.json: {error}");
         }
+        cx.update(|cx| take_marked(changed.snapshot, cx));
     })
     .detach();
+}
+
+/// The state a mark left: kept when newer than the state kept, even when the count stays, so
+/// a poll finishing late cannot bring back a state without the mark.
+fn take_marked(snapshot: Option<Snapshot>, cx: &mut App) {
+    let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
+        return;
+    };
+    let Some(snapshot) = snapshot.filter(|snapshot| poller.is_newer(snapshot)) else {
+        return;
+    };
+    poller_mut(cx).take_seen(Some(snapshot));
 }
 
 /// Start polling (once): at launch, and in tests.
@@ -237,6 +272,7 @@ fn stop(cx: &mut App) {
     poller.task = None;
     poller.refreshing = false;
     poller.forget_other_url(url);
+    poller.count_new();
 }
 
 impl MergeRequestPoller {
@@ -247,6 +283,34 @@ impl MergeRequestPoller {
         }
         self.alerts = alerts.into();
         self.alert_polls += 1;
+    }
+
+    /// Whether `snapshot` is newer than the state kept.
+    fn is_newer(&self, snapshot: &Snapshot) -> bool {
+        self.seen_state
+            .as_ref()
+            .is_none_or(|kept| snapshot.version > kept.version)
+    }
+
+    /// Keep `snapshot` when it is newer, and count again.
+    fn take_seen(&mut self, snapshot: Option<Snapshot>) {
+        if let Some(snapshot) = snapshot.filter(|snapshot| self.is_newer(snapshot)) {
+            self.seen_state = Some(snapshot);
+        }
+        self.count_new();
+    }
+
+    fn count_new(&mut self) {
+        self.new_count = match &self.seen_state {
+            Some(snapshot) => self.count_in(&snapshot.state),
+            None => 0,
+        };
+    }
+
+    /// How many listed merge requests have something new by `state`.
+    fn count_in(&self, state: &SeenState) -> usize {
+        let notes = |key| self.board.note_times(key);
+        state.new_count(&self.board_url, self.sections.requests(), notes)
     }
 
     /// Another URL's lists go.
@@ -288,6 +352,7 @@ fn restart((target, interval): (Target, Duration), cx: &mut App) {
     let ids: Vec<u64> = target.projects.iter().map(|project| project.id).collect();
     poller.board.retain_projects(&ids);
     poller.sections = Arc::new(poller.board.sections());
+    poller.count_new();
     poller.refreshing = !poller.board.listed();
     poller.polling = Some((target, interval));
     poller.task = Some(task);
@@ -305,8 +370,8 @@ fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App)
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let (outcome, alerts, time) = poll(&target, &fetch, cx).await;
-            match cx.update(|cx| finish_poll(outcome, alerts, time, cx)) {
+            let (outcome, seen, time) = poll(&target, &fetch, cx).await;
+            match cx.update(|cx| finish_poll(outcome, seen, time, cx)) {
                 Some(next) => delay = next,
                 None => break,
             }
@@ -314,22 +379,32 @@ fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App)
     })
 }
 
-/// Take a poll's outcome and alerts; the delay before the next poll, none once stopped.
+/// Take a poll's outcome, alerts and seen state; the delay before the next poll, none once
+/// stopped.
 fn finish_poll(
     outcome: PollOutcome,
-    alerts: Vec<Alert>,
+    seen: SeenCheck,
     time: SharedString,
     cx: &mut App,
 ) -> Option<Duration> {
     let poller = poller_mut(cx);
-    poller.record_alerts(alerts);
+    poller.record_alerts(seen.alerts);
     if poller.board.apply(outcome) {
         poller.updated = Some(time);
     }
     poller.refreshing = false;
     poller.sections = Arc::new(poller.board.sections());
+    poller.take_seen(seen.snapshot);
     let (_, interval) = poller.polling.as_ref()?;
     poller.board.next_delay(*interval)
+}
+
+/// What a good poll's check of `merge_requests.json` gave: its alerts and the state it left
+/// (none when the file could not be read).
+#[derive(Default)]
+struct SeenCheck {
+    alerts: Vec<Alert>,
+    snapshot: Option<Snapshot>,
 }
 
 /// One poll: the token read again, the user, then each project's list, then its alerts; with
@@ -338,46 +413,49 @@ async fn poll(
     target: &Target,
     fetch: &Fetch,
     cx: &AsyncApp,
-) -> (PollOutcome, Vec<Alert>, SharedString) {
+) -> (PollOutcome, SeenCheck, SharedString) {
     let outcome = poll_lists(target, fetch, cx).await;
-    let (outcome, alerts) = check_alerts(target, outcome, cx).await;
+    let (outcome, seen) = check_alerts(target, outcome, cx).await;
     let time = cx
         .background_spawn(async { jiff::Zoned::now().strftime(UPDATED_FORMAT).to_string() })
         .await;
-    (outcome, alerts, time.into())
+    (outcome, seen, time.into())
 }
 
-/// A good poll's alerts, checked against `merge_requests.json` off the UI thread (the poll
-/// moves there and back).
+/// A good poll checked against `merge_requests.json` off the UI thread (the poll moves there
+/// and back).
 async fn check_alerts(
     target: &Target,
     outcome: PollOutcome,
     cx: &AsyncApp,
-) -> (PollOutcome, Vec<Alert>) {
+) -> (PollOutcome, SeenCheck) {
     let seen = cx.update(|cx| cx.try_global::<MergeRequestPoller>()?.seen.clone());
     let Some(seen) = seen.filter(|_| outcome.is_ok()) else {
-        return (outcome, Vec::new());
+        return (outcome, SeenCheck::default());
     };
     let (url, projects) = (target.url.clone(), target.projects.clone());
     cx.background_spawn(async move {
-        let alerts = outcome.as_ref().map_or_else(
-            |_| Vec::new(),
+        let checked = outcome.as_ref().map_or_else(
+            |_| SeenCheck::default(),
             |polled| check_seen(&seen, &url, &projects, polled),
         );
-        (outcome, alerts)
+        (outcome, checked)
     })
     .await
 }
 
 /// [`SeenFile::check`] for the subscribed `projects`; a failed read or write is only logged
 /// (a file that cannot be read is left alone).
-fn check_seen(seen: &SeenFile, url: &str, projects: &[Project], polled: &Polled) -> Vec<Alert> {
+fn check_seen(seen: &SeenFile, url: &str, projects: &[Project], polled: &Polled) -> SeenCheck {
     let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
-    let (alerts, written) = seen.check(url, polled, &ids);
-    if let Err(error) = written {
+    let changed = seen.check(url, polled, &ids);
+    if let Err(error) = changed.written {
         log::warn!("failed to update merge_requests.json: {error}");
     }
-    alerts
+    SeenCheck {
+        alerts: changed.result,
+        snapshot: changed.snapshot,
+    }
 }
 
 async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcome {
