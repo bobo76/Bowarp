@@ -423,6 +423,16 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   shows its old clock again without a new reminder, and gets its stop or snooze back. A snooze
   ends by this computer's clock; one that ended while the app was closed reminds at the next
   check.
+- Merge request checkout ("Check out the merge request's branch first"): a merge request from a
+  fork isn't checked out (its branch is in another project; an error toast says so): check it
+  out yourself or turn the switch off. The branch is always fetched from the `origin` remote,
+  whatever remote points at the project. A fetch needing a password, a passphrase or an unknown
+  host's confirmation fails instead of asking (ssh in batch mode); `GIT_SSH` alone (no
+  `GIT_SSH_COMMAND` or `core.sshCommand`) keeps ssh as configured, without batch mode; PuTTY's
+  `plink` gets `-batch` and TortoisePlink nothing (an `ssh.variant` override isn't read). A
+  branch whose local copy has diverged from `origin` is refused before switching (an error
+  toast says so, nothing changes, no tab opens): reconcile it yourself. Two runs started at
+  once in the same folder can make git refuse the second (its lock is taken).
 - Merge request count: it shows only after the first check of each run, and a merge request
   opened in another instance leaves this one's count at the next check. Your own new merge
   requests never count until someone else comments. Merge requests first seen by a version

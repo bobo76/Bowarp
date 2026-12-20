@@ -50,6 +50,8 @@ pub struct MergeRequest {
     pub web_url: String,
     /// The branch it merges from (empty when GitLab didn't send it).
     pub source_branch: String,
+    /// Its branch is in another project (a fork), not on the subscribed project's `origin`.
+    pub from_fork: bool,
     pub author_id: u64,
     pub author: String,
     pub draft: bool,
@@ -73,6 +75,9 @@ struct MergeRequestJson {
     web_url: String,
     #[serde(default)]
     source_branch: String,
+    /// Missing on old servers: taken as the project's own.
+    #[serde(default)]
+    source_project_id: Option<u64>,
     author: AuthorJson,
     #[serde(default)]
     draft: bool,
@@ -98,6 +103,7 @@ impl MergeRequestJson {
             title: self.title,
             web_url: self.web_url,
             source_branch: self.source_branch,
+            from_fork: self.source_project_id.is_some_and(|id| id != project.id),
             author_id: self.author.id,
             author: self.author.name,
             draft: self.draft || self.work_in_progress,

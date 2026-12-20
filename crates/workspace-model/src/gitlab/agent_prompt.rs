@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::merge_requests::MergeRequest;
 use super::review_state::ReviewState;
-use crate::AgentId;
+use crate::{AgentId, git};
 
 #[cfg(test)]
 mod tests;
@@ -200,12 +200,41 @@ fn starts_through_cmd(program: &str) -> bool {
 }
 
 /// What a run on a merge request starts: the agent, the filled-in prompt and the merge
-/// request's project (its subscription may set the folder to run in).
+/// request's project (its subscription may set the folder to run in), with its source branch,
+/// checked out first when the user asks for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRun {
     pub agent: AgentId,
     pub prompt: String,
     pub project_id: u64,
+    /// The merge request's source branch (empty when GitLab didn't send it).
+    pub branch: String,
+    /// The branch is in a fork, not on the project's `origin`.
+    pub from_fork: bool,
+}
+
+impl AgentRun {
+    /// Why its branch can't be checked out, known before running `git`: a fork's merge
+    /// request, or no branch sent.
+    pub fn checkout_refusal(&self) -> Option<String> {
+        if self.from_fork {
+            return Some(
+                "This merge request comes from a fork: its branch isn't on the project's \
+                 origin. Check it out yourself, or turn off \"Check out the merge request's \
+                 branch first\" in Settings → Merge Requests."
+                    .to_string(),
+            );
+        }
+        if self.branch.is_empty() {
+            return Some(
+                "GitLab didn't send this merge request's branch: refresh the page and try again."
+                    .to_string(),
+            );
+        }
+        let branch = &self.branch;
+        (!git::is_branch_name(branch))
+            .then(|| format!("\"{branch}\" is not a branch name git accepts."))
+    }
 }
 
 /// Why a run can't start.
@@ -256,6 +285,8 @@ pub fn offer(
                 agent,
                 prompt,
                 project_id: request.project_id,
+                branch: request.source_branch.clone(),
+                from_fork: request.from_fork,
             }),
         }
     });

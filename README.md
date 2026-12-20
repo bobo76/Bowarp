@@ -792,10 +792,20 @@ project (Settings → Merge Requests, Subscribed projects) it opens in that fold
 below the selected tab when that tab is in the same git repository (same top folder: a linked
 worktree is another one), else after the tabs of that repository in the group of its first tab in
 the sidebar (a collapsed group expands), else below the selected tab. A folder that no longer
-exists opens nothing and an error toast names it; the page stays behind its sidebar row. The
-prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's `-i`), submitted once
-the agent is ready (after a folder-trust question, if any); it is used once, never saved in
-`tabs.json` nor reused by Restart or Duplicate. A merge request's values holding a control
+exists opens nothing and an error toast names it; the page stays behind its sidebar row. With
+**Check out the merge request's branch first** on (Settings → Merge Requests → Agent prompts), a
+run in a project's folder first fetches the merge request's branch from `origin` (never asking
+for a password or passphrase; given up after a minute) and switches to it there as the Git page's
+branch picker does: a new local branch tracking it, else the existing one, fast-forwarded. A
+static "Checking out <branch>…" toast shows meanwhile and the tab opens only once the branch is
+checked out. Busy tabs or unsaved files in that working tree are asked about first, as for a
+switch; uncommitted changes (never stashed or discarded), a failed fetch, a local branch of that
+name tracking something else or that diverged from `origin` (nothing is switched), a merge
+request from a fork or a folder outside any git repository open no tab and show an error toast
+with the reason (A again retries). The prompt is the agent's
+launch argument (Claude Code's prompt, Copilot CLI's `-i`), submitted once the agent is ready
+(after a folder-trust question, if any); it is used once, never saved in `tabs.json` nor reused
+by Restart or Duplicate. A merge request's values holding a control
 character, or a prompt starting with `-`, aren't run (an error toast); on Windows an agent
 started through a `.cmd`/`.bat` script refuses a prompt holding `" % & < > ^ |`. With the agent
 not installed the menu item is disabled and A shows a warning. The app knows no skill: the
@@ -1127,7 +1137,10 @@ the next move is yours: Mine's **Threads to address** (`gitlab_prompt_mine_threa
 (`gitlab_prompt_review_waiting`, `gitlab_prompt_review_recheck`, `gitlab_prompt_review_others`).
 `{iid}`, `{url}`, `{project}` and `{branch}` are filled in with the merge request's number,
 link, project path and source branch; other braces stay as written. Empty (the default): no
-Run for that state. Disabled with the Merge Requests page switch off, values kept.
+Run for that state. **Check out the merge request's branch first** (`gitlab_checkout_branch`,
+off by default): a run in a project's folder checks the merge request's branch out there before
+its tab opens (see [Merge Requests page](#merge-requests-page)). Disabled with the Merge Requests
+page switch off, values kept.
 
 ### Remote hosts
 

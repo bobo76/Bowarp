@@ -1,7 +1,8 @@
 //! A merge request's run in its project's folder (docs/ux-decisions.md "Merge Requests page",
 //! the project folder entries): the folder and the tabs' repositories are found off the UI
 //! thread, then the agent's tab opens in that folder on this machine, next to the tabs of
-//! that repository; a folder that is gone opens nothing and says so.
+//! that repository; a folder that is gone opens nothing and says so. With "Check out the merge
+//! request's branch first" on, the branch is checked out there first (`checkout`).
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,13 @@ pub(super) fn project_folder(project_id: u64, cx: &App) -> Option<PathBuf> {
     let subscriptions = &settings.gitlab_subscriptions;
     let folder = subscriptions.folder(&settings.gitlab_url, project_id)?;
     Some(PathBuf::from(folder))
+}
+
+/// Whether a run checks its merge request's branch out before its tab opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Branch {
+    CheckOutFirst,
+    AsIs,
 }
 
 /// A local tab, in sidebar order: its id, its group and its folder.
@@ -67,11 +75,13 @@ fn tab_repos(tabs: Vec<TabFolder>) -> Vec<TabRepo<TabId, GroupId>> {
 }
 
 impl WorkspaceView {
-    /// Run `run` in `folder`, once it and the tabs' repositories are known.
+    /// Run `run` in `folder`, once it and the tabs' repositories are known, its branch checked
+    /// out first as `branch` says.
     pub(super) fn run_agent_in(
         &mut self,
         run: &AgentRun,
         folder: PathBuf,
+        branch: Branch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -85,7 +95,7 @@ impl WorkspaceView {
                 })
                 .await;
             let _ = workspace.update_in(cx, |workspace, window, cx| {
-                workspace.open_run_in(&run, folder, found, window, cx);
+                workspace.open_run_in(&run, folder, found, branch, window, cx);
             });
         })
         // Not kept: each run opens its own tab, so a second run must not cancel the first.
@@ -109,12 +119,15 @@ impl WorkspaceView {
             .collect()
     }
 
-    /// Open `run`'s tab in `folder` as `found` places it, or say the folder is missing.
+    /// Open `run`'s tab in `folder` as `found` places it, or say the folder is missing; with
+    /// [`Branch::CheckOutFirst`], check its branch out first (a folder outside any repository
+    /// can't).
     fn open_run_in(
         &mut self,
         run: &AgentRun,
         folder: PathBuf,
         found: FoundFolder,
+        branch: Branch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -122,6 +135,13 @@ impl WorkspaceView {
             FoundFolder::Missing => {
                 let toast = missing_folder_toast(run.project_id, &folder, cx);
                 return window.push_notification(toast, cx);
+            }
+            FoundFolder::Outside if branch == Branch::CheckOutFirst => {
+                let toast = not_a_repository_toast(&folder);
+                return window.push_notification(toast, cx);
+            }
+            FoundFolder::InRepo { top, .. } if branch == Branch::CheckOutFirst => {
+                return self.check_out_then_run(run, folder, top, window, cx);
             }
             FoundFolder::Outside => self.below_selected(),
             FoundFolder::InRepo { top, tabs } => self.place_in_repo(&top, &tabs),
@@ -140,6 +160,14 @@ impl WorkspaceView {
         let selected = self.active_tab().map(|tab| tab.id);
         tab_to_follow(tabs, selected, top).map_or_else(|| self.below_selected(), NewTabPlace::After)
     }
+}
+
+/// The error for a checkout in `folder`, which is in no git repository.
+fn not_a_repository_toast(folder: &Path) -> Notification {
+    Notification::error(format!(
+        "{} is not a git repository: the merge request's branch can't be checked out there.",
+        folder.display()
+    ))
 }
 
 /// The error naming the project's folder that is gone and where to change it.

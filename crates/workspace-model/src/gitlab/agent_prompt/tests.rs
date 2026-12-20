@@ -9,6 +9,7 @@ fn request() -> MergeRequest {
         title: "Fix the login".to_owned(),
         web_url: "https://gitlab.example.com/group/app/-/merge_requests/112".to_owned(),
         source_branch: "fix-login".to_owned(),
+        from_fork: false,
         author_id: 2,
         author: "Bob".to_owned(),
         draft: false,
@@ -136,6 +137,8 @@ fn an_offer_names_the_filled_prompt_and_what_stops_it() {
         agent: CLAUDE,
         prompt: "/review !112".to_owned(),
         project_id: 3,
+        branch: "fix-login".to_owned(),
+        from_fork: false,
     };
     assert_eq!(ready.run, Ok(run));
     let missing = offer("/review !{iid}", &request(), COPILOT, None, false);
@@ -163,4 +166,37 @@ fn a_long_prompt_is_cut_with_an_ellipsis_at_the_end() {
     assert_eq!(label.chars().count(), "Run ".len() + MENU_PROMPT_CHARS);
     assert!(label.ends_with("é…"));
     assert_eq!(menu_label("short", None), "Run short");
+}
+
+#[test]
+fn a_forks_run_or_one_without_a_branch_is_never_checked_out() {
+    let run = |branch: &str, from_fork: bool| AgentRun {
+        agent: CLAUDE,
+        prompt: "/review".to_owned(),
+        project_id: 3,
+        branch: branch.to_owned(),
+        from_fork,
+    };
+    assert_eq!(run("fix-login", false).checkout_refusal(), None);
+    let fork = run("fix-login", true).checkout_refusal().unwrap();
+    assert!(
+        fork.starts_with("This merge request comes from a fork"),
+        "{fork}"
+    );
+    assert!(
+        run("", false)
+            .checkout_refusal()
+            .unwrap()
+            .contains("didn't send")
+    );
+    let bad = run("-f", false).checkout_refusal().unwrap();
+    assert!(bad.contains("not a branch name git accepts"), "{bad}");
+    let mut request = request();
+    request.from_fork = true;
+    let offered = offer("/review", &request, CLAUDE, Some("/bin/claude"), false);
+    let offered = offered.run.unwrap();
+    assert_eq!(
+        (offered.branch.as_str(), offered.from_fork),
+        ("fix-login", true)
+    );
 }

@@ -664,7 +664,9 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   the tab opens only after a successful switch, so the agent never reads the wrong branch.
   Any refusal or failure (changes, fetch failed, a local branch tracking something else, a
   fork's merge request, not a git repository) opens no tab and shows an error toast with the
-  reason in the Git page's words; A again retries. Tabs in that working tree re-read their
+  reason (the Git page's words, except for a local branch tracking something else, which has
+  no picker to point at, and a local branch that diverged from `origin`, refused before any
+  switch so the tree stays where it was) [pipeline]; A again retries. Tabs in that working tree re-read their
   branch, as after a Git page switch. [UX agent]
 
 ## Remote hosts (Settings page)

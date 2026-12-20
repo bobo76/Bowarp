@@ -615,6 +615,8 @@ fn review_run() -> AgentRun {
         agent: workspace_model::agents::CLAUDE,
         prompt: "/gitlab-mr-review !7".to_owned(),
         project_id: 1,
+        branch: "fix-login".to_owned(),
+        from_fork: false,
     }
 }
 
@@ -841,4 +843,188 @@ fn a_run_with_a_folder_outside_any_repository_opens_there_below_the_selected_tab
     assert_eq!(order.len(), 2);
     assert_eq!(order[0], first, "below the selected tab");
     assert_eq!(selected, Some(order[1]), "the new tab, selected");
+}
+
+/// Run `git <args>` in `dir` with a test identity and no hooks; false when it fails.
+fn git_in(dir: &std::path::Path, args: &[&str]) -> bool {
+    std::process::Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// A clone at `folder/repo` of a bare "origin" holding `main` and `fix-login` (one commit
+/// ahead, adding `fix.txt`), `main` checked out; `None` without git.
+fn clone_with_review_branch(folder: &std::path::Path) -> Option<std::path::PathBuf> {
+    let (work, repo) = (folder.join("work"), folder.join("repo"));
+    std::fs::create_dir_all(&work).unwrap();
+    let commit = |name: &str| {
+        std::fs::write(work.join(name), name).unwrap();
+        git_in(&work, &["add", "."]) && git_in(&work, &["commit", "-q", "-m", name])
+    };
+    let made = git_in(&work, &["init", "-q", "-b", "main"])
+        && commit("a.txt")
+        && git_in(&work, &["switch", "-q", "-c", "fix-login"])
+        && commit("fix.txt")
+        && git_in(folder, &["clone", "-q", "--bare", "work", "origin"])
+        && git_in(folder, &["clone", "-q", "-b", "main", "origin", "repo"]);
+    made.then_some(repo)
+}
+
+fn current_branch(repo: &std::path::Path) -> Option<String> {
+    git::read_status(repo).ok()?.branch
+}
+
+fn set_checkout(h: &mut PanesHarness, on: bool) {
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| settings.gitlab_checkout_branch = on);
+    });
+}
+
+/// Run `run` from the page and let it finish: (tabs, toasts).
+fn run_and_count(h: &mut PanesHarness, run: &AgentRun) -> (usize, usize) {
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(run, window, cx)));
+    h.cx.run_until_parked();
+    h.cx.update(|window, cx| {
+        (
+            workspace.read(cx).tabs.len(),
+            window.notifications(cx).len(),
+        )
+    })
+}
+
+#[gpui::test]
+fn with_checkout_on_the_branch_is_checked_out_before_the_tab_opens(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-checkout", launchers, cx);
+    let Some(repo) = clone_with_review_branch(&h.folder) else {
+        return;
+    };
+    subscribe_with_folder(&mut h, &repo);
+    open(&mut h);
+
+    // Off (the default): no git runs, the tab opens on the branch checked out.
+    assert_eq!(run_and_count(&mut h, &review_run()), (2, 0));
+    assert_eq!(current_branch(&repo).as_deref(), Some("main"));
+
+    set_checkout(&mut h, true);
+    open(&mut h);
+    let (tabs, _) = run_and_count(&mut h, &review_run());
+    assert_eq!(tabs, 3);
+    // The "Checking out" toast closes animated.
+    h.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    h.cx.run_until_parked();
+    let toasts = h.cx.update(|window, cx| window.notifications(cx).len());
+    assert_eq!(toasts, 0, "the \"Checking out\" toast closed, no error");
+    assert_eq!(current_branch(&repo).as_deref(), Some("fix-login"));
+    assert!(repo.join("fix.txt").is_file());
+    assert_eq!(last_launch(&mut h).cwd, Some(repo.clone()));
+    let focused = h.cx.update(|window, cx| {
+        let workspace = h.workspace.read(cx);
+        let tab = workspace.active_tab().unwrap();
+        tab.view.focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "the keyboard on the new tab's terminal");
+}
+
+#[gpui::test]
+fn with_checkout_on_a_failed_fetch_leaves_only_the_error(cx: &mut gpui_kit::TestAppContext) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-checkout-gone", launchers, cx);
+    let Some(repo) = clone_with_review_branch(&h.folder) else {
+        return;
+    };
+    subscribe_with_folder(&mut h, &repo);
+    set_checkout(&mut h, true);
+    open(&mut h);
+    let gone = AgentRun {
+        branch: "gone".to_owned(),
+        ..review_run()
+    };
+    run_and_count(&mut h, &gone);
+    h.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    h.cx.run_until_parked();
+    let (tabs, toasts) = h.cx.update(|window, cx| {
+        (
+            h.workspace.read(cx).tabs.len(),
+            window.notifications(cx).len(),
+        )
+    });
+    assert_eq!((tabs, toasts), (1, 1), "no tab, only the error toast");
+    assert_eq!(current_branch(&repo).as_deref(), Some("main"));
+}
+
+#[gpui::test]
+fn with_checkout_on_changes_in_the_folder_open_nothing_and_say_why(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-checkout-dirty", launchers, cx);
+    let Some(repo) = clone_with_review_branch(&h.folder) else {
+        return;
+    };
+    std::fs::write(repo.join("a.txt"), "changed").unwrap();
+    subscribe_with_folder(&mut h, &repo);
+    set_checkout(&mut h, true);
+    open(&mut h);
+    assert_eq!(
+        run_and_count(&mut h, &review_run()),
+        (1, 1),
+        "an error toast, no tab"
+    );
+    assert_eq!(current_branch(&repo).as_deref(), Some("main"));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "changed"
+    );
+    assert!(page_focused(&mut h), "the page stays");
+}
+
+#[gpui::test]
+fn with_checkout_on_a_fork_or_a_folder_outside_git_opens_nothing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-checkout-refused", launchers, cx);
+    let Some(repo) = clone_with_review_branch(&h.folder) else {
+        return;
+    };
+    subscribe_with_folder(&mut h, &repo);
+    set_checkout(&mut h, true);
+    open(&mut h);
+    let fork = AgentRun {
+        from_fork: true,
+        ..review_run()
+    };
+    assert_eq!(
+        run_and_count(&mut h, &fork),
+        (1, 1),
+        "a fork: an error toast"
+    );
+    assert_eq!(current_branch(&repo).as_deref(), Some("main"));
+
+    let plain = h.folder.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    if git::locate(&plain).is_some() {
+        return;
+    }
+    subscribe_with_folder(&mut h, &plain);
+    assert_eq!(
+        run_and_count(&mut h, &review_run()),
+        (1, 2),
+        "not a repository: a toast"
+    );
 }

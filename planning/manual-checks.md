@@ -35,6 +35,18 @@ not what was already tested. Remove an entry once checked; a failed check become
   in light and dark themes; a long folder path truncates its line with the whole path in the
   tooltip.
 
+- Merge request branch checkout (a real GitLab over ssh and https, Windows included; gpui tests
+  drove it against a local bare origin): with "Check out the merge request's branch first" on
+  and a project folder set, A on a merge request shows "Checking out <branch>…", then the agent
+  tab opens on that branch (a new local branch tracking origin's, or the existing one
+  fast-forwarded) and the sidebar tabs in that working tree show the new branch. With a busy
+  agent tab in that working tree, the "Switch to … anyway?" question comes first and Cancel opens
+  nothing. With an ssh key needing a passphrase not in an agent, or an https remote with no
+  stored credential, the fetch fails at once with an error toast, no prompt or askpass window
+  (also with Git Credential Manager on Windows). A merge request from a fork shows the fork
+  error. The switch row's hover, focus and disabled look (the page's switch off) in light and
+  dark themes.
+
 - Merge request agent prompts (a real GitLab, Claude Code and Copilot CLI; tests checked the
   launch arguments with a stand-in session, nothing ran a real agent): set To review's "Waiting
   for review" to `/gitlab-mr-review !{iid}`; right-click a merge request waiting for your review

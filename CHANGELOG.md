@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: "Check out the merge request's branch first" (Settings → Merge Requests →
+  Agent prompts, off by default) fetches and switches to the merge request's branch in the
+  project's folder before its agent starts; refused with the reason, and no tab opened, when the
+  working tree isn't clean, the local branch has diverged or the merge request comes from a fork.
+
 - Merge Requests: each subscribed project can have a local folder (Settings → Merge Requests,
   typed, picked with Browse… or suggested from an open tab whose repository is that project); a
   merge request's agent tab then opens there, in the group of a tab already in that repository.

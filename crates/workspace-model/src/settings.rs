@@ -187,6 +187,10 @@ pub struct Settings {
     /// `copilot`); empty or unknown: Claude Code ([`Settings::prompt_agent`]).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_prompt_agent: String,
+    /// Whether a run checks the merge request's branch out in its project's folder first
+    /// (Settings → Merge Requests, Agent prompts; off by default: it changes a working tree).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_checkout_branch: bool,
     /// The prompt for Mine's "N threads to address" ([`PromptSlot`]); empty: no action.
     #[serde(deserialize_with = "lenient")]
     pub gitlab_prompt_mine_threads: String,
