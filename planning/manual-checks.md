@@ -16,7 +16,7 @@ not what was already tested. Remove an entry once checked; a failed check become
 - Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
   with projects subscribed, the page shows "Loading merge requests…", then Mine and To review
   with their counts, your Drafts with a Draft chip and others' Drafts counted; rows read the
-  title, project, !iid, author (To review) and age, long titles cut with an ellipsis. Click and
+  title, !iid, author (To review) and age, long titles cut with an ellipsis. Click and
   Enter open the merge request in the default browser; right-click → Open in browser and Copy
   link work, and after the menu closes the keyboard is back on the page (arrows move the
   selection); Up/Down/Home/End/PageUp/PageDown scroll the selected row into view in a long
@@ -27,6 +27,14 @@ not what was already tested. Remove an entry once checked; a failed check become
   you lose access to is named in the banner while the others list. Set Check every to 1 minute
   and watch a new merge request appear within a minute; with the page closed (row closed),
   checks go on (a proxy log or GitLab's access log shows them); the switch off stops them.
+
+- Merge requests grouped by project (Windows and Linux against a real GitLab; tests used canned
+  answers and a gpui draw check, nothing drove the page): with open merge requests in two or
+  more subscribed projects, Mine and To review each show a muted header per project (path,
+  then count) quieter than the section header, rows under it without the project path; the
+  project with the most urgent state comes first, ties by path. Arrows step over the headers
+  in drawn order, and moving up onto a project's first row in a long list scrolls it into
+  view. A long project path is cut with an ellipsis; light and dark themes stay readable.
 
 - Merge request review states (Windows and Linux against a real GitLab; tests used canned
   answers, nothing drove the page with real merge requests): each row shows a chip at the right

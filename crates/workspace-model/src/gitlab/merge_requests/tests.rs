@@ -336,6 +336,84 @@ fn sections_sort_by_state_then_longest_waiting_with_unread_ones_last() {
 }
 
 #[test]
+fn sections_group_by_project_ordered_by_most_urgent_then_path() {
+    let mut board = Board::default();
+    let mut p4 = request(4, 1, BOB, false, 10);
+    p4.project_path = "group/a".to_owned();
+    let lists = vec![
+        (
+            project(3, "group/p3"),
+            Ok(vec![
+                request(3, 1, BOB, false, 30),
+                request(3, 2, BOB, false, 20),
+            ]),
+        ),
+        (project(4, "group/a"), Ok(vec![p4])),
+        (
+            project(5, "group/p5"),
+            Ok(vec![request(5, 1, BOB, false, 40)]),
+        ),
+    ];
+    let outcome = Ok(Polled {
+        user_id: ADA,
+        projects: lists,
+        reviews: vec![
+            reviewed((3, 1), Vec::new()),
+            reviewed((4, 1), vec![note(ADA, 5)]),
+        ],
+    });
+    board.apply(outcome);
+    let sections = board.sections();
+    let order: Vec<(u64, u64)> = sections.requests().map(|r| (r.project_id, r.iid)).collect();
+    assert_eq!(
+        order,
+        vec![(3, 1), (3, 2), (4, 1), (5, 1)],
+        "p3 has one waiting for review; then a (waiting on author) before p5 (unknown)"
+    );
+    let groups: Vec<usize> = project_groups(&sections.to_review)
+        .map(<[MergeRequest]>::len)
+        .collect();
+    assert_eq!(groups, vec![2, 1, 1]);
+    assert_eq!(
+        sections.position((4, 1)),
+        Some(2),
+        "keys follow the drawn order"
+    );
+}
+
+#[test]
+fn projects_of_equal_urgency_sort_by_path() {
+    let mut board = Board::default();
+    let mut z = request(3, 1, BOB, false, 10);
+    z.project_path = "group/z".to_owned();
+    let mut b = request(4, 1, BOB, false, 20);
+    b.project_path = "group/b".to_owned();
+    let lists = vec![
+        (project(3, "group/z"), Ok(vec![z])),
+        (project(4, "group/b"), Ok(vec![b])),
+    ];
+    board.apply(polled(lists));
+    let order: Vec<u64> = board.sections().requests().map(|r| r.project_id).collect();
+    assert_eq!(
+        order,
+        vec![4, 3],
+        "group/b before group/z though less recently updated"
+    );
+}
+
+#[test]
+fn groups_through_counts_the_headers_above_a_row() {
+    let list = vec![
+        request(3, 1, BOB, false, 1),
+        request(3, 2, BOB, false, 2),
+        request(4, 1, BOB, false, 3),
+    ];
+    let through: Vec<usize> = (0..3).map(|index| groups_through(&list, index)).collect();
+    assert_eq!(through, vec![1, 1, 2]);
+    assert_eq!(groups_through(&[], 0), 0);
+}
+
+#[test]
 fn only_changed_merge_requests_are_read_and_none_after_a_429() {
     let mut board = Board::default();
     let list = || vec![request(3, 1, BOB, false, 10), request(3, 2, BOB, false, 20)];

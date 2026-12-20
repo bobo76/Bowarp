@@ -177,7 +177,7 @@ impl MergeRequestsPage {
         let request = &sections.get(next).expect("within the list");
         self.selected = Some((request.project_id, request.iid));
         self.scroll
-            .scroll_to_item(list::child_index(next, sections.mine.len()));
+            .scroll_to_item(list::child_index(next, &sections));
         cx.notify();
     }
 

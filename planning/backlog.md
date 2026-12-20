@@ -13,12 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Group the merge requests by project**: in Mine and in To review, each subscribed project
-  with an open merge request is a header (its path and count) with its merge requests under
-  it, projects sorted by their most urgent merge request (the current state order), then by
-  path. The rows drop the project path from their second line. Keyboard order follows the
-  drawn order; headers are not selectable. Update docs/ux-decisions.md "Merge Requests page"
-  (Rows) and docs/features.md.
 - **Alert when a merge request opens or gets a comment.** Someone else opening one in a
   subscribed project, or moving one out of Draft, alerts every other subscriber; a comment on
   the user's merge request alerts its author. In-app notifications and a count on the page's

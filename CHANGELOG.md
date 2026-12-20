@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: Mine and To review group their merge requests by project, under a
+  header with the project's path and count, the project with the most urgent merge request
+  first; rows no longer repeat the project path.
+
 ## 0.4.17
 
 - Merge Requests page: each merge request shows its review state (Waiting for review, N threads

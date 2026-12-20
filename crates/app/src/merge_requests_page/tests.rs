@@ -5,7 +5,9 @@ use std::time::Duration;
 use gpui_kit::component::Root;
 use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
 use workspace_model::gitlab::connection::{self, Headers, HttpOutcome};
+use workspace_model::gitlab::merge_requests::{MergeRequest, Sections};
 use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::review_state::ReviewState;
 
 use super::*;
 use crate::gitlab_connection::{Fetch, GitLabFetch};
@@ -147,6 +149,7 @@ fn the_lists_show_with_the_update_time(cx: &mut TestAppContext) {
         assert!(h.drawn("merge-requests-updated"));
         assert!(h.drawn("merge-request-age-0") && h.drawn("merge-request-age-1"));
         assert!(h.drawn("merge-request-state-0") && h.drawn("merge-request-state-1"));
+        assert!(h.drawn("merge-request-group-0") && h.drawn("merge-request-group-1"));
         assert!(!h.drawn("merge-requests-banner"));
         assert!(!h.drawn("merge-requests-message"));
     }
@@ -177,6 +180,41 @@ fn keys_move_through_both_sections_and_enter_opens(cx: &mut TestAppContext) {
         h.cx.opened_url().as_deref(),
         Some(&*format!("{URL}/g/a/-/merge_requests/1"))
     );
+}
+
+fn row(project_id: u64, iid: u64) -> MergeRequest {
+    MergeRequest {
+        project_id,
+        project_path: format!("g/p{project_id}"),
+        iid,
+        title: String::new(),
+        web_url: String::new(),
+        author_id: 2,
+        author: String::new(),
+        draft: false,
+        created: 0,
+        updated_at: String::new(),
+        updated: 0,
+        review: ReviewState::Unknown,
+    }
+}
+
+#[test]
+fn child_index_counts_the_section_and_project_headers() {
+    let sections = Sections {
+        mine: vec![row(3, 1), row(4, 1)],
+        to_review: vec![row(3, 2), row(3, 3), row(5, 1)],
+        hidden_drafts: 0,
+    };
+    // Mine, p3, !1, p4, !1, To review, p3, !2, !3, p5, !1
+    let children: Vec<usize> = (0..5).map(|i| list::child_index(i, &sections)).collect();
+    assert_eq!(children, vec![2, 4, 7, 8, 10]);
+    let no_mine = Sections {
+        mine: Vec::new(),
+        ..sections
+    };
+    // Mine, its empty line, To review, p3, !2, ...
+    assert_eq!(list::child_index(0, &no_mine), 4);
 }
 
 #[gpui::test]

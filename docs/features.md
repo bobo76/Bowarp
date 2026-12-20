@@ -154,8 +154,8 @@ directly to model APIs.
   reminders, and all users of the app subscribed to a project are its reviewers (no server, no
   bot account: each app asks GitLab what waits on its own user).
 - List the open merge requests of the subscribed projects in two groups: the user's own, and
-  the others' to review, each with its state (waiting for review, N threads to address, to
-  re-check) and a link to open it in the browser.
+  the others' to review, each grouped by project, with its state (waiting for review, N
+  threads to address, to re-check) and a link to open it in the browser.
 - Alert the user when someone else opens a merge request in a subscribed project, or moves one
   out of Draft, and when someone comments on one of the user's merge requests.
 - Remind, while a merge request is open and not a Draft:

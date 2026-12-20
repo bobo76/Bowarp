@@ -757,8 +757,9 @@ the Merge Requests page. Connected with no project subscribed, it says so with *
 projects** (also Enter), which opens the project picker. Once projects are subscribed, the page
 lists their open merge requests in two sections: **Mine** (yours, Drafts included with a Draft
 chip) and **To review** (everyone else's; their Drafts are hidden, counted on a muted line),
-each with its count. A row shows the title with its review state at the right (an icon and its
-text), then the project, !iid, the author (To review) and the age since the last update
+each with its count. In each section the merge requests are grouped under a header per project
+(its path and count). A row shows the title with its review state at the right (an icon and its
+text), then the !iid, the author (To review) and the age since the last update
 ("updated 3 d"; hover it for the created and updated dates). States in Mine: "N threads to
 address" (open threads where you didn't write last), "Waiting for review"
 (nobody else wrote yet), "Waiting on reviewers" (you answered in every open thread), "No open
@@ -766,7 +767,8 @@ threads". In To review: "Waiting for review" (nobody but the author wrote yet), 
 (the author pushed, or answered in a thread you wrote in, since your last comment), "Waiting on
 author" (you commented, nothing since), "Reviewed by others" (others commented, you didn't).
 "State unknown" means its comments couldn't be read; it is read again at the next check. The
-first state of each section and "To re-check" are highlighted. Each section lists what waits on
+first state of each section and "To re-check" are highlighted. Each section lists first the
+project whose merge request waits on you most (ties by path), and in each project what waits on
 you first, then the longest waiting (least recently updated). A click or Enter opens it in the
 browser; right-click offers Open in browser and Copy link. Up/Down, Home/End and PageUp/PageDown
 move through both sections. The header shows "Updated HH:MM" (the last good refresh),
