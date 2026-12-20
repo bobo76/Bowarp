@@ -14,8 +14,9 @@
 //! where the reminded ones stand ([`PollView::reminder_holds`]: [`snooze`],
 //! [`stop_reminders`], [`resume_reminders`], kept in the same file).
 //! One poll asks for the user, then each project's list, a few at a time, then the
-//! discussions and diff versions of the merge requests whose `updated_at` changed since they
-//! were read (their review states), a few at a time; a failed read keeps that state.
+//! discussions, diff versions and approvals of the merge requests whose `updated_at` changed
+//! since they were read (their review states and approvers), a few at a time; a failed read
+//! keeps that state.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
@@ -27,6 +28,7 @@ use futures::future::join_all;
 use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Task};
 use jiff::tz::TimeZone;
 use workspace_model::gitlab::TokenState;
+use workspace_model::gitlab::approvals::{self, Approver};
 use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::merge_requests::{
     self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, Sections,
@@ -695,8 +697,8 @@ fn stale_reviews(
         .unwrap_or_default()
 }
 
-/// Each stale merge request's discussions and versions, [`CONCURRENT_REVIEWS`] at a time;
-/// none after a batch that hit a 429.
+/// Each stale merge request's discussions, versions and approvals, [`CONCURRENT_REVIEWS`] at a
+/// time; none after a batch that hit a 429.
 async fn read_reviews(
     target: &Target,
     token: &Arc<str>,
@@ -781,7 +783,8 @@ struct ProjectRequest {
     fetch: Fetch,
 }
 
-/// One merge request's discussions then diff versions, page by page off the UI thread.
+/// One merge request's discussions then diff versions, page by page, then its approvals, off
+/// the UI thread.
 struct ReviewRequest {
     url: Arc<str>,
     key: Key,
@@ -804,7 +807,16 @@ impl ReviewRequest {
             review_state::discussions_answer,
         )?;
         let pushes = self.read_pages(review_state::versions_path, review_state::versions_answer)?;
-        Ok(Activity::new(discussions, pushes))
+        Ok(Activity {
+            approvers: self.read_approvers()?,
+            ..Activity::new(discussions, pushes)
+        })
+    }
+
+    fn read_approvers(&self) -> Result<Vec<Approver>, Failure> {
+        let path = approvals::approvals_path(self.key);
+        let outcome = (self.fetch)(&self.url, &path, &self.token);
+        approvals::approvals_answer(outcome, &self.url)
     }
 
     fn read_pages<T>(

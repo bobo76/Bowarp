@@ -35,6 +35,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool, updated: i64)
         updated_at: updated.to_string(),
         updated,
         review: ReviewState::Unknown,
+        approval: None,
     }
 }
 
@@ -284,6 +285,7 @@ fn reviewed(key: (u64, u64), threads: Vec<Thread>) -> ((u64, u64), Result<Activi
         threads,
         pushes: vec![1],
         marked_ready: None,
+        approvers: Vec::new(),
     };
     (key, Ok(activity))
 }

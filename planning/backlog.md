@@ -13,12 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show who approved each merge request**: "Approved by you" when the user approved it, and
-  "Approved by N" (names on hover) when others did, on both lists. A pure `workspace-model`
-  function from `GET /projects/:id/merge_requests/:iid/approvals` (`approved_by`), fetched
-  with the discussions only for merge requests whose `updated_at` changed (check that
-  approving changes it, else fetch every poll). Reverses "Approvals are not read in v1"
-  (docs/ux-decisions.md "Merge Requests page" decision 5): update it and docs/features.md.
 - **Start an agent on a merge request from its status**, e.g. `/gitlab-mr-review !112` on one
   waiting for review. Settings → Merge Requests: a prompt per review state (empty: no action),
   with `{iid}`, `{url}`, `{project}` and `{branch}` (source branch) filled in by a pure,

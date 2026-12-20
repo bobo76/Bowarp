@@ -759,8 +759,10 @@ open merge requests in two sections: **Mine** (yours, Drafts included with a Dra
 review** (everyone else's; their Drafts are hidden, counted on a muted line), each with its count.
 In each section the merge requests are grouped under a header per project (its path and count). A
 row shows the title with its review state at the right (an icon and its text), then the !iid, the
-author (To review) and the age since the last update ("updated 3 d"; hover it for the created and
-updated dates). States in Mine: "N threads to address" (open threads where you didn't write last),
+author (To review), who approved it ("Approved by you", "Approved by 2" or "Approved by you and
+2"; hover it for their names) and the age since the last update ("updated 3 d"; hover it for the
+created and updated dates). Approvals don't change the review state.
+States in Mine: "N threads to address" (open threads where you didn't write last),
 "Waiting for review" (nobody else wrote yet), "Waiting on reviewers" (you answered in every open
 thread), "No open threads". In To review: "Waiting for review" (nobody but the author wrote yet),
 "To re-check" (the author pushed, or answered in a thread you wrote in, since your last comment),
@@ -785,8 +787,8 @@ The lists are checked every few minutes (**Check every**, Settings → Merge Req
 thread, from the app's start, whether the page shows or not; never while the switch is off, no
 URL or token is set, or no project is subscribed. Refresh restarts the
 interval, and when GitLab answers "too many requests" the next check waits as long as it asks.
-A merge request's comments and pushes (for its state) are read again only once it was updated
-since the last check; your own merge requests are read at every check.
+A merge request's comments, pushes (for its state) and approvals are read again only once it was
+updated since the last check; your own merge requests are read at every check.
 The stored token is read once per run: at the app's start while the switch is on and a project
 is subscribed (on Linux a locked keyring asks to unlock then), else the first time the page or
 the Merge Requests settings page shows.

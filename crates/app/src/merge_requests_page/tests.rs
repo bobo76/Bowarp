@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::component::Root;
 use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
+use workspace_model::gitlab::approvals::approvals_path;
 use workspace_model::gitlab::connection::{self, Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::{MergeRequest, Sections};
 use workspace_model::gitlab::projects::Project;
@@ -198,6 +199,7 @@ fn row(project_id: u64, iid: u64) -> MergeRequest {
         updated_at: String::new(),
         updated: 0,
         review: ReviewState::Unknown,
+        approval: None,
     }
 }
 
@@ -485,6 +487,7 @@ fn open_with_reminder(cx: &mut TestAppContext, name: &str) -> (Harness, std::pat
             ok("[]".into()),
         );
         server.reply(&review_state::versions_path((3, iid), 1), ok("[]".into()));
+        server.reply(&approvals_path((3, iid)), ok("{}".into()));
     }
     lists(&server, &[merge_request(1, 2)]);
     let h = open(cx, server);
@@ -703,4 +706,31 @@ fn a_snooze_that_ended_drops_its_words(cx: &mut TestAppContext) {
     });
     assert!(!h.drawn("merge-request-hold-0"), "ended");
     assert!(h.drawn("merge-request-hold-1"));
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppContext) {
+    use workspace_model::gitlab::review_state;
+
+    let server = Server::default();
+    for iid in [1, 2] {
+        let key = (3, iid);
+        server.reply(&review_state::discussions_path(key, 1), ok("[]".into()));
+        server.reply(&review_state::versions_path(key, 1), ok("[]".into()));
+        server.reply(&approvals_path(key), ok(r#"{"approved_by":[]}"#.into()));
+    }
+    let bob = r#"{"approved_by":[{"user":{"id":2,"name":"Bob","username":"bob"}}]}"#;
+    server.reply(&approvals_path((3, 1)), ok(bob.into()));
+    lists(&server, &[merge_request(1, 1), merge_request(2, 2)]);
+    let mut h = open(cx, server);
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    let approval = view.sections.mine[0]
+        .approval
+        .as_deref()
+        .map(|a| a.text.as_str());
+    assert_eq!(approval, Some("Approved by 1"));
+    assert!(h.drawn("merge-request-approval-0"), "Mine's row");
+    assert!(!h.drawn("merge-request-approval-1"), "nobody approved");
+    assert!(h.drawn("merge-request-age-0"), "the age still follows");
 }

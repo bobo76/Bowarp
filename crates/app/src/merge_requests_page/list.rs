@@ -2,7 +2,8 @@
 //! the banner of a failed refresh. In each section the merge requests are grouped under a muted
 //! header per project (its path and count), not selectable. Each row reads the merge request's
 //! title (a Draft chip in Mine) and its review state's chip at the right, over its !iid, author
-//! (To review only) and the age since its last update, recomputed on each render. A merge
+//! (To review only), who approved it ("Approved by you and 2", named on hover) and the age
+//! since its last update, recomputed on each render. A merge
 //! request with something new has a green dot in the row's left padding, and its project header
 //! one after its count, until it is opened or marked read; one with a reminder not seen has an
 //! alarm clock there instead (the dot wins), on its header too when no row there has a dot.
@@ -19,9 +20,10 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use jiff::tz::TimeZone;
+use workspace_model::gitlab::approvals::Approval;
 use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
 use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
@@ -429,8 +431,8 @@ fn hold_words(index: usize, text: String) -> Div {
         .child(format!(" · {text}"))
 }
 
-/// The !iid and the author (To review only), then the age since the last update with the
-/// created and updated dates as its tooltip.
+/// The !iid and the author (To review only), who approved it with their names as its tooltip,
+/// then the age since the last update with the created and updated dates as its tooltip.
 fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64, cx: &App) -> Div {
     let mut parts = vec![format!("!{}", request.iid)];
     if section == Section::ToReview {
@@ -443,6 +445,12 @@ fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64,
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(div().min_w_0().truncate().child(parts.join(" · ")))
+        .children(
+            request
+                .approval
+                .as_ref()
+                .map(|approval| approval_words(index, approval)),
+        )
         .child(
             div()
                 .id(("merge-request-age", index))
@@ -451,6 +459,17 @@ fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64,
                 .child(format!(" · {}", merge_requests::updated_age(request, now)))
                 .tooltip(move |window, cx| Tooltip::new(dates.clone()).build(window, cx)),
         )
+}
+
+/// Who approved the merge request (`merge-request-approval-<index>`), named in its tooltip.
+fn approval_words(index: usize, approval: &Arc<Approval>) -> Stateful<Div> {
+    let names = approval.tooltip.clone();
+    div()
+        .id(("merge-request-approval", index))
+        .debug_selector(move || format!("merge-request-approval-{index}"))
+        .flex_none()
+        .child(format!(" · {}", approval.text))
+        .tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
 }
 
 fn section_header(title: &'static str, count: usize, cx: &App) -> Div {
