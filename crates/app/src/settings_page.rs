@@ -1315,14 +1315,26 @@ pub fn switch_row(
     description: impl Into<SharedString>,
     field: SettingsField<bool>,
 ) -> SettingItem {
+    gated_switch_row(title, description, field, |_| true)
+}
+
+/// A [`switch_row`] drawn disabled, its value kept, while `enabled` is false (its page's
+/// switch is off).
+pub fn gated_switch_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    field: SettingsField<bool>,
+    enabled: fn(&App) -> bool,
+) -> SettingItem {
     bound_row(
         title,
         description,
         field,
-        Rc::new(|checked, binding, _, _| {
+        Rc::new(move |checked, binding, _, cx| {
             let binding = binding.clone();
             Switch::new("switch")
                 .checked(checked)
+                .disabled(!enabled(cx))
                 .on_click(move |checked: &bool, _, cx| binding.save(*checked, cx))
                 .into_any_element()
         }),

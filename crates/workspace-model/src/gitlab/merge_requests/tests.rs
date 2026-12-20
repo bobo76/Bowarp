@@ -283,6 +283,7 @@ fn reviewed(key: (u64, u64), threads: Vec<Thread>) -> ((u64, u64), Result<Activi
     let activity = Activity {
         threads,
         pushes: vec![1],
+        marked_ready: None,
     };
     (key, Ok(activity))
 }

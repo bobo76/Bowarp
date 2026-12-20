@@ -601,12 +601,12 @@ impl ReviewRequest {
     }
 
     fn read(&self) -> Result<Activity, Failure> {
-        let threads = self.read_pages(
+        let discussions = self.read_pages(
             review_state::discussions_path,
             review_state::discussions_answer,
         )?;
         let pushes = self.read_pages(review_state::versions_path, review_state::versions_answer)?;
-        Ok(Activity { threads, pushes })
+        Ok(Activity::new(discussions, pushes))
     }
 
     fn read_pages<T>(

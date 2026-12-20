@@ -13,13 +13,9 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Remind about stuck merge requests.** The rules in `workspace-model`, pure and
-  unit-tested: from a merge request's author, draft flag, discussions (resolvable, resolved,
-  note authors and times), last push and the user, who is reminded and why: nobody reviewed
-  yet, every subscriber but the author; reviewers commented and the author has not started (no
-  reply, no push since the first review comment), the author; the author started but threads
-  are unresolved, the reviewers who commented. Settings for the delay before the first reminder
-  and between reminders.
+- **Show the reminders**: toasts, the clock on the row and its header, the count, and the last
+  reminder time in `merge_requests.json` (docs/ux-decisions.md "Merge Requests page", the
+  reminder entries).
 - **Snooze or clear a reminder.** Each reminder offers Snooze (a chosen number of hours) or
   Clear (no reminder for that merge request until its state changes), kept in
   `merge_requests.json` keyed by merge request and state.

@@ -1,6 +1,7 @@
 //! A merge request's review state on the Merge Requests page, from GitLab's timestamps only
 //! (docs/ux-decisions.md "Merge Requests page"): its discussions
-//! (`GET /projects/:id/merge_requests/:iid/discussions`, system notes ignored) and its diff
+//! (`GET /projects/:id/merge_requests/:iid/discussions`, system notes ignored but for the last
+//! "marked as ready" time, which reminders read) and its diff
 //! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
 //! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
 //! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed.
@@ -136,7 +137,7 @@ pub struct Thread {
 
 impl Thread {
     /// A resolvable thread not resolved yet.
-    fn open(&self) -> bool {
+    pub(super) fn open(&self) -> bool {
         self.resolvable && !self.resolved
     }
 
@@ -146,7 +147,7 @@ impl Thread {
             .is_some_and(|note| note.author_id == user_id)
     }
 
-    fn written_in_by(&self, user_id: u64) -> bool {
+    pub(super) fn written_in_by(&self, user_id: u64) -> bool {
         self.notes.iter().any(|note| note.author_id == user_id)
     }
 
@@ -190,9 +191,28 @@ pub struct Activity {
     pub threads: Vec<Thread>,
     /// When each diff version was made (each push, the first one included).
     pub pushes: Vec<i64>,
+    /// When a system note last said it was marked ready (out of Draft); none when none did.
+    pub marked_ready: Option<i64>,
 }
 
 impl Activity {
+    /// The activity of the `discussions` and `pushes` read.
+    pub fn new(discussions: Vec<Discussion>, pushes: Vec<i64>) -> Self {
+        let marked_ready = discussions
+            .iter()
+            .filter_map(|discussion| discussion.marked_ready)
+            .max();
+        let threads = discussions
+            .into_iter()
+            .filter_map(|discussion| discussion.thread)
+            .collect();
+        Self {
+            threads,
+            pushes,
+            marked_ready,
+        }
+    }
+
     /// Every note of every thread.
     pub fn notes(&self) -> impl Iterator<Item = &Note> {
         self.threads.iter().flat_map(|thread| &thread.notes)
@@ -203,7 +223,7 @@ impl Activity {
         self.notes().any(|note| note.author_id != author_id)
     }
 
-    fn last_note_by(&self, user_id: u64) -> Option<i64> {
+    pub(super) fn last_note_by(&self, user_id: u64) -> Option<i64> {
         self.notes()
             .filter(|note| note.author_id == user_id)
             .map(|note| note.created)
@@ -284,6 +304,18 @@ pub struct Page<T> {
     pub next_page: Option<u32>,
 }
 
+/// A discussion as read: its thread without system notes (none when only those were left),
+/// and when its last system note saying "marked as ready" was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discussion {
+    pub thread: Option<Thread>,
+    pub marked_ready: Option<i64>,
+}
+
+/// GitLab's system note when a merge request leaves Draft (GitLab 14+; the Draft one ends in
+/// `**draft**`).
+const MARKED_READY: &str = "marked this merge request as **ready**";
+
 #[derive(Deserialize)]
 struct DiscussionJson {
     #[serde(default)]
@@ -296,6 +328,8 @@ struct NoteJson {
     created_at: String,
     #[serde(default)]
     system: bool,
+    #[serde(default)]
+    body: String,
     #[serde(default)]
     resolvable: bool,
     #[serde(default)]
@@ -315,6 +349,19 @@ struct VersionJson {
 }
 
 impl DiscussionJson {
+    fn into_discussion(self) -> Discussion {
+        let marked_ready = self
+            .notes
+            .iter()
+            .filter(|note| note.system && note.body.contains(MARKED_READY))
+            .map(|note| merge_requests::seconds(&note.created_at))
+            .max();
+        Discussion {
+            thread: self.into_thread(),
+            marked_ready,
+        }
+    }
+
     /// The thread without its system notes; none when only system notes are left. GitLab
     /// marks resolvability on the notes: resolvable when one is, resolved when all those are.
     fn into_thread(self) -> Option<Thread> {
@@ -341,14 +388,14 @@ impl DiscussionJson {
     }
 }
 
-/// One page of a merge request's threads, or why it couldn't be read.
-pub fn discussions_answer(outcome: HttpOutcome, url: &str) -> Result<Page<Thread>, Failure> {
+/// One page of a merge request's discussions, or why it couldn't be read.
+pub fn discussions_answer(outcome: HttpOutcome, url: &str) -> Result<Page<Discussion>, Failure> {
     let page = page_answer::<DiscussionJson>(outcome, url)?;
     Ok(Page {
         items: page
             .items
             .into_iter()
-            .filter_map(DiscussionJson::into_thread)
+            .map(DiscussionJson::into_discussion)
             .collect(),
         next_page: page.next_page,
     })
