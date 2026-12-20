@@ -61,7 +61,11 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
   project (Settings → Merge Requests, next to each subscription; empty: the selected tab's
   folder as before), and an option to check out the merge request's source branch there first
   (fetch, then switch; refused with the reason when the working tree isn't clean, never
-  stashing or discarding, like the Git page's pull). Off the UI thread.
+  stashing or discarding, like the Git page's pull). Off the UI thread. The new tab opens in the
+  group of a tab whose folder is inside that repo (same git root; first match in sidebar order),
+  else in the selected tab's group as today; groups store no folder and none is added. With the
+  folder empty, suggest one from the open tabs: a repo whose `origin` matches the project's
+  GitLab path (ssh and https forms, a pure, unit-tested `workspace-model` function).
 
 ### General
 
