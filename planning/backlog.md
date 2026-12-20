@@ -9,8 +9,43 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
+### Merge Requests
+
+The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
+
+- **Stop the merge request state chip looking like a button**: drop its border and its faint
+  background, keep the icon and the colored text (info color when accented, muted otherwise),
+  so it reads as a label, not something to click. `state_chip` in
+  `crates/app/src/merge_requests_page/list.rs` (`CHIP_TINT` goes away); check both themes.
+  Update docs/ux-decisions.md "Merge Requests page" (Rows and States: "accented chips").
+- **Show that Retry is working on a failed merge request refresh**: today a click on the
+  banner's Retry (e.g. VPN down) gives no sign anything happened when the poll fails again.
+  While the refresh runs, Retry shows a spinner and is disabled (the header's Refresh busy
+  state, `Button::loading`), kept at least about half a second so an instant failure still
+  shows; R does the same. `banner` in `crates/app/src/merge_requests_page/list.rs`; the
+  banner's text stays until the result arrives. Notify only when the busy state changes.
+
 ### General
 
+- **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)
+  runs on the UI thread before the first frame: `launcher::discover` (PATH search, WSL
+  distros), `start_hooks`, `shell_integration::scripts_warning` (writes the scripts),
+  `InstanceLock::acquire`, settings and `tabs_file::load`, then each restored tab's spawn.
+  Measure each first (timing log, a network or WSL folder), then move what the first frame
+  doesn't need to a background thread (`cx.background_spawn`, crates/app/CLAUDE.md) and
+  apply it when ready: the window shows at once, tabs fill in as their sessions start.
+- **Add a switch to bring the window to the front when the wheel scrolls over it in the
+  background.** "Wheel brings the window to the front" (`wheel_activates_window`, off by
+  default; a plain `bool`, so the lenient default fits). Today a wheel over an inactive window
+  (Windows scrolls the window under the pointer) acts as if it were focused: wheel reports to a
+  mouse-tracking program, or Up/Down arrows on the alternate screen, which can move a background
+  Copilot or Claude Code through its history or menus unseen. On: a wheel over the inactive
+  window activates it (`window.activate_window()`) and focuses the terminal under the pointer,
+  then scrolls as usual, so the user sees what the wheel does. `TerminalView::on_scroll`
+  (`terminal_view/pointer.rs`) checks `window.is_window_active()`; activate once per gesture,
+  not per wheel event. If the system refuses the activation (Windows' foreground lock, some
+  Linux window managers), accept it: no fallback, the wheel scrolls as today; off keeps today's
+  behavior. List it in docs/known-limitations.md when built.
 - **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
   Move to trash), today it stays open on a file that no longer exists. Also when a deleted
   folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer
@@ -34,16 +69,6 @@ user would notice; the details after it are for whoever builds it. The target is
   command. "Bell and finished-command marks" (on): off means a bell, or a long command ending,
   in a tab that isn't selected leaves no mark. Merge with the planned "Long-command completion
   status" switch below, or keep that one under it; decide when building.
-- **Add a switch so the wheel never types into a program while the window is in the
-  background.** "Background wheel scrolls history only" (`background_wheel_history_only`,
-  off by default; a plain `bool`, so the lenient default fits). Today a wheel over an inactive
-  window (Windows scrolls the window under the pointer) does what it does when focused:
-  wheel reports to a mouse-tracking program, or Up/Down arrows on the alternate screen, which
-  can move a background Copilot or Claude Code through its history or menus. On:
-  `TerminalView::on_scroll` (`terminal_view/pointer.rs`) checks `window.is_window_active()`
-  and, when inactive, scrolls the scrollback (`WheelAction::Scrollback`) or, with none (the
-  alternate screen), does nothing. Never focuses or activates the window. Decide in
-  `mouse::wheel_action` (an `active` flag) so it stays unit-tested.
 - **List each command once in the history popup, keeping the copy run in the tab's folder.**
   Sort the matches first (run elsewhere, then run in the tab's folder next to the prompt), then
   drop the duplicates farthest from the prompt, so a command shows once, in its nearest place.
@@ -91,6 +116,7 @@ UX item IDs), in order:
 
   One shared formatter in `workspace-model`, unit-tested at the boundaries (59 s, 1 d,
   29 d 23 h, 30 d), used by the row, the hover card and the group hover card.
+
 - **Mark a background shell tab done (or failed) when a long command finishes**, like an
   agent tab is. When a command that ran longer than a threshold (default 10 s, in the settings
   file) ends while its tab isn't selected, the tab is marked done, or failed when the OSC 133
