@@ -965,6 +965,13 @@ impl<T: EventedReadWrite, L: EventListener> EventedReadWrite for MarkedPty<T, L>
                 )?;
             }
         }
+        // alacritty's Windows child watcher wakes the poller only once registered: the exit of
+        // a program that ended before then would never be read. Check for it once now (it
+        // reads nothing while the program runs).
+        #[cfg(windows)]
+        poll.post(CompletionPacket::new(PollingEvent::readable(
+            alacritty_terminal::tty::PTY_CHILD_EVENT_TOKEN,
+        )))?;
         #[cfg(windows)]
         if self.scans {
             self.wake = Some(Wake {

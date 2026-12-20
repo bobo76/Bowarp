@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Windows: a tab whose program exits right after it starts now shows it as ended, instead of
+  sometimes staying open as if it still ran.
+
 ## 0.4.18
 
 - Merge Requests: "Check out the merge request's branch first" (Settings → Merge Requests →
