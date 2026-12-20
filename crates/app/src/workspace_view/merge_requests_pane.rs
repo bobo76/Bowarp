@@ -1,14 +1,21 @@
 //! The Merge Requests page's place in the workspace: shown in place of the selected tab like
-//! the Git and settings pages (the three take turns), with its row in the sidebar while open.
+//! the Git and settings pages (the three take turns), with its row in the sidebar while open,
+//! and the toasts of the merge request alerts (docs/ux-decisions.md "Merge Requests page").
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Icon, Selectable, Sizable};
+use gpui_kit::component::notification::{Notification, NotificationDelivery};
+use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, IntoElement, Subscription, Window,
+    AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, IntoElement,
+    Subscription, Window,
 };
+use workspace_model::ToastKind;
+use workspace_model::gitlab::review_state::Key;
+use workspace_model::gitlab::seen::{self, Alert};
 
 use super::{ToggleMergeRequestsPage, WorkspaceView};
 use crate::assets::PULL_REQUEST_ICON;
+use crate::merge_request_poller::{self, MergeRequestPoller};
 use crate::merge_requests_page::{MergeRequestsPage, MergeRequestsPageEvent};
 use crate::settings_file::{self, AppSettings};
 use crate::settings_page::SettingsStart;
@@ -30,7 +37,14 @@ pub(super) struct MergeRequestsPane {
     _page_events: Option<Subscription>,
     /// Follows the "Merge Requests page" switch (`apply_merge_requests_page_setting`).
     _switch: Option<Subscription>,
+    /// [`merge_request_poller::alerts`]'s poll count last toasted (or held back).
+    alerts_seen: u64,
+    /// Follows the poller for new alerts (`show_merge_request_alerts`).
+    _alerts: Option<Subscription>,
 }
+
+/// Keys the alert toasts: one per merge request, one summary.
+struct MergeRequestAlert;
 
 impl MergeRequestsPane {
     pub fn new(window: &mut Window, cx: &mut Context<WorkspaceView>) -> Self {
@@ -38,9 +52,15 @@ impl MergeRequestsPane {
             window,
             WorkspaceView::apply_merge_requests_page_setting,
         );
+        let alerts = cx.observe_global_in::<MergeRequestPoller>(
+            window,
+            WorkspaceView::show_merge_request_alerts,
+        );
         Self {
             enabled: settings_file::merge_requests_page(cx),
             _switch: Some(switch),
+            alerts_seen: merge_request_poller::alerts(cx).0,
+            _alerts: Some(alerts),
             ..Self::default()
         }
     }
@@ -174,6 +194,80 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// The poller changed: toast its new alerts, one per merge request or one summary for more
+    /// than [`seen::MAX_TOASTS`]; none while the page shows or in-app notifications are off
+    /// (held back for good).
+    pub(super) fn show_merge_request_alerts(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (polls, alerts) = merge_request_poller::alerts(cx);
+        if polls == self.merge_requests.alerts_seen {
+            return;
+        }
+        self.merge_requests.alerts_seen = polls;
+        let shows = settings_file::notifications(cx).shows(ToastKind::MergeRequestAlert);
+        if self.merge_requests.shown || !shows {
+            return;
+        }
+        self.toast_merge_request_alerts(&alerts, window, cx);
+    }
+
+    /// One toast per merge request, or one summary for more than [`seen::MAX_TOASTS`].
+    fn toast_merge_request_alerts(
+        &self,
+        alerts: &[Alert],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if alerts.len() > seen::MAX_TOASTS {
+            let summary = Notification::info(seen::summary_text(alerts.len()))
+                .id1::<MergeRequestAlert>("merge-request-alerts");
+            self.push_merge_request_toast(summary, None, window, cx);
+            return;
+        }
+        for alert in alerts.iter() {
+            let toast = Notification::info(alert.text())
+                .title(alert.title.clone())
+                .id1::<MergeRequestAlert>(alert_id(alert));
+            self.push_merge_request_toast(toast, Some(alert.key), window, cx);
+        }
+    }
+
+    /// Push an alert toast whose click shows the page, with merge request `key` selected.
+    fn push_merge_request_toast(
+        &self,
+        toast: Notification,
+        key: Option<Key>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = cx.entity().downgrade();
+        let toast = toast
+            .delivery(NotificationDelivery::InApp)
+            .on_click(move |_, window, cx| {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.show_merge_request(key, window, cx);
+                });
+            });
+        window.push_notification(toast, cx);
+    }
+
+    /// Show the page, with merge request `key` selected while it is listed.
+    fn show_merge_request(
+        &mut self,
+        key: Option<Key>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_merge_requests(window, cx);
+        let (Some(key), Some(page)) = (key, self.merge_requests.shown_page()) else {
+            return;
+        };
+        page.update(cx, |page, cx| page.reveal(key, cx));
+    }
+
     pub(super) fn merge_requests_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         Button::new("open-merge-requests")
             .icon(Icon::empty().path(PULL_REQUEST_ICON))
@@ -218,6 +312,12 @@ impl WorkspaceView {
         );
         Some(row.into_any_element())
     }
+}
+
+/// One toast per merge request: a newer alert replaces the older.
+fn alert_id(alert: &Alert) -> ElementId {
+    let (project_id, iid) = alert.key;
+    ElementId::Name(format!("merge-request-alert-{project_id}-{iid}").into())
 }
 
 #[cfg(test)]

@@ -162,6 +162,7 @@ impl MergeRequestsPage {
         let key = (request.project_id, request.iid);
         let url: SharedString = request.web_url.clone().into();
         let menu_url = url.clone();
+        let updated = request.updated;
         let theme = cx.theme();
         let selected_background = window_background::panel_background(theme.sidebar_accent, cx);
         let hovered = sidebar::hover_background(cx);
@@ -182,11 +183,11 @@ impl MergeRequestsPage {
             .on_click(cx.listener(move |page, _, window, cx| {
                 window.focus(&page.focus, cx);
                 page.select(key, cx);
-                super::open_in_browser(&url, cx);
+                super::open_request(&url, key, updated, cx);
             }))
             .child(title_line(index, request, section, cx))
             .child(detail_line(index, request, section, rows.now, cx))
-            .context_menu(move |menu, _, _| request_menu(menu, menu_url.clone()))
+            .context_menu(move |menu, _, _| request_menu(menu, &menu_url, key, updated))
             .into_any_element()
     }
 
@@ -198,12 +199,12 @@ impl MergeRequestsPage {
     }
 }
 
-/// Right-click on a row: Open in browser, Copy link.
-fn request_menu(menu: PopupMenu, url: SharedString) -> PopupMenu {
-    let copied = url.clone();
+/// Right-click on a row: Open in browser (marking it read), Copy link.
+fn request_menu(menu: PopupMenu, url: &SharedString, key: (u64, u64), updated: i64) -> PopupMenu {
+    let (opened, copied) = (url.clone(), url.clone());
     menu.item(
         PopupMenuItem::new("Open in browser")
-            .on_click(move |_, _, cx| super::open_in_browser(&url, cx)),
+            .on_click(move |_, _, cx| super::open_request(&opened, key, updated, cx)),
     )
     .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));

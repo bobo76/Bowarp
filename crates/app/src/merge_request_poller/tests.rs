@@ -3,9 +3,11 @@ use std::sync::Mutex;
 
 use gpui_kit::TestAppContext;
 use workspace_model::FeatureSwitch;
+use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::connection::{Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::CheckInterval;
 use workspace_model::gitlab::review_state::ReviewState;
+use workspace_model::gitlab::seen::AlertKind;
 
 use super::*;
 use crate::gitlab_connection::GitLabFetch;
@@ -160,12 +162,12 @@ fn update_settings(cx: &mut TestAppContext, change: impl FnOnce(&mut workspace_m
 }
 
 #[gpui::test]
-fn nothing_is_polled_before_the_page_opens_then_it_polls_at_once_and_every_interval(
+fn nothing_is_polled_before_start_then_it_polls_at_once_and_every_interval(
     cx: &mut TestAppContext,
 ) {
     let server = setup(cx, &[3]);
     advance(cx, FIVE_MINUTES * 2);
-    assert!(server.take().is_empty(), "the page never opened");
+    assert!(server.take().is_empty(), "not started");
     start_polling(cx);
     assert_eq!(server.take(), [connection::USER_PATH.to_owned(), path(3)]);
     let view = shown(cx);
@@ -476,4 +478,100 @@ fn a_429_on_a_review_read_stops_the_reads_and_waits(cx: &mut TestAppContext) {
         server.take_all().is_empty(),
         "Retry-After is longer than the interval"
     );
+}
+
+/// GitLab's tokens as at launch: stored, not read yet.
+fn unread_token(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let store = Arc::new(MemoryStore::default());
+        store.write(URL, TOKEN).unwrap();
+        cx.set_global(GitLabTokens::with_store(store));
+    });
+}
+
+fn token_state(cx: &mut TestAppContext) -> TokenState {
+    cx.update(|cx| gitlab_token::token_state(URL, cx))
+}
+
+#[gpui::test]
+fn start_reads_the_token_while_the_switch_is_on_and_a_project_is_subscribed(
+    cx: &mut TestAppContext,
+) {
+    let server = setup(cx, &[3]);
+    unread_token(cx);
+    update_settings(cx, |settings| {
+        settings.merge_requests_page = FeatureSwitch::new(false);
+    });
+    start_polling(cx);
+    assert_eq!(token_state(cx), TokenState::Unread, "the switch is off");
+    update_settings(cx, |settings| {
+        settings.merge_requests_page = FeatureSwitch::new(true);
+    });
+    assert_eq!(token_state(cx), TokenState::Stored);
+    assert_eq!(server.take(), [connection::USER_PATH.to_owned(), path(3)]);
+}
+
+/// Bob's comment, with his name.
+const BOB_COMMENT: &str = r#"[{"notes":[{"author":{"id":2,"name":"Bob"},
+    "created_at":"2026-12-05T10:00:00Z","system":false}]}]"#;
+
+fn seen_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("agentws-poller-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn raised(cx: &mut TestAppContext) -> (u64, Vec<(Key, AlertKind)>) {
+    let (polls, alerts) = cx.update(|cx| alerts(cx));
+    let alerts = alerts.iter().map(|alert| (alert.key, alert.kind.clone()));
+    (polls, alerts.collect())
+}
+
+#[gpui::test]
+fn polls_raise_alerts_against_the_seen_file(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("alerts");
+    let file = dir.join("merge_requests.json");
+    cx.update(|cx| use_seen_file(SeenFile::new(file.clone()), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    start_polling(cx);
+    assert_eq!(
+        raised(cx),
+        (0, Vec::new()),
+        "a new project is recorded silently"
+    );
+    assert!(file.is_file());
+
+    let opened = [merge_request(1, 2, false), merge_request(2, 2, false)];
+    let with_mine = [opened.as_slice(), &[merge_request(3, 1, false)]].concat();
+    server.reply(&path(3), list(&with_mine));
+    advance(cx, FIVE_MINUTES);
+    let opened = AlertKind::Opened {
+        author: "User 2".to_owned(),
+    };
+    assert_eq!(
+        raised(cx),
+        (1, vec![((3, 2), opened)]),
+        "not the user's own"
+    );
+
+    reply_review(&server, 3, BOB_COMMENT);
+    advance(cx, FIVE_MINUTES);
+    let commented = AlertKind::Commented {
+        name: "Bob".to_owned(),
+    };
+    assert_eq!(raised(cx), (2, vec![((3, 3), commented)]));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(raised(cx).0, 2, "nothing new");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn without_a_seen_file_nothing_alerts(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    start_polling(cx);
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(shown(cx).sections.to_review.len(), 1);
+    assert_eq!(raised(cx), (0, Vec::new()));
 }

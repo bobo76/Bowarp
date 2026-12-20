@@ -8,6 +8,7 @@ pub mod page;
 pub mod projects;
 pub mod proxy;
 pub mod review_state;
+pub mod seen;
 
 const DEFAULT_SCHEME: &str = "https";
 const SCHEME_SEPARATOR: &str = "://";

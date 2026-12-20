@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: an in-app notification when someone else opens a merge request in a
+  subscribed project or moves one out of Draft, and when someone comments on yours; click it to
+  see it on the Merge Requests page. Follows the In-app notifications switch; none while the
+  page shows. Checking GitLab now starts when the app starts.
+
 - Merge Requests page: Mine and To review group their merge requests by project, under a
   header with the project's path and count, the project with the most urgent merge request
   first; rows no longer repeat the project path.

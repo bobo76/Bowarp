@@ -4,11 +4,13 @@ use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::projects::Project;
 
+use workspace_model::gitlab::seen::{Alert, AlertKind};
+
 use super::super::ToggleMergeRequestsPage;
 use super::super::tests::PanesHarness;
 use crate::settings_page::SettingsStart;
 use crate::shortcuts::{self, MERGE_REQUESTS_PAGE_KEYS};
-use crate::{gitlab_token, settings_file};
+use crate::{gitlab_token, merge_request_poller, settings_file};
 
 const URL: &str = "https://gitlab.example.com";
 
@@ -358,4 +360,84 @@ fn p_does_nothing_while_not_connected(cx: &mut gpui_kit::TestAppContext) {
     open(&mut h);
     press(&mut h, "p");
     assert!(!picker_open(&mut h));
+}
+
+fn alert(iid: u64) -> Alert {
+    Alert {
+        key: (3, iid),
+        title: format!("MR {iid}"),
+        project_path: "group/app".to_owned(),
+        kind: AlertKind::ReadyForReview,
+    }
+}
+
+fn raise(h: &mut PanesHarness, alerts: Vec<Alert>) {
+    h.cx.update(|_, cx| merge_request_poller::inject_alerts(alerts, cx));
+    h.cx.run_until_parked();
+}
+
+fn toasts(h: &mut PanesHarness) -> usize {
+    h.cx.update(|window, cx| window.notifications(cx).len())
+}
+
+fn clear_toasts(h: &mut PanesHarness) {
+    h.cx.update(|window, cx| window.clear_notifications(cx));
+    h.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+fn alerts_toast_one_per_merge_request_or_one_summary(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-alert-toasts", cx);
+    raise(&mut h, vec![alert(1), alert(2)]);
+    assert_eq!(toasts(&mut h), 2);
+    raise(&mut h, vec![alert(1)]);
+    assert_eq!(toasts(&mut h), 2, "a newer alert replaces the older");
+    clear_toasts(&mut h);
+    raise(&mut h, (1..=4).map(alert).collect());
+    assert_eq!(toasts(&mut h), 1, "more than three: one summary");
+}
+
+#[gpui::test]
+fn no_alert_toasts_while_the_page_shows_or_notifications_are_off(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut h = PanesHarness::new("mr-alert-gating", cx);
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| {
+            settings.in_app_notifications = FeatureSwitch::new(false);
+        });
+    });
+    raise(&mut h, vec![alert(1)]);
+    assert_eq!(toasts(&mut h), 0, "in-app notifications off");
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| {
+            settings.in_app_notifications = FeatureSwitch::new(true);
+        });
+    });
+    h.cx.run_until_parked();
+    assert_eq!(toasts(&mut h), 0, "held back for good");
+    open(&mut h);
+    raise(&mut h, vec![alert(2)]);
+    assert_eq!(toasts(&mut h), 0, "the page shows");
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.activate(0, window, cx)));
+    raise(&mut h, vec![alert(3)]);
+    assert_eq!(toasts(&mut h), 1);
+}
+
+#[gpui::test]
+fn a_toast_click_shows_the_page_with_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-alert-click", cx);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| w.show_merge_request(Some((3, 1)), window, cx));
+    });
+    h.cx.run_until_parked();
+    assert_pages(&mut h, (true, false, false, false), (true, false, false));
+    assert!(
+        page_focused(&mut h),
+        "the merge request left the list: the page alone"
+    );
 }

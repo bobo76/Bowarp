@@ -115,10 +115,12 @@ impl ReviewState {
     }
 }
 
-/// A note other than a system one: who wrote it and when (seconds since 1970).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A note other than a system one: who wrote it (id and name) and when (seconds since 1970).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
     pub author_id: u64,
+    /// The author's name, as the comment alert says it.
+    pub author: String,
     pub created: i64,
 }
 
@@ -165,7 +167,8 @@ pub struct Activity {
 }
 
 impl Activity {
-    fn notes(&self) -> impl Iterator<Item = &Note> {
+    /// Every note of every thread.
+    pub fn notes(&self) -> impl Iterator<Item = &Note> {
         self.threads.iter().flat_map(|thread| &thread.notes)
     }
 
@@ -276,6 +279,8 @@ struct NoteJson {
 #[derive(Deserialize)]
 struct AuthorJson {
     id: u64,
+    #[serde(default)]
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -295,10 +300,11 @@ impl DiscussionJson {
                 .filter(|note| note.resolvable)
                 .all(|note| note.resolved);
         let notes: Vec<Note> = notes
-            .iter()
+            .into_iter()
             .map(|note| Note {
-                author_id: note.author.id,
                 created: merge_requests::seconds(&note.created_at),
+                author_id: note.author.id,
+                author: note.author.name,
             })
             .collect();
         (!notes.is_empty()).then_some(Thread {

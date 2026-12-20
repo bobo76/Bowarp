@@ -41,7 +41,11 @@ fn thread(resolvable: bool, resolved: bool, notes: &[(u64, i64)]) -> Thread {
         resolved,
         notes: notes
             .iter()
-            .map(|&(author_id, created)| Note { author_id, created })
+            .map(|&(author_id, created)| Note {
+                author_id,
+                author: String::new(),
+                created,
+            })
             .collect(),
     }
 }

@@ -291,7 +291,11 @@ fn note(author_id: u64, created: i64) -> Thread {
     Thread {
         resolvable: true,
         resolved: false,
-        notes: vec![Note { author_id, created }],
+        notes: vec![Note {
+            author_id,
+            author: String::new(),
+            created,
+        }],
     }
 }
 

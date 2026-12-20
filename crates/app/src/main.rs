@@ -225,6 +225,7 @@ fn main() {
             workspace_view::init(cx);
             settings_page::init_keyboard(cx);
             history::init(cx);
+            merge_request_poller::init(cx);
             cx.set_global(launcher::Launchers(launchers.clone()));
             let quit_hooks = hooks.clone();
             let closing_writer = tabs_writer.clone();
