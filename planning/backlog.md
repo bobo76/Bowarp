@@ -13,6 +13,12 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
+- **Group the merge requests by project**: in Mine and in To review, each subscribed project
+  with an open merge request is a header (its path and count) with its merge requests under
+  it, projects sorted by their most urgent merge request (the current state order), then by
+  path. The rows drop the project path from their second line. Keyboard order follows the
+  drawn order; headers are not selectable. Update docs/ux-decisions.md "Merge Requests page"
+  (Rows) and docs/features.md.
 - **Alert when a merge request opens or gets a comment.** Someone else opening one in a
   subscribed project, or moving one out of Draft, alerts every other subscriber; a comment on
   the user's merge request alerts its author. In-app notifications and a count on the page's
@@ -20,6 +26,13 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
   JSON written read-modify-write like `tabs.json` (a write racing another instance may lose
   an entry, accepted; JSON Lines with compaction if that annoys); an entry is dropped once its
   merge request is merged or closed.
+- **Mark merge requests with something new** with a green dot on the row, like an agent tab
+  that is Ready for review: a merge request the user hasn't seen yet, or one with a comment
+  (or reply) by someone else since the user last looked. Cleared when the user opens it
+  (click or Enter) or uses "Mark as read" in its right-click menu. Uses the same "seen" state
+  in `merge_requests.json` as the alerts; the decision of what is new is a pure
+  `workspace-model` function, unit-tested. The group header (above) shows a dot when one of
+  its rows has one.
 - **Remind about stuck merge requests.** The rules in `workspace-model`, pure and
   unit-tested: from a merge request's author, draft flag, discussions (resolvable, resolved,
   note authors and times), last push and the user, who is reminded and why: nobody reviewed
@@ -30,6 +43,25 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
 - **Snooze or clear a reminder.** Each reminder offers Snooze (a chosen number of hours) or
   Clear (no reminder for that merge request until its state changes), kept in
   `merge_requests.json` keyed by merge request and state.
+- **Show who approved each merge request**: "Approved by you" when the user approved it, and
+  "Approved by N" (names on hover) when others did, on both lists. A pure `workspace-model`
+  function from `GET /projects/:id/merge_requests/:iid/approvals` (`approved_by`), fetched
+  with the discussions only for merge requests whose `updated_at` changed (check that
+  approving changes it, else fetch every poll). Reverses "Approvals are not read in v1"
+  (docs/ux-decisions.md "Merge Requests page" decision 5): update it and docs/features.md.
+- **Start an agent on a merge request from its status**, e.g. `/gitlab-mr-review !112` on one
+  waiting for review. Settings → Merge Requests: a prompt per review state (empty: no action),
+  with `{iid}`, `{url}`, `{project}` and `{branch}` (source branch) filled in by a pure,
+  unit-tested `workspace-model` function, and the agent to run it (Claude Code or Copilot CLI).
+  The row's right-click menu shows "Run <prompt>" (filled in) and A runs it on the selected
+  row; a click still opens the browser. It opens a new agent tab in the selected tab's folder
+  and types the prompt (raw bytes, `TerminalView::type_text`). The app knows no skill: the
+  user writes the prompt. Update docs/features.md and docs/ux-decisions.md.
+- **Open a merge request's agent tab in its project's folder**: a local folder per subscribed
+  project (Settings → Merge Requests, next to each subscription; empty: the selected tab's
+  folder as before), and an option to check out the merge request's source branch there first
+  (fetch, then switch; refused with the reason when the working tree isn't clean, never
+  stashing or discarding, like the Git page's pull). Off the UI thread.
 
 ### General
 
