@@ -1,15 +1,18 @@
 //! The settings page, shown in place of the selected tab (terminal and file viewer), and its
 //! row in the sidebar.
 
+use std::path::PathBuf;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{IconName, Selectable, Sizable, WindowExt};
-use gpui_kit::{AnyElement, Context, FocusHandle, IntoElement, Subscription, Window};
+use gpui_kit::{AnyElement, App, Context, FocusHandle, IntoElement, Subscription, Window};
 
 use super::WorkspaceView;
 use crate::file_viewer::FilePlace;
 use crate::gitlab_connection::GitLabTests;
 use crate::gitlab_token::GitLabTokens;
+use crate::project_folders::{self, ProjectFolders};
 use crate::remote_hosts::HostChecks;
 use crate::settings_file::{self, AppSettings};
 use crate::settings_page::{KeyRecorder, SettingsStart};
@@ -25,7 +28,7 @@ pub(super) struct SettingsPane {
     focus: FocusHandle,
     /// The page the settings open on, when they weren't drawn in the last frame.
     start: SettingsStart,
-    _changes: [Subscription; 5],
+    _changes: [Subscription; 6],
 }
 
 impl SettingsPane {
@@ -35,6 +38,10 @@ impl SettingsPane {
         // and resizes its pty then (a hidden tab does when it shows).
         let changes = cx.observe_global::<AppSettings>(|workspace, cx| {
             workspace.update_card_settings(cx);
+            if workspace.settings.shown {
+                // A subscription or its folder may have changed.
+                workspace.refresh_changed_project_folders(cx);
+            }
             cx.notify();
         });
         // A Keyboard page row starts or stops recording a keystroke.
@@ -58,12 +65,18 @@ impl SettingsPane {
                 cx.notify();
             }
         });
+        // A project folder check or suggestion ends.
+        let folders = cx.observe_global::<ProjectFolders>(|workspace, cx| {
+            if workspace.settings.shown {
+                cx.notify();
+            }
+        });
         Self {
             open: false,
             shown: false,
             focus: cx.focus_handle(),
             start: SettingsStart::First,
-            _changes: [changes, recorder, checks, tokens, tests],
+            _changes: [changes, recorder, checks, tokens, tests, folders],
         }
     }
 
@@ -115,9 +128,32 @@ impl WorkspaceView {
             self.hide_shown_content(cx);
             self.settings.shown = true;
             self.settings.start = start;
+            self.refresh_project_folders(cx);
         }
         window.focus(&self.settings.focus, cx);
         cx.notify();
+    }
+
+    /// Check the Merge Requests subscriptions' folders and suggest ones from the local tabs'
+    /// folders (`project_folders`).
+    fn refresh_project_folders(&self, cx: &mut Context<Self>) {
+        project_folders::refresh(|cx| self.local_folders_selected_first(cx), cx);
+    }
+
+    /// [`Self::refresh_project_folders`], when the subscriptions or their folders changed.
+    fn refresh_changed_project_folders(&self, cx: &mut Context<Self>) {
+        project_folders::refresh_if_changed(|cx| self.local_folders_selected_first(cx), cx);
+    }
+
+    /// The local tabs' folders, the selected tab's first, then in sidebar order.
+    fn local_folders_selected_first(&self, cx: &App) -> Vec<PathBuf> {
+        let selected = self.active_tab().map(|tab| tab.id);
+        let order = selected.into_iter().chain(self.layout.tabs());
+        order
+            .filter_map(|id| self.tabs.iter().find(|tab| tab.id == id))
+            .filter(|tab| tab.spec.host.is_none())
+            .filter_map(|tab| tab.view.read(cx).current_folder())
+            .collect()
     }
 
     /// Remove the Settings row; if its page showed, the tab selected before shows again (the

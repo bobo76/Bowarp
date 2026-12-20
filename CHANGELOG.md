@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: each subscribed project can have a local folder (Settings → Merge Requests,
+  typed, picked with Browse… or suggested from an open tab whose repository is that project); a
+  merge request's agent tab then opens there, in the group of a tab already in that repository.
+
 - Merge Requests: start an agent on a merge request whose next move is yours. Settings → Merge
   Requests → Agent prompts holds a prompt per state, with {iid}, {url}, {project} and {branch}
   filled in, and the agent to run it (Claude Code or Copilot CLI); "Run …" in the row's

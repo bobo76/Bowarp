@@ -199,11 +199,13 @@ fn starts_through_cmd(program: &str) -> bool {
         })
 }
 
-/// What a run on a merge request starts: the agent and the filled-in prompt.
+/// What a run on a merge request starts: the agent, the filled-in prompt and the merge
+/// request's project (its subscription may set the folder to run in).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRun {
     pub agent: AgentId,
     pub prompt: String,
+    pub project_id: u64,
 }
 
 /// Why a run can't start.
@@ -250,7 +252,11 @@ pub fn offer(
         let program = program.ok_or(RunProblem::NotFound(agent))?;
         match cmd_refusal(&prompt, program, windows) {
             Some(refusal) => Err(RunProblem::Refused(refusal)),
-            None => Ok(AgentRun { agent, prompt }),
+            None => Ok(AgentRun {
+                agent,
+                prompt,
+                project_id: request.project_id,
+            }),
         }
     });
     let label = menu_label(

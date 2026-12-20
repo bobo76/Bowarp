@@ -13,15 +13,11 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Open a merge request's agent tab in its project's folder**: a local folder per subscribed
-  project (Settings → Merge Requests, next to each subscription; empty: the selected tab's
-  folder as before), and an option to check out the merge request's source branch there first
-  (fetch, then switch; refused with the reason when the working tree isn't clean, never
-  stashing or discarding, like the Git page's pull). Off the UI thread. The new tab opens in the
-  group of a tab whose folder is inside that repo (same git root; first match in sidebar order),
-  else in the selected tab's group as today; groups store no folder and none is added. With the
-  folder empty, suggest one from the open tabs: a repo whose `origin` matches the project's
-  GitLab path (ssh and https forms, a pure, unit-tested `workspace-model` function).
+- **Check out the merge request's branch before running its agent**: a switch in Settings →
+  Merge Requests → Agent prompts (fetch, then switch in the project's folder; refused with the
+  reason when the working tree isn't clean, never stashing or discarding, like the branch
+  picker's switch). Off the UI thread. docs/ux-decisions.md "Merge Requests page", the checkout
+  entry.
 
 ### General
 

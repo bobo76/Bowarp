@@ -7,6 +7,7 @@ fn project(id: u64, path: &str) -> Project {
     Project {
         id,
         path: path.to_owned(),
+        folder: None,
     }
 }
 
@@ -230,6 +231,39 @@ fn subscriptions_are_written_per_url_and_read_leniently() {
     )
     .unwrap();
     assert_eq!(read, subscriptions);
+}
+
+#[test]
+fn a_folder_is_kept_per_subscription_and_read_leniently() {
+    let mut subscriptions = Subscriptions::default();
+    subscriptions.subscribe(URL, project(1, "a/b"));
+    subscriptions.set_folder(URL, 1, "  /src/b ");
+    subscriptions.set_folder(URL, 2, "/src/none");
+    assert_eq!(subscriptions.folder(URL, 1), Some("/src/b"));
+    let json = serde_json::to_string(&subscriptions).unwrap();
+    assert_eq!(
+        json,
+        r#"{"https://gitlab.example.com":[{"id":1,"path":"a/b","folder":"/src/b"}]}"#
+    );
+    let found = [project(1, "a/renamed")];
+    subscriptions.refresh_paths(URL, &found);
+    assert_eq!(
+        subscriptions.folder(URL, 1),
+        Some("/src/b"),
+        "kept on a rename"
+    );
+    subscriptions.set_folder(URL, 1, " ");
+    assert_eq!(subscriptions.folder(URL, 1), None);
+
+    let read: Subscriptions = serde_json::from_str(
+        r#"{"https://gitlab.example.com":[{"id":1,"path":"a/b","folder":7}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        read.projects(URL),
+        [project(1, "a/b")],
+        "a bad folder is dropped"
+    );
 }
 
 #[test]

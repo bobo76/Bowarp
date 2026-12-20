@@ -29,6 +29,8 @@ use super::{
 };
 use crate::{gitlab_connection, gitlab_token, project_picker, settings_file};
 
+mod folder_field;
+
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
@@ -71,9 +73,9 @@ fn agent_prompts_group() -> SettingGroup {
         .title("Agent prompts")
         .description(
             "A prompt to start an agent with on a merge request in that state, from its \
-             right-click menu or A on the page, in a new tab in the selected tab's folder. \
-             {iid}, {url}, {project} and {branch} are filled in with its number, link, project \
-             path and source branch. Empty: no action.",
+             right-click menu or A on the page, in a new tab in its project's folder (Subscribed \
+             projects above), else the selected tab's. {iid}, {url}, {project} and {branch} are \
+             filled in with its number, link, project path and source branch. Empty: no action.",
         )
         .item(prompt_agent_row())
         .items(PromptSlot::ALL.map(prompt_row))
@@ -223,12 +225,22 @@ fn subscriptions_editable(cx: &App) -> bool {
     settings_file::merge_requests_page(cx)
 }
 
+/// A project's row: its folder field with Use (a suggestion), Browse… and the ×, then what
+/// the folder holds (`folder_field`).
 fn subscription_row(url: &str, project: &Project) -> SettingItem {
     let (url, id) = (url.to_owned(), project.id);
     SettingItem::new(
         project.path.clone(),
-        SettingField::render(move |_, _, cx| unsubscribe_button(url.clone(), id, cx)),
+        SettingField::render(move |_, window, cx| {
+            folder_field::folder_control(&url, id, window, cx)
+        }),
     )
+    .description(
+        "The local folder of its repository: its merge requests' agent tabs open there, next \
+         to its open tabs. Empty: the selected tab's folder.",
+    )
+    // Under the title: the field and the folder's line need the width.
+    .layout(Axis::Vertical)
     .keywords(PROJECT_KEYWORDS)
 }
 
@@ -390,7 +402,7 @@ fn connection_control(cx: &mut App) -> AnyElement {
         .flex()
         .items_center()
         .gap_2()
-        .child(result_text(line, cx))
+        .child(result_text("gitlab-connection-result".into(), line, cx))
         .child(
             div()
                 .flex_none()
@@ -401,7 +413,7 @@ fn connection_control(cx: &mut App) -> AnyElement {
 }
 
 /// An icon and the text (never color alone), cut to fit with the whole text in a tooltip.
-fn result_text(line: ResultLine, cx: &App) -> AnyElement {
+fn result_text(id: SharedString, line: ResultLine, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (icon, color) = match line.tone {
         Tone::Fine => (IconName::CircleCheck, theme.success),
@@ -410,8 +422,8 @@ fn result_text(line: ResultLine, cx: &App) -> AnyElement {
         Tone::Problem => (IconName::TriangleAlert, theme.warning),
     };
     let text = div()
-        .id("gitlab-connection-result")
-        .debug_selector(|| "gitlab-connection-result".into())
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .min_w_0()
         .flex_shrink(1.)
         .flex()
@@ -770,6 +782,7 @@ mod tests {
                 let project = Project {
                     id: 1,
                     path: "group/app".to_owned(),
+                    folder: None,
                 };
                 settings.gitlab_subscriptions.subscribe(URL, project);
             });

@@ -92,6 +92,7 @@ fn project(id: u64) -> Project {
     Project {
         id,
         path: format!("group/p{id}"),
+        folder: None,
     }
 }
 

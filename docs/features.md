@@ -178,6 +178,11 @@ directly to model APIs.
   action) and the agent to run it (Claude Code or Copilot CLI); "Run <prompt>" in the row's menu
   and A open a new agent tab below the selected one with the prompt as its launch argument,
   used once.
+- Run a merge request's agent in its project's folder: a local folder per subscribed project
+  (Settings → Merge Requests, empty: the selected tab's folder), checked off the UI thread, and
+  suggested from the open tabs' repositories whose `origin` is the project. The tab opens next
+  to that repository's tabs (in the group of its first one) unless the selected tab is in it;
+  a folder that is gone opens nothing and says so.
 - Show the alerts and reminders as in-app notifications and as a count on the page's sidebar
   row; checking GitLab runs off the UI thread, every few minutes, and never while the page is
   switched off or no project is subscribed.

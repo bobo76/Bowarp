@@ -237,6 +237,15 @@ pub fn changed_files(dir: &Path) -> Option<WorkingChanges> {
     Some(WorkingChanges { top, files })
 }
 
+/// The URL of the `origin` remote of the repository containing `dir`, as configured; `None`
+/// without one, or when git fails. Runs `git`: call it off the UI thread.
+pub fn origin_url(dir: &Path) -> Option<String> {
+    let deadline = Instant::now() + GIT_TIMEOUT;
+    let url = run_git(dir, &["config", "--get", "remote.origin.url"], deadline)?;
+    let url = url.trim();
+    (!url.is_empty()).then(|| url.to_owned())
+}
+
 /// The top folder of the repository containing `dir`, with the platform's separators.
 fn repo_top(dir: &Path, deadline: Instant) -> Option<PathBuf> {
     let top = run_git(dir, &["rev-parse", "--show-toplevel"], deadline)?;
