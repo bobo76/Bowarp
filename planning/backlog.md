@@ -13,13 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Mark merge requests with something new** with a green dot on the row, like an agent tab
-  that is Ready for review: a merge request the user hasn't seen yet, or one with a comment
-  (or reply) by someone else since the user last looked. Cleared when the user opens it
-  (click or Enter) or uses "Mark as read" in its right-click menu. Uses the same "seen" state
-  in `merge_requests.json` as the alerts; the decision of what is new is a pure
-  `workspace-model` function, unit-tested. The group header (above) shows a dot when one of
-  its rows has one.
 - **Remind about stuck merge requests.** The rules in `workspace-model`, pure and
   unit-tested: from a merge request's author, draft flag, discussions (resolvable, resolved,
   note authors and times), last push and the user, who is reminded and why: nobody reviewed

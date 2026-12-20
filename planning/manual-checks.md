@@ -38,6 +38,15 @@ not what was already tested. Remove an entry once checked; a failed check become
   once; at zero both chips go. In-app notifications off: the count still shows; the window
   title has no "(N)" for it. Light, Sepia and Dark themes: the chip reads on the button.
 
+- Merge request dots (Windows and Linux against a real GitLab with a second account; tests used
+  canned answers and gpui draw checks, nothing drove the page): the other account opens a merge
+  request: after one check its row has a green dot left of its title, centered in the padding
+  and on the title line, the title not shifted, and its project header a dot after its count
+  (section headers none); the dot reads selected, hovered and unselected, in Light, Sepia and
+  Dark. Right-click: Open in browser, Copy link, Mark as read; Mark as read clears both dots and
+  the count without opening the browser, and the menu then lacks it. A comment by the other
+  account on one of yours brings its dot back; clicking the row or Enter clears it.
+
 - Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
   with projects subscribed, the page shows "Loading merge requests…", then Mine and To review
   with their counts, your Drafts with a Draft chip and others' Drafts counted; rows read the

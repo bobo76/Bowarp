@@ -771,12 +771,14 @@ first state of each section and "To re-check" are highlighted. Each section list
 project whose merge request waits on you most (ties by path), and in each project what waits on
 you first, then the longest waiting (least recently updated). A click or Enter opens it in the
 browser and marks it read for the alerts; right-click offers Open in browser (the same) and Copy
-link. Up/Down, Home/End and PageUp/PageDown
-move through both sections. The header shows "Updated HH:MM" (the last good refresh),
-**Refresh** (also R) and **Projects** (also P, the same picker). A failed refresh keeps the last
-lists under a banner naming the error, with Retry; a project that fails alone (deleted, no
-access) is named there while the others list. A rejected token stops checking until the URL or
-token changes or you refresh.
+link. A merge request with something new (see the count below) has a green dot at the left of its
+title, like a tab Ready for review, and its project header one after its count; opening it or **Mark
+as read** (right-click, shown only then; it doesn't open the browser) clears it. Up/Down, Home/End
+and PageUp/PageDown move through both sections; **M** marks the selected one read. The header
+shows "Updated HH:MM" (the last good refresh), **Refresh** (also R) and **Projects** (also P, the same picker). A failed refresh keeps
+the last lists under a banner naming the error, with Retry; a project that fails alone (deleted, no
+access) is named there while the others list. A rejected token stops checking until the URL or token
+changes or you refresh.
 
 The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
 thread, from the app's start, whether the page shows or not; never while the switch is off, no
@@ -808,9 +810,9 @@ requests have something new, as a green check and a number (the button's tooltip
 words): someone else's merge request you haven't opened since it appeared, or one with a comment
 or reply by someone else since you last opened it, yours and others' alike. It counts each merge
 request once, whatever the number of comments, and isn't hidden by In-app notifications nor
-added to the window title. Opening a merge request (click, Enter or Open in browser) or writing
-a comment on it takes it out of the count; just showing the page doesn't. Nothing counts at a
-project's first sight, and no chip shows at zero.
+added to the window title. Opening a merge request (click, Enter or Open in browser), Mark as
+read or writing a comment on it takes it out of the count; just showing the page doesn't.
+Nothing counts at a project's first sight, and no chip shows at zero.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a

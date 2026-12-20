@@ -284,6 +284,113 @@ fn a_click_marks_the_merge_request_read_until_its_last_update(cx: &mut TestAppCo
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The page with merge_requests.json in a temp dir: MR !1 seen at the first poll, then !2 by
+/// someone else listed at a refresh, so !2 (To review's second row) has something new.
+fn open_with_new(cx: &mut TestAppContext, name: &str) -> (Harness, std::path::PathBuf) {
+    use workspace_model::gitlab::seen::SeenFile;
+
+    let dir = std::env::temp_dir().join(format!("agentws-page-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("merge_requests.json");
+    cx.update(|cx| merge_request_poller::use_seen_file(SeenFile::new(path), cx));
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2)]);
+    let mut h = open(cx, server.clone());
+    lists(&server, &[merge_request(1, 2), merge_request(2, 2)]);
+    h.press("r");
+    (h, dir)
+}
+
+fn new_count(h: &mut Harness) -> usize {
+    h.cx.update(|_, cx| merge_request_poller::new_count(cx))
+}
+
+#[gpui::test]
+fn a_new_merge_request_shows_a_dot_on_its_row_and_its_header(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_new(cx, "new-dot");
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    assert_eq!(view.new_keys.iter().copied().collect::<Vec<_>>(), [(3, 2)]);
+    assert_eq!(new_count(&mut h), 1);
+    if cfg!(debug_assertions) {
+        // To review: p3's header above !1 (row 0), then !2 (row 1).
+        assert!(h.drawn("merge-request-new-1") && !h.drawn("merge-request-new-0"));
+        assert!(h.drawn("merge-request-group-new-0"));
+    }
+    h.press("down");
+    h.press("enter");
+    assert_eq!(new_count(&mut h), 1, "opening !1 leaves !2 new");
+    h.press("down");
+    h.press("enter");
+    assert_eq!(new_count(&mut h), 0);
+    if cfg!(debug_assertions) {
+        assert!(!h.drawn("merge-request-new-1") && !h.drawn("merge-request-group-new-0"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn mark_as_read_clears_the_dot_and_the_count_without_opening(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_new(cx, "mark-read");
+    assert_eq!(new_count(&mut h), 1);
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = h.cx.debug_bounds("merge-request-1").unwrap().center();
+    h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    // Open in browser, Copy link, Mark as read.
+    h.cx.simulate_keystrokes("down down down enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(new_count(&mut h), 0);
+    let page = h.page.clone();
+    let focused =
+        h.cx.update(|window, cx| page.read(cx).focus_handle().is_focused(window));
+    assert!(focused, "the keyboard goes back to the list");
+    assert!(!h.drawn("merge-request-new-1") && !h.drawn("merge-request-group-new-0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn m_marks_the_selected_new_merge_request_read_without_opening(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_new(cx, "m-key");
+    h.press("m");
+    assert_eq!(new_count(&mut h), 1, "nothing selected");
+    h.press("down");
+    h.press("m");
+    assert_eq!(new_count(&mut h), 1, "!1 is not new");
+    h.press("down");
+    h.press("m");
+    h.cx.run_until_parked();
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(new_count(&mut h), 0);
+    assert_eq!(h.selected(), Some((3, 2)), "the selection stays");
+    if cfg!(debug_assertions) {
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(!h.drawn("merge-request-new-1") && !h.drawn("merge-request-group-new-0"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn a_row_without_something_new_has_no_mark_as_read(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_new(cx, "no-mark-read");
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = h.cx.debug_bounds("merge-request-0").unwrap().center();
+    h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    // Up from no selection picks the last item: Copy link, there being no Mark as read.
+    h.cx.simulate_keystrokes("up enter");
+    h.cx.run_until_parked();
+    let copied =
+        h.cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied, Some(format!("{URL}/g/a/-/merge_requests/1")));
+    assert_eq!(new_count(&mut h), 1, "!2 stays new");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[gpui::test]
 fn a_failed_first_poll_says_so_with_retry(cx: &mut TestAppContext) {
     let mut h = open(cx, Server::default());

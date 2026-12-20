@@ -6,14 +6,16 @@
 //! those restarts it at once, dropping a poll under way. After each good poll the alerts are
 //! checked against `merge_requests.json` off the UI thread (`workspace_model::gitlab::seen`)
 //! and handed to the workspace's observer ([`alerts`]), which shows them as toasts; the state
-//! the file was left in gives how many listed merge requests have something new
-//! ([`new_count`]), counted again after each poll and each merge request opened.
+//! the file was left in gives which listed merge requests have something new (the rows' dots,
+//! [`PollView::new_keys`]) and how many ([`new_count`]), found again after each poll and each
+//! merge request opened or marked read.
 //! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions and diff versions of the merge requests whose `updated_at` changed since they
 //! were read (their review states), a few at a time; a failed read keeps that state.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -71,8 +73,8 @@ pub struct MergeRequestPoller {
     alert_polls: u64,
     /// The newest state `merge_requests.json` was left in by this instance's changes.
     seen_state: Option<Snapshot>,
-    /// How many listed merge requests have something new, by [`Self::seen_state`].
-    new_count: usize,
+    /// The listed merge requests with something new, by [`Self::seen_state`].
+    new_keys: Arc<BTreeSet<Key>>,
 }
 
 impl Global for MergeRequestPoller {}
@@ -86,6 +88,8 @@ pub struct PollView {
     pub banner: Vec<String>,
     pub updated: Option<SharedString>,
     pub refreshing: bool,
+    /// The listed merge requests with something new: their rows show a dot.
+    pub new_keys: Arc<BTreeSet<Key>>,
 }
 
 /// What the page shows of the poller now.
@@ -100,6 +104,7 @@ pub fn view(cx: &App) -> PollView {
         banner: poller.board.banner(updated.as_deref()),
         updated,
         refreshing: poller.refreshing,
+        new_keys: poller.new_keys.clone(),
     }
 }
 
@@ -126,7 +131,8 @@ pub fn inject_alerts(alerts: Vec<Alert>, cx: &mut App) {
 /// A count of merge requests with something new as a poll would leave it (tests of the chips).
 #[cfg(test)]
 pub fn inject_new_count(count: usize, cx: &mut App) {
-    poller_mut(cx).new_count = count;
+    let count = u64::try_from(count).expect("a test's count");
+    poller_mut(cx).new_keys = Arc::new((0..count).map(|iid| (0, iid)).collect());
 }
 
 /// The last poll's alerts that raised any, with how many polls did: a new count means new
@@ -141,11 +147,11 @@ pub fn alerts(cx: &App) -> (u64, Arc<[Alert]>) {
 /// button's count).
 pub fn new_count(cx: &App) -> usize {
     cx.try_global::<MergeRequestPoller>()
-        .map_or(0, |poller| poller.new_count)
+        .map_or(0, |poller| poller.new_keys.len())
 }
 
-/// The user opened merge request `key`, last updated at `updated` (GitLab's time): it is
-/// read until then, in `merge_requests.json` (off the UI thread); the count follows.
+/// The user opened merge request `key` or marked it read, last updated at `updated` (GitLab's
+/// time): it is read until then, in `merge_requests.json` (off the UI thread); the count follows.
 pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
     let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
         return;
@@ -272,7 +278,7 @@ fn stop(cx: &mut App) {
     poller.task = None;
     poller.refreshing = false;
     poller.forget_other_url(url);
-    poller.count_new();
+    poller.find_new();
 }
 
 impl MergeRequestPoller {
@@ -292,25 +298,29 @@ impl MergeRequestPoller {
             .is_none_or(|kept| snapshot.version > kept.version)
     }
 
-    /// Keep `snapshot` when it is newer, and count again.
+    /// Keep `snapshot` when it is newer, and find what is new again.
     fn take_seen(&mut self, snapshot: Option<Snapshot>) {
         if let Some(snapshot) = snapshot.filter(|snapshot| self.is_newer(snapshot)) {
             self.seen_state = Some(snapshot);
         }
-        self.count_new();
+        self.find_new();
     }
 
-    fn count_new(&mut self) {
-        self.new_count = match &self.seen_state {
-            Some(snapshot) => self.count_in(&snapshot.state),
-            None => 0,
+    /// Find the listed merge requests with something new (the kept set when unchanged).
+    fn find_new(&mut self) {
+        let new = match &self.seen_state {
+            Some(snapshot) => self.new_in(&snapshot.state),
+            None => BTreeSet::new(),
         };
+        if *self.new_keys != new {
+            self.new_keys = Arc::new(new);
+        }
     }
 
-    /// How many listed merge requests have something new by `state`.
-    fn count_in(&self, state: &SeenState) -> usize {
+    /// The listed merge requests with something new by `state`.
+    fn new_in(&self, state: &SeenState) -> BTreeSet<Key> {
         let notes = |key| self.board.note_times(key);
-        state.new_count(&self.board_url, self.sections.requests(), notes)
+        state.new_keys(&self.board_url, self.sections.requests(), notes)
     }
 
     /// Another URL's lists go.
@@ -352,7 +362,7 @@ fn restart((target, interval): (Target, Duration), cx: &mut App) {
     let ids: Vec<u64> = target.projects.iter().map(|project| project.id).collect();
     poller.board.retain_projects(&ids);
     poller.sections = Arc::new(poller.board.sections());
-    poller.count_new();
+    poller.find_new();
     poller.refreshing = !poller.board.listed();
     poller.polling = Some((target, interval));
     poller.task = Some(task);
