@@ -440,3 +440,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   reads it. Others' Drafts are never read (they are hidden). Your own merge requests are read at
   every check (2+ requests each, as resolving a thread may not change their update time), others'
   only once updated.
+- A merge request's agent prompt (Run <prompt>, A) checks only this machine for the agent: from
+  a remote tab the item is disabled when the agent isn't installed here, although the tab would
+  open on the host, and the Windows `.cmd` check doesn't apply to the host. A one-word Claude
+  Code prompt equal to one of its commands (`update`, `mcp`…) runs that command. Invisible
+  Unicode in a GitLab value (direction overrides, zero-width spaces) isn't refused, so the menu
+  label may read differently from what the agent gets.

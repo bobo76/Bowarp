@@ -60,6 +60,9 @@ pub const DEFINITION: AgentDefinition = AgentDefinition {
         ],
         shell_after_normal_exit: true,
         resume_flag: Some("--resume"),
+        // `claude [options] [prompt]`: after a variadic flag (--allowedTools) the prompt would
+        // be one of its values, so the app puts it before the user's arguments.
+        prompt_flag: None,
     },
     hooks: HookProtocol {
         artifact: HookArtifactPlan {

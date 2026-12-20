@@ -24,6 +24,7 @@ fn request(author_id: u64, draft: bool, updated_at: &str) -> MergeRequest {
         iid: KEY.1,
         title: "Fix the login".to_owned(),
         web_url: format!("{URL}/group/app/-/merge_requests/7"),
+        source_branch: String::new(),
         author_id,
         author: "Someone".to_owned(),
         draft,

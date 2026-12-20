@@ -28,6 +28,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool) -> MergeReque
         iid,
         title: format!("MR {iid}"),
         web_url: String::new(),
+        source_branch: String::new(),
         author_id,
         author: format!("User {author_id}"),
         draft,

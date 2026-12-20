@@ -15,10 +15,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::AgentId;
+use crate::agents::CLAUDE;
 use crate::clipboard_guard::ClipboardPolicy;
 use crate::diff_colors::DiffColors;
 use crate::file_tree::WslStart;
 use crate::git::DiffHighlight;
+use crate::gitlab::agent_prompt::PromptSlot;
 use crate::gitlab::merge_requests::CheckInterval;
 use crate::gitlab::projects::Subscriptions;
 use crate::gitlab::reminders::{ReminderDelays, ReminderHours};
@@ -181,6 +183,22 @@ pub struct Settings {
     /// "Remind again every": hours between reminders while the reason holds (1-168, 24).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_remind_again_hours: ReminderHours,
+    /// The agent the merge request prompts run with, by its CLI selector (`claude`,
+    /// `copilot`); empty or unknown: Claude Code ([`Settings::prompt_agent`]).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_agent: String,
+    /// The prompt for Mine's "N threads to address" ([`PromptSlot`]); empty: no action.
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_mine_threads: String,
+    /// The prompt for To review's "Waiting for review".
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_review_waiting: String,
+    /// The prompt for To review's "To re-check".
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_review_recheck: String,
+    /// The prompt for To review's "Reviewed by others".
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_review_others: String,
     /// Fields this version doesn't know, written back as they were.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -381,6 +399,32 @@ impl Settings {
             after: self.gitlab_remind_after_hours,
             again: self.gitlab_remind_again_hours,
         })
+    }
+
+    /// The agent the merge request prompts run with: Claude Code unless another is set.
+    pub fn prompt_agent(&self) -> AgentId {
+        AgentId::from_cli_selector(self.gitlab_prompt_agent.trim()).unwrap_or(CLAUDE)
+    }
+
+    /// The prompt set for `slot`, trimmed; none when empty (no action).
+    pub fn agent_prompt(&self, slot: PromptSlot) -> Option<&str> {
+        let prompt = match slot {
+            PromptSlot::MineThreads => &self.gitlab_prompt_mine_threads,
+            PromptSlot::ReviewWaiting => &self.gitlab_prompt_review_waiting,
+            PromptSlot::ReviewRecheck => &self.gitlab_prompt_review_recheck,
+            PromptSlot::ReviewOthers => &self.gitlab_prompt_review_others,
+        };
+        Some(prompt.trim()).filter(|prompt| !prompt.is_empty())
+    }
+
+    pub fn set_agent_prompt(&mut self, slot: PromptSlot, value: String) {
+        let prompt = match slot {
+            PromptSlot::MineThreads => &mut self.gitlab_prompt_mine_threads,
+            PromptSlot::ReviewWaiting => &mut self.gitlab_prompt_review_waiting,
+            PromptSlot::ReviewRecheck => &mut self.gitlab_prompt_review_recheck,
+            PromptSlot::ReviewOthers => &mut self.gitlab_prompt_review_others,
+        };
+        *prompt = value;
     }
 
     pub fn from_json(text: &str) -> serde_json::Result<Self> {

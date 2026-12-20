@@ -1349,13 +1349,26 @@ pub fn text_row(
     placeholder: impl Into<SharedString>,
     field: SettingsField<String>,
 ) -> SettingItem {
+    gated_text_row(title, description, placeholder, field, |_| true)
+}
+
+/// A [`text_row`] drawn disabled, its value kept, while `enabled` is false (its page's switch
+/// is off).
+pub fn gated_text_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    placeholder: impl Into<SharedString>,
+    field: SettingsField<String>,
+    enabled: fn(&App) -> bool,
+) -> SettingItem {
     let placeholder = placeholder.into();
     bound_row(
         title,
         description,
         field,
         Rc::new(move |value, binding, window, cx| {
-            text_field(value, binding, placeholder.clone(), window, cx)
+            let field = text_field(value, binding, placeholder.clone(), window, cx);
+            field.disabled(!enabled(cx)).into_any_element()
         }),
     )
 }
@@ -1373,7 +1386,7 @@ fn text_field(
     placeholder: SharedString,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> Input {
     let state = window.use_keyed_state(binding.state_key("input"), cx, |window, cx| {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1414,7 +1427,7 @@ fn text_field(
         state.update(cx, |state, _| state.committed = value.clone());
         input.update(cx, |input, cx| input.set_value(value, window, cx));
     }
-    Input::new(&input).small().w_64().into_any_element()
+    Input::new(&input).small().w_64()
 }
 
 /// A color row for a hex `String` field of `Settings` (see [`bound_row`]), empty for the

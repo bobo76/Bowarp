@@ -48,6 +48,8 @@ pub struct MergeRequest {
     pub iid: u64,
     pub title: String,
     pub web_url: String,
+    /// The branch it merges from (empty when GitLab didn't send it).
+    pub source_branch: String,
     pub author_id: u64,
     pub author: String,
     pub draft: bool,
@@ -69,6 +71,8 @@ struct MergeRequestJson {
     iid: u64,
     title: String,
     web_url: String,
+    #[serde(default)]
+    source_branch: String,
     author: AuthorJson,
     #[serde(default)]
     draft: bool,
@@ -93,6 +97,7 @@ impl MergeRequestJson {
             iid: self.iid,
             title: self.title,
             web_url: self.web_url,
+            source_branch: self.source_branch,
             author_id: self.author.id,
             author: self.author.name,
             draft: self.draft || self.work_in_progress,

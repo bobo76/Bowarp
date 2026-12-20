@@ -2,6 +2,7 @@ use gpui_kit::Focusable;
 use gpui_kit::component::WindowExt;
 use workspace_model::FeatureSwitch;
 use workspace_model::gitlab::TokenState;
+use workspace_model::gitlab::agent_prompt::AgentRun;
 use workspace_model::gitlab::projects::Project;
 
 use workspace_model::gitlab::seen::{Alert, AlertKind};
@@ -10,7 +11,8 @@ use super::super::ToggleMergeRequestsPage;
 use super::super::tests::PanesHarness;
 use crate::settings_page::SettingsStart;
 use crate::shortcuts::{self, MERGE_REQUESTS_PAGE_KEYS};
-use crate::{gitlab_token, merge_request_poller, settings_file};
+use crate::terminal_view::test_sessions::{DetachedSessions, LastDetachedLaunch};
+use crate::{gitlab_token, merge_request_poller, settings_file, tabs_file};
 
 const URL: &str = "https://gitlab.example.com";
 
@@ -590,4 +592,96 @@ fn closing_a_merge_requests_toast_leaves_the_others(cx: &mut gpui_kit::TestAppCo
     h.cx.update(|window, cx| super::close_merge_request_toast((3, 9), window, cx));
     h.cx.run_until_parked();
     assert_eq!(toasts(&mut h), 1, "no toast for !9: nothing happens");
+}
+
+fn claude_at(program: &str) -> crate::launcher::Launcher {
+    use workspace_model::LauncherIcon;
+    use workspace_model::agents::CLAUDE;
+
+    crate::launcher::Launcher {
+        id: "claude".to_owned(),
+        label: "Claude Code".to_owned(),
+        kind: term_core::SessionKind::Agent(CLAUDE),
+        program: Some(program.into()),
+        args: Vec::new(),
+        icon: LauncherIcon::Agent(CLAUDE),
+    }
+}
+
+fn review_run() -> AgentRun {
+    AgentRun {
+        agent: workspace_model::agents::CLAUDE,
+        prompt: "/gitlab-mr-review !7".to_owned(),
+    }
+}
+
+fn last_launch(h: &mut PanesHarness) -> term_core::LaunchSpec {
+    h.cx.update(|_, cx| cx.global::<LastDetachedLaunch>().0.clone())
+}
+
+#[gpui::test]
+fn a_run_opens_the_agent_below_with_the_prompt_for_its_first_start_only(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-agent", launchers, cx);
+    h.cx.update(|_, cx| {
+        cx.set_global(DetachedSessions);
+        settings_file::update(cx, |settings| {
+            settings.claude_args = "--allowedTools Bash".to_owned();
+        });
+    });
+    open(&mut h);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(&review_run(), window, cx)));
+    h.cx.run_until_parked();
+    let launch = last_launch(&mut h);
+    assert_eq!(launch.program.as_deref(), Some("/opt/claude"));
+    assert_eq!(
+        launch.args,
+        ["/gitlab-mr-review !7", "--allowedTools", "Bash"],
+        "the prompt before the user's arguments"
+    );
+    assert_pages(&mut h, (false, false, false, true), (true, false, false));
+    let (active, saved, focused) = h.cx.update(|window, cx| {
+        let workspace = workspace.read(cx);
+        let tab = &workspace.tabs[1];
+        let focused = tab.view.focus_handle(cx).is_focused(window);
+        (workspace.active, tab.spec.clone(), focused)
+    });
+    assert_eq!(active, 1, "the new tab, selected");
+    assert!(focused, "the keyboard on its terminal");
+    assert_eq!(
+        saved.args,
+        ["--allowedTools", "Bash"],
+        "kept without the prompt"
+    );
+    let saved_tab = tabs_file::saved_tab(&saved, None, Default::default());
+    assert_eq!(
+        saved_tab.args,
+        ["--allowedTools", "Bash"],
+        "nor in tabs.json"
+    );
+
+    // Duplicate starts the saved launch: no prompt.
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.duplicate_tab(1, window, cx)));
+    h.cx.run_until_parked();
+    assert_eq!(last_launch(&mut h).args, ["--allowedTools", "Bash"]);
+}
+
+#[gpui::test]
+fn a_run_with_the_agent_not_found_warns_and_opens_nothing(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("mr-run-missing", cx);
+    open(&mut h);
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(&review_run(), window, cx)));
+    h.cx.run_until_parked();
+    let (tabs, toasts) = h.cx.update(|window, cx| {
+        (
+            workspace.read(cx).tabs.len(),
+            window.notifications(cx).len(),
+        )
+    });
+    assert_eq!((tabs, toasts), (1, 1));
+    assert!(page_focused(&mut h), "the page stays");
 }

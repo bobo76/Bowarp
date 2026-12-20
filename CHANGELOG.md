@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: start an agent on a merge request whose next move is yours. Settings → Merge
+  Requests → Agent prompts holds a prompt per state, with {iid}, {url}, {project} and {branch}
+  filled in, and the agent to run it (Claude Code or Copilot CLI); "Run …" in the row's
+  right-click menu or A opens it in a new tab. The prompt is not kept with the tab.
+
 - Merge Requests page: each merge request says who approved it ("Approved by you", "Approved by
   2", "Approved by you and 2"), with their names on hover.
 

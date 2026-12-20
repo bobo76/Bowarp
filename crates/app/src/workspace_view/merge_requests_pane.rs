@@ -4,6 +4,8 @@
 //! something new or a reminder not seen on the row and the title-bar button
 //! (docs/ux-decisions.md "Merge Requests page").
 
+use std::fmt::Display;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
 use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
@@ -11,12 +13,15 @@ use gpui_kit::{
     AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, IntoElement,
     ParentElement, SharedString, Subscription, Window, prelude::FluentBuilder,
 };
-use workspace_model::ToastKind;
+use term_core::{LaunchSpec, SessionKind};
+use workspace_model::gitlab::agent_prompt::{AgentRun, RunProblem};
 use workspace_model::gitlab::review_state::Key;
 use workspace_model::gitlab::seen::{self, Alert};
+use workspace_model::{AgentId, ToastKind};
 
 use super::{ToggleMergeRequestsPage, WorkspaceView};
 use crate::assets::PULL_REQUEST_ICON;
+use crate::launcher;
 use crate::merge_request_poller::{self, MergeRequestPoller};
 use crate::merge_requests_page::{MergeRequestsPage, MergeRequestsPageEvent};
 use crate::settings_file::{self, AppSettings};
@@ -162,10 +167,16 @@ impl WorkspaceView {
             return page.clone();
         }
         let page = cx.new(MergeRequestsPage::new);
-        let events = cx.subscribe_in(&page, window, |workspace, _, event, window, cx| {
-            let MergeRequestsPageEvent::OpenSettings = event;
-            workspace.open_settings_at(SettingsStart::MergeRequests, window, cx);
-        });
+        let events = cx.subscribe_in(
+            &page,
+            window,
+            |workspace, _, event, window, cx| match event {
+                MergeRequestsPageEvent::OpenSettings => {
+                    workspace.open_settings_at(SettingsStart::MergeRequests, window, cx);
+                }
+                MergeRequestsPageEvent::RunAgent(run) => workspace.run_agent(run, window, cx),
+            },
+        );
         self.merge_requests._page_events = Some(events);
         self.merge_requests.page = Some(page.clone());
         page
@@ -352,6 +363,59 @@ impl WorkspaceView {
         );
         Some(row.into_any_element())
     }
+}
+
+impl WorkspaceView {
+    /// Open a new tab running `run`'s agent on its prompt like a `+` menu agent (below the
+    /// selected tab, in its folder, on its host when remote) and select it, the page hiding
+    /// behind its row. The prompt is the first start's argument only (`open_tab_once`).
+    pub(super) fn run_agent(
+        &mut self,
+        run: &AgentRun,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spec = match self.agent_spec(run.agent, cx) {
+            Ok(spec) => spec,
+            Err(toast) => return window.push_notification(*toast, cx),
+        };
+        let first_start_args = run.agent.prompt_args(&run.prompt);
+        let place = self.below_selected();
+        self.open_tab_once_or_notify(spec, first_start_args, place, window, cx);
+    }
+
+    /// `agent`'s launch as the `+` menu makes it, or the toast saying why there is none.
+    fn agent_spec(&self, agent: AgentId, cx: &App) -> Result<LaunchSpec, Box<Notification>> {
+        let Some((host, folder)) = self.remote_origin(cx) else {
+            return self.local_agent_spec(agent, cx);
+        };
+        let kind = SessionKind::Agent(agent);
+        launcher::remote_spec(kind, &host, folder.as_deref(), settings_file::settings(cx))
+            .map_err(|error| arguments_toast(agent, error))
+    }
+
+    /// `agent`'s launch on this machine, or the toast saying why there is none.
+    fn local_agent_spec(&self, agent: AgentId, cx: &App) -> Result<LaunchSpec, Box<Notification>> {
+        let settings = settings_file::settings(cx);
+        let kind = SessionKind::Agent(agent);
+        let launcher = self.launchers.iter().find(|launcher| launcher.kind == kind);
+        let folder = self.new_tab_folder(cx);
+        match launcher.map(|launcher| launcher.configured_spec(folder, settings)) {
+            Some(Ok(Some(spec))) => Ok(spec),
+            Some(Err(error)) => Err(arguments_toast(agent, error)),
+            _ => Err(Box::new(Notification::warning(
+                RunProblem::NotFound(agent).text(),
+            ))),
+        }
+    }
+}
+
+/// The toast for `agent`'s configured arguments that can't be used.
+fn arguments_toast(agent: AgentId, error: impl Display) -> Box<Notification> {
+    Box::new(Notification::error(format!(
+        "{} arguments: {error}",
+        agent.label()
+    )))
 }
 
 /// One toast per merge request: a newer alert replaces the older.

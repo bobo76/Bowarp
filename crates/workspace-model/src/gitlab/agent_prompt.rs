@@ -1,0 +1,280 @@
+//! Starting an agent on a merge request (docs/ux-decisions.md "Merge Requests page", the
+//! Agent prompts entries): the user's prompt for its review state (`PromptSlot`, set in
+//! Settings → Merge Requests) with `{iid}`, `{url}`, `{project}` and `{branch}` filled in,
+//! and the agent to run it. The prompt goes to the agent as a launch argument
+//! ([`crate::AgentId::prompt_args`]), never through a shell, so the values GitLab sends are
+//! only checked for what would still break it: control characters, a leading `-` (an option)
+//! and, for an agent started through a Windows `.cmd`/`.bat` script, cmd.exe's characters.
+
+use std::path::Path;
+
+use super::merge_requests::MergeRequest;
+use super::review_state::ReviewState;
+use crate::AgentId;
+
+#[cfg(test)]
+mod tests;
+
+/// The longest prompt a menu item shows whole; a longer one is cut with an ellipsis.
+const MENU_PROMPT_CHARS: usize = 60;
+/// What cmd.exe interprets in a `.cmd`/`.bat` script's arguments (`%*`), quoted or not.
+const CMD_CHARACTERS: &str = "\"%&<>^|";
+/// Extensions of the scripts Windows starts through cmd.exe.
+const CMD_SCRIPTS: [&str; 2] = ["cmd", "bat"];
+
+/// A review state that can have a prompt, by section: the states where the next move is the
+/// user's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptSlot {
+    /// Mine: N threads to address.
+    MineThreads,
+    /// To review: Waiting for review.
+    ReviewWaiting,
+    /// To review: To re-check.
+    ReviewRecheck,
+    /// To review: Reviewed by others.
+    ReviewOthers,
+}
+
+impl PromptSlot {
+    pub const ALL: [Self; 4] = [
+        Self::MineThreads,
+        Self::ReviewWaiting,
+        Self::ReviewRecheck,
+        Self::ReviewOthers,
+    ];
+
+    /// The slot of a merge request in `state`, in Mine (`mine`) or To review; none for the
+    /// states that wait on others and for an unknown one.
+    pub fn of(mine: bool, state: ReviewState) -> Option<Self> {
+        match (mine, state) {
+            (true, ReviewState::ThreadsToAddress(_)) => Some(Self::MineThreads),
+            (false, ReviewState::WaitingForReview) => Some(Self::ReviewWaiting),
+            (false, ReviewState::ToRecheck) => Some(Self::ReviewRecheck),
+            (false, ReviewState::ReviewedByOthers) => Some(Self::ReviewOthers),
+            _ => None,
+        }
+    }
+
+    /// The settings row's title: the state's chip text (without Mine's count).
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::MineThreads => "Threads to address",
+            Self::ReviewWaiting => "Waiting for review",
+            Self::ReviewRecheck => "To re-check",
+            Self::ReviewOthers => "Reviewed by others",
+        }
+    }
+
+    /// The settings row's description: which merge requests the prompt runs on.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::MineThreads => "Mine: your merge requests with threads to address.",
+            Self::ReviewWaiting => "To review: merge requests nobody reviewed yet.",
+            Self::ReviewRecheck => {
+                "To review: merge requests whose author moved since your review."
+            }
+            Self::ReviewOthers => "To review: merge requests others reviewed, you didn't.",
+        }
+    }
+
+    /// The settings row's placeholder: an example using the variables.
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::MineThreads => "Address the open threads of {url}",
+            Self::ReviewWaiting | Self::ReviewOthers => "/gitlab-mr-review !{iid}",
+            Self::ReviewRecheck => "Re-check !{iid} on {branch}",
+        }
+    }
+}
+
+/// Why a filled-in prompt isn't run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A value (`{branch}`…) or the prompt itself holds a control character.
+    ControlCharacter(&'static str),
+    /// It starts with `-`: the agent would read it as an option.
+    Option,
+    /// It is empty once filled in (or only whitespace).
+    Empty,
+    /// The agent starts through a cmd.exe script and the prompt holds these characters.
+    CmdCharacters(String),
+}
+
+impl Refusal {
+    /// The error toast's words.
+    pub fn text(&self) -> String {
+        match self {
+            Self::ControlCharacter(name) => {
+                format!("Not run: {name} holds a control character.")
+            }
+            Self::Option => "Not run: the prompt starts with -, an option to the agent.".to_owned(),
+            Self::Empty => "Not run: the prompt is empty for this merge request.".to_owned(),
+            Self::CmdCharacters(found) => format!(
+                "Not run: the agent starts through a Windows .cmd script, and cmd.exe would \
+                 interpret {found} in the prompt."
+            ),
+        }
+    }
+}
+
+/// `template` (a prompt as set) with the merge request's values in place of its variables;
+/// a variable not known stays as written. Refused when a value or the prompt holds a control
+/// character, when it starts with `-` or when it is empty once filled in.
+pub fn fill(template: &str, request: &MergeRequest) -> Result<String, Refusal> {
+    let values = variables(request);
+    if let Some((name, _)) = values.iter().find(|(_, value)| has_control(value)) {
+        return Err(Refusal::ControlCharacter(name));
+    }
+    if has_control(template) {
+        return Err(Refusal::ControlCharacter("the prompt"));
+    }
+    let prompt = substitute(template.trim(), &values).trim().to_owned();
+    if prompt.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    if prompt.starts_with('-') {
+        return Err(Refusal::Option);
+    }
+    Ok(prompt)
+}
+
+/// The variables and their values for `request`.
+fn variables(request: &MergeRequest) -> [(&'static str, String); 4] {
+    [
+        ("{iid}", request.iid.to_string()),
+        ("{url}", request.web_url.clone()),
+        ("{project}", request.project_path.clone()),
+        ("{branch}", request.source_branch.clone()),
+    ]
+}
+
+fn has_control(text: &str) -> bool {
+    text.chars().any(char::is_control)
+}
+
+/// `template` with each variable replaced in one pass: a value holding a variable's name
+/// stays as it is.
+fn substitute(template: &str, values: &[(&'static str, String)]) -> String {
+    let mut filled = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        filled.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let known = values.iter().find(|(name, _)| tail.starts_with(name));
+        let (text, skip) = known.map_or(("{", 1), |(name, value)| (value.as_str(), name.len()));
+        filled.push_str(text);
+        rest = &tail[skip..];
+    }
+    filled.push_str(rest);
+    filled
+}
+
+/// The cmd.exe characters in `prompt` when `program` is a script Windows (`windows`) starts
+/// through cmd.exe (Copilot CLI installed by npm); none otherwise.
+pub fn cmd_refusal(prompt: &str, program: &str, windows: bool) -> Option<Refusal> {
+    if !windows || !starts_through_cmd(program) {
+        return None;
+    }
+    let found: Vec<String> = CMD_CHARACTERS
+        .chars()
+        .filter(|&character| prompt.contains(character))
+        .map(String::from)
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    Some(Refusal::CmdCharacters(found.join(" ")))
+}
+
+/// Whether Windows starts `program` through cmd.exe (a `.cmd`/`.bat` script).
+fn starts_through_cmd(program: &str) -> bool {
+    Path::new(program)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            CMD_SCRIPTS
+                .iter()
+                .any(|script| extension.eq_ignore_ascii_case(script))
+        })
+}
+
+/// What a run on a merge request starts: the agent and the filled-in prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentRun {
+    pub agent: AgentId,
+    pub prompt: String,
+}
+
+/// Why a run can't start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunProblem {
+    /// The agent isn't installed: the menu item is disabled, A warns.
+    NotFound(AgentId),
+    /// The prompt was refused: an error toast.
+    Refused(Refusal),
+}
+
+impl RunProblem {
+    /// The toast's words.
+    pub fn text(&self) -> String {
+        match self {
+            Self::NotFound(agent) => format!(
+                "{} not found: install it, or pick another agent in Settings → Merge Requests.",
+                agent.label()
+            ),
+            Self::Refused(refusal) => refusal.text(),
+        }
+    }
+}
+
+/// A merge request's run as its menu offers it: the item's words and what it starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub label: String,
+    pub run: Result<AgentRun, RunProblem>,
+}
+
+/// The run of `template` on `request` with `agent`, found at `program` (none: not
+/// installed) on a Windows machine or not (`windows`).
+pub fn offer(
+    template: &str,
+    request: &MergeRequest,
+    agent: AgentId,
+    program: Option<&str>,
+    windows: bool,
+) -> Offer {
+    let filled = fill(template, request);
+    let shown = filled.as_deref().unwrap_or(template.trim()).to_owned();
+    let run = filled.map_err(RunProblem::Refused).and_then(|prompt| {
+        let program = program.ok_or(RunProblem::NotFound(agent))?;
+        match cmd_refusal(&prompt, program, windows) {
+            Some(refusal) => Err(RunProblem::Refused(refusal)),
+            None => Ok(AgentRun { agent, prompt }),
+        }
+    });
+    let label = menu_label(
+        &shown,
+        matches!(run, Err(RunProblem::NotFound(_))).then_some(agent),
+    );
+    Offer { label, run }
+}
+
+/// "Run <prompt>", the prompt cut with an ellipsis at the end when long, then "(<agent> not
+/// found)" when `missing` names one.
+pub fn menu_label(prompt: &str, missing: Option<AgentId>) -> String {
+    let mut label = format!("Run {}", cut(prompt, MENU_PROMPT_CHARS));
+    if let Some(agent) = missing {
+        label.push_str(&format!(" ({} not found)", agent.label()));
+    }
+    label
+}
+
+/// `text` in at most `chars` characters, the last an ellipsis when cut.
+fn cut(text: &str, chars: usize) -> String {
+    if text.chars().count() <= chars {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(chars - 1).collect();
+    format!("{kept}…")
+}

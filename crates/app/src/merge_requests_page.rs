@@ -7,7 +7,8 @@
 //! `project_picker`); a failed refresh keeps the lists under a banner with Retry. The page
 //! makes no network call itself; polling starts at launch. Opening a merge request (click,
 //! Enter, "Open in browser") marks it read for the alerts (`merge_request_poller::mark_read`).
-//! A reminded row can be snoozed or stopped (`reminder_menu`, keys S and X).
+//! A reminded row can be snoozed or stopped (`reminder_menu`, keys S and X); a row whose state
+//! has a prompt set can start an agent on it (`agent_run`, key A).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
@@ -15,6 +16,7 @@ use gpui_kit::{
     App, Context, Div, EventEmitter, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Subscription, Window, div, px,
 };
+use workspace_model::gitlab::agent_prompt::AgentRun;
 use workspace_model::gitlab::merge_requests::{self, Move};
 use workspace_model::gitlab::page::{self, PageState};
 
@@ -24,6 +26,7 @@ use crate::merge_request_poller::{self, MergeRequestPoller, PollView};
 use crate::project_picker;
 use crate::settings_file::{self, AppSettings};
 
+mod agent_run;
 mod list;
 mod reminder_menu;
 #[cfg(test)]
@@ -37,10 +40,12 @@ const ICON_SIZE: f32 = 32.;
 const NOT_LISTED: &str = "Merge requests couldn't be listed";
 
 /// What the page asks of the workspace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeRequestsPageEvent {
     /// "Open GitLab settings": Settings on its Merge Requests page.
     OpenSettings,
+    /// "Run <prompt>" or A: open a new tab running the agent on the prompt.
+    RunAgent(AgentRun),
 }
 
 pub struct MergeRequestsPage {
@@ -137,8 +142,9 @@ impl MergeRequestsPage {
     }
 
     /// Enter presses the message's button; P opens the project picker once connected; with
-    /// projects subscribed, R refreshes, M marks the selection read, S snoozes its reminders and
-    /// X stops them (or resumes a stop), and the list takes the other keys.
+    /// projects subscribed, R refreshes, M marks the selection read, S snoozes its reminders,
+    /// X stops them (or resumes a stop), A runs its agent prompt, and the list takes the other
+    /// keys.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if !self.focus.is_focused(window) || keystroke.modifiers.modified() {
@@ -172,6 +178,10 @@ impl MergeRequestsPage {
             }
             "x" if matches!(state, PageState::Subscribed(_)) => {
                 self.toggle_stop(window, cx);
+                true
+            }
+            "a" if matches!(state, PageState::Subscribed(_)) => {
+                self.run_selected(window, cx);
                 true
             }
             key if matches!(state, PageState::Subscribed(_)) => self.list_key(key, cx),
