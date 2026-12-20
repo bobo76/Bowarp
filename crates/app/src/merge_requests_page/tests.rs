@@ -108,6 +108,7 @@ fn open(cx: &mut TestAppContext, server: Server) -> Harness {
     cx.update(|window, cx| {
         window.activate_window();
         page.update(cx, |page, cx| page.show(cx));
+        merge_request_poller::start(cx);
         let focus = page.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
     });
@@ -251,6 +252,39 @@ fn a_click_selects_and_opens_and_a_right_click_selects(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_click_marks_the_merge_request_read_until_its_last_update(cx: &mut TestAppContext) {
+    use workspace_model::gitlab::seen::SeenFile;
+
+    let dir = std::env::temp_dir().join(format!("agentws-page-click-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("merge_requests.json");
+    cx.update(|cx| merge_request_poller::use_seen_file(SeenFile::new(path.clone()), cx));
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2)]);
+    let mut h = open(cx, server.clone());
+    let updated = "2026-12-08T10:00:00Z";
+    let moved_on =
+        merge_request(1, 2).replace("2026-12-01T10:00:00Z\"}", &format!("{updated}\"}}"));
+    lists(&server, &[moved_on]);
+    h.press("r");
+    if !cfg!(debug_assertions) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    h.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = h.cx.debug_bounds("merge-request-0").unwrap().center();
+    h.cx.simulate_click(row, Modifiers::none());
+    h.cx.run_until_parked();
+    let seen = SeenFile::new(path.clone())
+        .load()
+        .unwrap()
+        .seen(URL, (3, 1))
+        .unwrap();
+    assert_eq!(seen.read, merge_requests::seconds(updated));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
 fn a_failed_first_poll_says_so_with_retry(cx: &mut TestAppContext) {
     let mut h = open(cx, Server::default());
     let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
@@ -275,4 +309,52 @@ fn a_failed_refresh_keeps_the_lists_under_the_banner(cx: &mut TestAppContext) {
     if cfg!(debug_assertions) {
         assert!(h.drawn("merge-requests-banner") && h.drawn("merge-request-0"));
     }
+}
+
+#[gpui::test]
+fn reveal_selects_a_listed_merge_request_only(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 1), merge_request(2, 2)]);
+    let mut h = open(cx, server);
+    let page = h.page.clone();
+    h.cx.update(|_, cx| page.update(cx, |page, cx| page.reveal((3, 2), cx)));
+    assert_eq!(h.selected(), Some((3, 2)));
+    h.cx.update(|_, cx| page.update(cx, |page, cx| page.reveal((3, 9), cx)));
+    assert_eq!(
+        h.selected(),
+        Some((3, 2)),
+        "a merge request no longer listed"
+    );
+}
+
+#[gpui::test]
+fn enter_marks_the_merge_request_read_until_its_last_update(cx: &mut TestAppContext) {
+    use workspace_model::gitlab::seen::SeenFile;
+
+    let dir = std::env::temp_dir().join(format!("agentws-page-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("merge_requests.json");
+    cx.update(|cx| merge_request_poller::use_seen_file(SeenFile::new(path.clone()), cx));
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2)]);
+    let mut h = open(cx, server.clone());
+    let seen = || {
+        SeenFile::new(path.clone())
+            .load()
+            .unwrap()
+            .seen(URL, (3, 1))
+            .unwrap()
+    };
+    let first = merge_requests::seconds("2026-12-01T10:00:00Z");
+    assert_eq!(seen().read, first, "recorded as read when first seen");
+    // A note moved its update time on.
+    lists(
+        &server,
+        &[merge_request(1, 2).replace("2026-12-01T10:00:00Z\"}", "2026-12-08T10:00:00Z\"}")],
+    );
+    h.press("r");
+    h.press("down");
+    h.press("enter");
+    assert_eq!(seen().read, merge_requests::seconds("2026-12-08T10:00:00Z"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

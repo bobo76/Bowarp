@@ -10,8 +10,22 @@ not what was already tested. Remove an entry once checked; a failed check become
   selects and closes with its × and the three pages (Settings, Git, Merge Requests) take turns
   by mouse. With a URL and a stored token, the page says "No project subscribed" with a
   disabled "Subscribe to projects"; with a URL but no token, it names the URL; on Linux with a
-  locked keyring, opening the page (not the app start) raises the unlock prompt once. The
+  locked keyring and a project subscribed, the app start raises the unlock prompt once. The
   "Merge Requests page" switch off closes a shown page live and hides the button.
+
+- Merge request alerts (Windows and Linux against a real GitLab with a second account; tests
+  used canned answers and injected alerts): with the page closed, the other account opens a
+  merge request in a subscribed project: within one check an info toast titled with it reads
+  "group/project !N · Opened by Name", hides by itself and has a close button; a Draft opened
+  then marked ready toasts "Ready for review, out of Draft". A comment or reply on one of your
+  merge requests toasts "Name commented", two more before you open it "3 new comments". Five
+  new merge requests at once (or after unplugging the network a while) make one "5 merge
+  requests have news" toast. Clicking a toast shows the page with that row selected and the
+  keyboard on the page (arrows move from it); with the page showing, nothing toasts; In-app
+  notifications off, nothing toasts. Opening it (click, Enter) then a new comment counts only
+  that one. Restart the app: nothing re-toasts; a newly subscribed project doesn't toast its
+  existing merge requests. `merge_requests.json` in the config folder holds the marks and loses
+  merged or closed ones.
 
 - Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
   with projects subscribed, the page shows "Loading merge requests…", then Mine and To review

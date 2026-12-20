@@ -13,13 +13,9 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Alert when a merge request opens or gets a comment.** Someone else opening one in a
-  subscribed project, or moving one out of Draft, alerts every other subscriber; a comment on
-  the user's merge request alerts its author. In-app notifications and a count on the page's
-  sidebar row. What was already seen goes in `merge_requests.json` in the config folder, plain
-  JSON written read-modify-write like `tabs.json` (a write racing another instance may lose
-  an entry, accepted; JSON Lines with compaction if that annoys); an entry is dropped once its
-  merge request is merged or closed.
+- **Count the merge requests with something new** on the Merge Requests sidebar row and the
+  title bar button (docs/ux-decisions.md "Merge Requests page", the count entry), from the
+  same state in `merge_requests.json`.
 - **Mark merge requests with something new** with a green dot on the row, like an agent tab
   that is Ready for review: a merge request the user hasn't seen yet, or one with a comment
   (or reply) by someone else since the user last looked. Cleared when the user opens it

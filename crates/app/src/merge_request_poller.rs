@@ -1,10 +1,12 @@
 //! The merge request poller: lists the open merge requests of the subscribed projects every
 //! "Check every" minutes, off the UI thread, independent of the Merge Requests page (which
-//! reads it and redraws on its changes) so later steps can raise alerts from it. It starts the
-//! first time the page opens in a run ([`start`]: reading the token may raise the Linux
-//! keyring's unlock prompt) and polls only while the page's switch is on, a URL and a token are
-//! set and a project is subscribed; a change of those restarts it at once, dropping a poll
-//! under way. One poll asks for the user, then each project's list, a few at a time, then the
+//! reads it and redraws on its changes). It starts at launch ([`init`]), reads the URL's token
+//! (off the UI thread) while the page's switch is on and a project is subscribed, and polls only
+//! while the switch is on, a URL and a token are set and a project is subscribed; a change of
+//! those restarts it at once, dropping a poll under way. After each good poll the alerts are
+//! checked against `merge_requests.json` off the UI thread (`workspace_model::gitlab::seen`)
+//! and handed to the workspace's observer ([`alerts`]), which shows them as toasts.
+//! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions and diff versions of the merge requests whose `updated_at` changed since they
 //! were read (their review states), a few at a time; a failed read keeps that state.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
@@ -22,10 +24,12 @@ use workspace_model::gitlab::merge_requests::{
 };
 use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
+use workspace_model::gitlab::seen::{Alert, SeenFile};
 
 use crate::gitlab_connection::{self, Fetch};
 use crate::gitlab_token::{self, GitLabTokens};
 use crate::settings_file::{self, AppSettings};
+use crate::window_bounds::config_file;
 
 #[cfg(test)]
 mod tests;
@@ -58,6 +62,11 @@ pub struct MergeRequestPoller {
     refreshing: bool,
     /// Set by [`start`]: follows the settings and the token.
     _watches: Option<[Subscription; 2]>,
+    /// `merge_requests.json`; none (no home folder, unit tests): no alerts.
+    seen: Option<Arc<SeenFile>>,
+    /// The last poll's alerts that raised any, and how many polls did.
+    alerts: Arc<[Alert]>,
+    alert_polls: u64,
 }
 
 impl Global for MergeRequestPoller {}
@@ -88,7 +97,53 @@ pub fn view(cx: &App) -> PollView {
     }
 }
 
-/// Start polling, the first time the Merge Requests page opens in a run.
+/// At launch: alerts are kept in the config folder's `merge_requests.json`; polling starts.
+pub fn init(cx: &mut App) {
+    if let Some(path) = config_file("merge_requests.json") {
+        poller_mut(cx).seen = Some(Arc::new(SeenFile::new(path)));
+    }
+    start(cx);
+}
+
+/// Keep what alerts have seen in `file` (tests: a temp dir).
+#[cfg(test)]
+pub fn use_seen_file(file: SeenFile, cx: &mut App) {
+    poller_mut(cx).seen = Some(Arc::new(file));
+}
+
+/// Alerts as a poll would raise them (tests of the toasts).
+#[cfg(test)]
+pub fn inject_alerts(alerts: Vec<Alert>, cx: &mut App) {
+    poller_mut(cx).record_alerts(alerts);
+}
+
+/// The last poll's alerts that raised any, with how many polls did: a new count means new
+/// alerts.
+pub fn alerts(cx: &App) -> (u64, Arc<[Alert]>) {
+    cx.try_global::<MergeRequestPoller>()
+        .map(|poller| (poller.alert_polls, poller.alerts.clone()))
+        .unwrap_or_default()
+}
+
+/// The user opened merge request `key`, last updated at `updated` (GitLab's time): it is
+/// read until then, in `merge_requests.json` (off the UI thread).
+pub fn mark_read(key: Key, updated: i64, cx: &mut App) {
+    let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
+        return;
+    };
+    let Some(seen) = poller.seen.clone() else {
+        return;
+    };
+    let url = poller.board_url.clone();
+    cx.background_spawn(async move {
+        if let Err(error) = seen.mark_read(&url, key, updated) {
+            log::warn!("failed to update merge_requests.json: {error}");
+        }
+    })
+    .detach();
+}
+
+/// Start polling (once): at launch, and in tests.
 pub fn start(cx: &mut App) {
     if cx
         .try_global::<MergeRequestPoller>()
@@ -144,8 +199,20 @@ fn wanted(cx: &App) -> Option<(Target, Duration)> {
     Some((target, settings.gitlab_check_minutes.duration()))
 }
 
+/// The switch is on and a project subscribed: read the URL's token unless this run did (off
+/// the UI thread; its end syncs again through the token's observer).
+fn read_token_if_wanted(cx: &mut App) {
+    let settings = settings_file::settings(cx);
+    let url = settings.gitlab_url.clone();
+    let subscribed = !settings.gitlab_subscriptions.projects(&url).is_empty();
+    if settings.merge_requests_page.is_on() && subscribed {
+        gitlab_token::read_once(&url, cx);
+    }
+}
+
 /// Follow the settings and the token: stop, start again at once, or only take a new interval.
 fn sync(cx: &mut App) {
+    read_token_if_wanted(cx);
     let wanted = wanted(cx);
     let current = cx
         .try_global::<MergeRequestPoller>()
@@ -173,6 +240,15 @@ fn stop(cx: &mut App) {
 }
 
 impl MergeRequestPoller {
+    /// A poll's alerts, if any, for the workspace's observer.
+    fn record_alerts(&mut self, alerts: Vec<Alert>) {
+        if alerts.is_empty() {
+            return;
+        }
+        self.alerts = alerts.into();
+        self.alert_polls += 1;
+    }
+
     /// Another URL's lists go.
     fn forget_other_url(&mut self, url: Arc<str>) {
         if self.board_url != url {
@@ -229,8 +305,8 @@ fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App)
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let (outcome, time) = poll(&target, &fetch, cx).await;
-            match cx.update(|cx| finish_poll(outcome, time, cx)) {
+            let (outcome, alerts, time) = poll(&target, &fetch, cx).await;
+            match cx.update(|cx| finish_poll(outcome, alerts, time, cx)) {
                 Some(next) => delay = next,
                 None => break,
             }
@@ -238,9 +314,15 @@ fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App)
     })
 }
 
-/// Take a poll's outcome; the delay before the next poll, none once stopped.
-fn finish_poll(outcome: PollOutcome, time: SharedString, cx: &mut App) -> Option<Duration> {
+/// Take a poll's outcome and alerts; the delay before the next poll, none once stopped.
+fn finish_poll(
+    outcome: PollOutcome,
+    alerts: Vec<Alert>,
+    time: SharedString,
+    cx: &mut App,
+) -> Option<Duration> {
     let poller = poller_mut(cx);
+    poller.record_alerts(alerts);
     if poller.board.apply(outcome) {
         poller.updated = Some(time);
     }
@@ -250,14 +332,52 @@ fn finish_poll(outcome: PollOutcome, time: SharedString, cx: &mut App) -> Option
     poller.board.next_delay(*interval)
 }
 
-/// One poll: the token read again, the user, then each project's list; with the local time
-/// it ended (read off the UI thread: the time zone may be read from disk).
-async fn poll(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> (PollOutcome, SharedString) {
+/// One poll: the token read again, the user, then each project's list, then its alerts; with
+/// the local time it ended (read off the UI thread: the time zone may be read from disk).
+async fn poll(
+    target: &Target,
+    fetch: &Fetch,
+    cx: &AsyncApp,
+) -> (PollOutcome, Vec<Alert>, SharedString) {
     let outcome = poll_lists(target, fetch, cx).await;
+    let (outcome, alerts) = check_alerts(target, outcome, cx).await;
     let time = cx
         .background_spawn(async { jiff::Zoned::now().strftime(UPDATED_FORMAT).to_string() })
         .await;
-    (outcome, time.into())
+    (outcome, alerts, time.into())
+}
+
+/// A good poll's alerts, checked against `merge_requests.json` off the UI thread (the poll
+/// moves there and back).
+async fn check_alerts(
+    target: &Target,
+    outcome: PollOutcome,
+    cx: &AsyncApp,
+) -> (PollOutcome, Vec<Alert>) {
+    let seen = cx.update(|cx| cx.try_global::<MergeRequestPoller>()?.seen.clone());
+    let Some(seen) = seen.filter(|_| outcome.is_ok()) else {
+        return (outcome, Vec::new());
+    };
+    let (url, projects) = (target.url.clone(), target.projects.clone());
+    cx.background_spawn(async move {
+        let alerts = outcome.as_ref().map_or_else(
+            |_| Vec::new(),
+            |polled| check_seen(&seen, &url, &projects, polled),
+        );
+        (outcome, alerts)
+    })
+    .await
+}
+
+/// [`SeenFile::check`] for the subscribed `projects`; a failed read or write is only logged
+/// (a file that cannot be read is left alone).
+fn check_seen(seen: &SeenFile, url: &str, projects: &[Project], polled: &Polled) -> Vec<Alert> {
+    let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
+    let (alerts, written) = seen.check(url, polled, &ids);
+    if let Err(error) = written {
+        log::warn!("failed to update merge_requests.json: {error}");
+    }
+    alerts
 }
 
 async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcome {

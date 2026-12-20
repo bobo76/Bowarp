@@ -1,9 +1,11 @@
 //! The GitLab token, one per instance URL, in the OS credential store (Windows Credential
 //! Manager, the Secret Service on Linux, the macOS Keychain), never in a file. Each URL's token
-//! is read once per run, off the UI thread, when the Merge Requests settings page or the Merge
-//! Requests page first shows it (a read that failed is tried again when either is shown again);
-//! saves and removals run off the UI thread one after another, in order. Observers of
-//! [`GitLabTokens`] (the settings pane, the Merge Requests page) redraw on each change.
+//! is read once per run, off the UI thread: by the merge request poller once the page's switch
+//! is on and a project is subscribed (at launch or later), or when the Merge Requests settings
+//! page or the Merge Requests page first shows it (a read that failed is tried again when either
+//! is shown again); saves and removals run off the UI thread one after another, in order.
+//! Observers of [`GitLabTokens`] (the settings pane, the Merge Requests page) redraw on each
+//! change.
 
 use std::collections::HashMap;
 use std::sync::Arc;

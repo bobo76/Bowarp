@@ -5,9 +5,8 @@
 //! requests in "Mine" and "To review" (`list`), read from the [`MergeRequestPoller`],
 //! under a header with "Updated HH:MM", Refresh (R) and "Projects" (P, the project picker,
 //! `project_picker`); a failed refresh keeps the lists under a banner with Retry. The page
-//! makes no network call itself. The token is read (off the UI thread, once per run) when the
-//! page first shows, since reading it may raise the Linux keyring's unlock prompt, and polling
-//! starts then.
+//! makes no network call itself; polling starts at launch. Opening a merge request (click,
+//! Enter, "Open in browser") marks it read for the alerts (`merge_request_poller::mark_read`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
@@ -93,12 +92,24 @@ impl MergeRequestsPage {
     }
 
     /// The page shows: read the URL's token unless this run did (a failed read is tried
-    /// again), and start polling the first time.
+    /// again).
     pub fn show(&mut self, cx: &mut Context<Self>) {
         self.shown = true;
         gitlab_token::retry_unavailable(cx);
         self.read_token(cx);
-        merge_request_poller::start(cx);
+        cx.notify();
+    }
+
+    /// Select merge request `key` and scroll to it (an alert's toast clicked); nothing when
+    /// it left the list.
+    pub fn reveal(&mut self, key: (u64, u64), cx: &mut Context<Self>) {
+        let sections = merge_request_poller::view(cx).sections;
+        let Some(index) = sections.position(key) else {
+            return;
+        };
+        self.selected = Some(key);
+        self.scroll
+            .scroll_to_item(list::child_index(index, &sections));
         cx.notify();
     }
 
@@ -184,11 +195,12 @@ impl MergeRequestsPage {
     /// Open the selected merge request in the browser; whether one is selected.
     fn open_selected(&self, cx: &mut App) -> bool {
         let sections = merge_request_poller::view(cx).sections;
-        let Some(request) = self.selected.and_then(|key| sections.position(key)) else {
+        let Some(index) = self.selected.and_then(|key| sections.position(key)) else {
             return false;
         };
-        let url = sections.get(request).expect("found").web_url.clone();
-        open_in_browser(&url, cx);
+        let request = sections.get(index).expect("found");
+        let key = (request.project_id, request.iid);
+        open_request(&request.web_url, key, request.updated, cx);
         true
     }
 
@@ -364,6 +376,13 @@ impl MergeRequestsPage {
                     .child(button.small())
             }))
     }
+}
+
+/// Open a merge request (`key`, at `url`, last updated at `updated`) in the browser and mark
+/// it read.
+fn open_request(url: &str, key: (u64, u64), updated: i64, cx: &mut App) {
+    open_in_browser(url, cx);
+    merge_request_poller::mark_read(key, updated, cx);
 }
 
 /// Open a merge request's page in the browser, only if it is a web link (a server could send

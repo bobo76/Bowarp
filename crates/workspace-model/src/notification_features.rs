@@ -12,6 +12,8 @@ use crate::Settings;
 pub enum ToastKind {
     /// A background tab's agent needs attention, finished or exited cleanly.
     AgentStatus,
+    /// A merge request opened, left Draft or got a comment (`gitlab::seen`).
+    MergeRequestAlert,
     /// A background tab's agent exited with a nonzero or unknown exit code. Not hidden by the
     /// switch: it is the only way to tell a crash from a clean exit without opening the tab.
     AgentFailure,
@@ -42,7 +44,7 @@ impl NotificationFeatures {
     /// Whether a toast of this kind may be created now.
     pub fn shows(self, kind: ToastKind) -> bool {
         match kind {
-            ToastKind::AgentStatus => self.in_app,
+            ToastKind::AgentStatus | ToastKind::MergeRequestAlert => self.in_app,
             ToastKind::AgentFailure | ToastKind::UserFeedback | ToastKind::PersistentWarning => {
                 true
             }
@@ -75,6 +77,7 @@ mod tests {
         let all = NotificationFeatures::default();
         for kind in [
             ToastKind::AgentStatus,
+            ToastKind::MergeRequestAlert,
             ToastKind::AgentFailure,
             ToastKind::UserFeedback,
             ToastKind::PersistentWarning,
@@ -84,9 +87,10 @@ mod tests {
     }
 
     #[test]
-    fn off_drops_only_agent_status_toasts() {
+    fn off_drops_only_agent_status_and_merge_request_toasts() {
         let off = features(false);
         assert!(!off.shows(ToastKind::AgentStatus));
+        assert!(!off.shows(ToastKind::MergeRequestAlert));
         assert!(off.shows(ToastKind::AgentFailure));
         assert!(off.shows(ToastKind::UserFeedback));
         assert!(off.shows(ToastKind::PersistentWarning));

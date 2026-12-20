@@ -401,8 +401,17 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   pages are followed through GitLab's `X-Next-Page` header. "Mine" is matched by the token's
   user id, so a merge request you opened under another account lists in To review. Ages and
   "Updated HH:MM" are recomputed only when the page redraws (a refresh, a key, a click), not on
-  a timer. A `Retry-After` given as a date (not seconds) waits 60 s. Checks start only once
-  the page has opened in a run.
+  a timer. A `Retry-After` given as a date (not seconds) waits 60 s.
+- Merge request alerts: any note by someone else counts as a comment, bots and CI included.
+  Two instances checking at the same moment can both toast the same alert, and an entry lost to a
+  write racing another instance's alerts once more. Alerts come only at each check (every
+  "Check every" minutes), and nothing alerts while the app is closed (what changed meanwhile
+  alerts at the next start). Who moved a merge request out of Draft isn't known: you doing it
+  on someone else's alerts you too. Note times are kept to the second. A merge request past a
+  project's first 2,000 alerts as opened once newer ones close and it enters the list. Pressing
+  Refresh or changing the settings at the very moment a check is saving drops its alerts. If
+  `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with
+  a log warning, until it can; a missing or broken file counts as nothing seen.
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
   Approvals are not read, so an approved merge request with no comment still waits for review.

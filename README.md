@@ -770,7 +770,8 @@ author" (you commented, nothing since), "Reviewed by others" (others commented, 
 first state of each section and "To re-check" are highlighted. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on
 you first, then the longest waiting (least recently updated). A click or Enter opens it in the
-browser; right-click offers Open in browser and Copy link. Up/Down, Home/End and PageUp/PageDown
+browser and marks it read for the alerts; right-click offers Open in browser (the same) and Copy
+link. Up/Down, Home/End and PageUp/PageDown
 move through both sections. The header shows "Updated HH:MM" (the last good refresh),
 **Refresh** (also R) and **Projects** (also P, the same picker). A failed refresh keeps the last
 lists under a banner naming the error, with Retry; a project that fails alone (deleted, no
@@ -778,13 +779,29 @@ access) is named there while the others list. A rejected token stops checking un
 token changes or you refresh.
 
 The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
-thread, from the first time the page opens in a run, whether it shows or not; never while the
-switch is off, no URL or token is set, or no project is subscribed. Refresh restarts the
+thread, from the app's start, whether the page shows or not; never while the switch is off, no
+URL or token is set, or no project is subscribed. Refresh restarts the
 interval, and when GitLab answers "too many requests" the next check waits as long as it asks.
 A merge request's comments and pushes (for its state) are read again only once it was updated
 since the last check; your own merge requests are read at every check.
-The stored token is read once per run, the first time the page or the Merge Requests settings
-page shows.
+The stored token is read once per run: at the app's start while the switch is on and a project
+is subscribed (on Linux a locked keyring asks to unlock then), else the first time the page or
+the Merge Requests settings page shows.
+
+Checks alert you with a toast (title: the merge request's title; text: its project and !iid
+and what happened): someone else opened a merge request, not a Draft ("Opened by Name"), or
+moved one out of Draft ("Ready for review, out of Draft"); someone commented or replied on one
+of yours, Drafts included ("Name commented", or "N new comments" since you last opened it).
+Your own actions never alert, nor do comments on others' merge requests. One toast per merge
+request (a newer alert replaces it); more than three in one check make one "N merge requests
+have news" toast. Clicking a toast shows the page with that merge request selected (the page
+alone once it left the list); it doesn't count as opening it. No toast appears while the page
+shows (those alerts are not shown later) or with In-app notifications off, and none asks the
+system for attention. What was alerted and read is kept in `merge_requests.json` in the config
+folder, re-read before each check, so another instance mostly doesn't repeat an alert; a project
+seen for the first time (first start, newly subscribed, another GitLab URL) is recorded without
+alerts, and what changed while the app was closed or offline alerts at the next check. Writing
+a comment yourself marks everything before it read.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a
@@ -977,7 +994,9 @@ Settings → Notifications has one switch, **In-app notifications** (`in_app_not
 by default; missing or non-boolean means on). Off (applies live): no toast appears when a
 background tab's agent needs attention, is ready for review or exits cleanly; the sidebar
 status, status dots, attention badges and the "(N)" in the window title are unchanged, no
-attention request goes to the system, and a toast already on screen stays until it hides. An agent that exits with a nonzero or unknown exit code still shows its toast.
+attention request goes to the system, no merge request alert toasts (see
+[Merge Requests page](#merge-requests-page)), and a toast already on screen stays until it hides.
+An agent that exits with a nonzero or unknown exit code still shows its toast.
 Toasts that answer something you did (save or delete errors, history cleared, failed starts)
 and the persistent fallback-shell warning always show.
 
@@ -998,7 +1017,8 @@ store (Windows Credential Manager, the Secret Service on Linux, the macOS Keycha
 URL and empties the field. The token is never shown back nor written to `settings.json`: once
 one is stored the field says so, pasting another replaces it, and **Remove token** deletes it.
 Each URL keeps its own token, so changing the URL shows "No token stored" until one is saved
-for it. The store is read once per run, when the page first shows; without a usable store
+for it. The store is read once per run, when the page first shows (or at the app's start, see
+[Merge Requests page](#merge-requests-page)); without a usable store
 (Linux without a Secret Service) the field is disabled and names the store's error.
 **Connection** → **Test connection** asks the server who the stored token belongs to (read
 again from the store, so a token saved by another instance counts): "Connected as Name

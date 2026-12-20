@@ -494,14 +494,49 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   [UX agent]
 - **Polling**: "Check every" N minutes on Settings → Merge Requests, default 5, 1 to 60.
   Polls run off the UI thread while the switch is on, a URL and token are set and a project is
-  subscribed, whether the page shows or not (the alert steps need it), starting the first
-  time the page opens in a run, since reading the token may raise the Linux unlock prompt;
-  starting at launch is the alert step's call. Refresh (button or R) resets the timer and
-  shows a static busy state. Each instance polls on its own. [UX agent]
+  subscribed, whether the page shows or not, starting at launch (token read then, off the UI
+  thread): alerts that wait for the page to be opened once per run would miss the point; a
+  locked Linux keyring prompting at launch is accepted. Refresh (button or R) resets the
+  timer and shows a static busy state. Each instance polls on its own. [UX agent]
 - **Request budget**: per poll, one open-merge-requests list per project, then discussions and
   versions only for merge requests whose update time changed since the last poll (a note or a
   push changes it), a few requests at a time. A 429 waits for its Retry-After; a network error
   keeps the lists and retries at the next interval. [UX agent]
+- **Seen state** (merge_requests.json, per instance URL, by GitLab timestamps, never the local
+  clock): per merge request, whether it is known and was a Draft, what was already alerted,
+  and what the user has read. Alerting never marks read: the read mark moves only when the
+  user opens the merge request (click, Enter), uses Mark as read, or writes a note (everything
+  before it). A project with no entry yet (first run, no or unreadable file, newly
+  subscribed, new instance URL) is recorded silently as alerted and read: no toast, no dot,
+  as a first day of all-green rows would teach users to ignore the dot. Being offline or
+  closed is not a baseline: what changed meanwhile alerts at the next poll. [UX agent]
+- **Alerts**: someone else's merge request appearing not a Draft ("Opened by <author>"), one
+  seen as a Draft no longer being one ("Ready for review, out of Draft"), and on the user's
+  own merge requests, Drafts included, any non-system note by someone else, replies included
+  ("<name> commented", or "N new comments" since the user last read it). The user's own
+  actions never alert; comments on others' merge requests only get the dot (spec). Toast
+  title is the merge request's title, the text adds its project and !iid; info kind, auto-hide,
+  close button, like agent toasts. One toast per merge request, keyed by it, so a newer alert
+  replaces the older; more than three merge requests in one poll make one summary toast
+  instead ("N merge requests have news"), so a return from offline is one toast. [UX agent]
+- **Toast click shows the page with that row selected** (the page alone if it left the
+  list), like an agent toast selecting its tab; it doesn't count as opening it, Enter then
+  does. Rejected: opening the browser from a toast (an unexpected app switch, and the page
+  shows the state around it). [UX agent]
+- **Gating**: the "In-app notifications" switch gates the toasts; no toast while the page
+  shows (its rows update); alerts held back this way are not shown later. No window
+  attention request: a merge request is never blocking like a waiting agent, and polls
+  would flash the taskbar for hours. Each poll re-reads merge_requests.json before alerting,
+  so a second instance mostly finds the alert taken; a duplicate from a race is accepted.
+  [UX agent]
+- **Count**: the number of merge requests with something new (the dot's rows; reminders due
+  join later, one per merge request), not of alerts, shown as the group-summary chip (status
+  mark and number, Ready-for-review color) at the right of the sidebar row while it is open
+  and after the icon in the title bar button, whose tooltip says it in words. Status, so the
+  notifications switch doesn't hide it and the window title's "(N)" stays tabs only. Cleared
+  per merge request like the dot, never by just showing the page, so count and dots agree.
+  Rejected: reopening the row by itself when news arrives (it brings back a row the user
+  closed). [UX agent]
 
 ## Remote hosts (Settings page)
 
