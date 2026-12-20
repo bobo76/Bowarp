@@ -66,6 +66,7 @@ fn a_check_runs_once_at_a_time_and_its_outcome_is_kept_by_target(
         let _ = released.lock().unwrap().recv();
         CheckOutcome::NoAnswer
     });
+    let check_thread_ref = checker.clone();
     let target = Target {
         destination: "me@box".into(),
         program: "agentws-server".into(),
@@ -83,15 +84,17 @@ fn a_check_runs_once_at_a_time_and_its_outcome_is_kept_by_target(
         assert!(!is_connected("me@box", cx));
     });
     release.send(()).unwrap();
+    // The check thread holds a clone of the checker until it has sent its outcome: wait for
+    // it before running the scheduler, which fails a test woken from another thread.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while cx.update(|cx| host_check(&target, cx)) == Some(HostCheck::Checking) {
+    while Arc::strong_count(&check_thread_ref) > 2 {
         assert!(
             std::time::Instant::now() < deadline,
             "the check never ended"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
-        cx.run_until_parked();
     }
+    cx.run_until_parked();
     assert_eq!(
         cx.update(|cx| host_check(&target, cx)),
         Some(HostCheck::Done(CheckOutcome::NoAnswer))

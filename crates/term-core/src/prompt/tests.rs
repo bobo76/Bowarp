@@ -538,3 +538,54 @@ fn tag_replies_are_recognized() {
     assert_eq!(parse_tag_reply("\x1b[4;2$y"), None);
     assert_eq!(parse_tag_reply("\x1b[12;40R"), None);
 }
+
+/// alacritty's Windows child watcher wakes the event loop only once it is registered: a
+/// program that exited before the loop started must still end it.
+#[cfg(windows)]
+#[test]
+fn a_program_that_exits_before_the_event_loop_starts_still_ends_it() {
+    use alacritty_terminal::event_loop::EventLoop;
+    use alacritty_terminal::tty;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[derive(Clone)]
+    struct ExitListener(mpsc::Sender<()>);
+
+    impl EventListener for ExitListener {
+        fn send_event(&self, event: Event) {
+            if let Event::Exit = event {
+                let _ = self.0.send(());
+            }
+        }
+    }
+
+    let (exited, exit) = mpsc::channel();
+    let listener = ExitListener(exited);
+    let size = TermDimensions::new(40, 5);
+    let term = Arc::new(FairMutex::new(Term::new(
+        Config::default(),
+        &size,
+        listener.clone(),
+    )));
+    let options = tty::Options {
+        shell: Some(tty::Shell::new(
+            "cmd".into(),
+            vec!["/C".into(), "exit 0".into()],
+        )),
+        drain_on_exit: true,
+        escape_args: true,
+        ..Default::default()
+    };
+    let pty = tty::new(&options, size.window_size(), 0).unwrap();
+    // Let the program end before the event loop registers its pty.
+    std::thread::sleep(Duration::from_secs(2));
+    let tracker = Arc::new(PromptTracker::new(|_| {}));
+    let pty = MarkedPty::new(pty, term.clone(), tracker, None, Box::new(|_| {}), None);
+    let event_loop = EventLoop::new(term, listener, pty, true, false).unwrap();
+    let _io_thread = event_loop.spawn();
+    assert!(
+        exit.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the program's exit was never read"
+    );
+}

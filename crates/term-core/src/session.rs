@@ -94,7 +94,7 @@ impl TermDimensions {
         }
     }
 
-    fn window_size(self) -> WindowSize {
+    pub(crate) fn window_size(self) -> WindowSize {
         WindowSize {
             num_lines: self.lines,
             num_cols: self.columns,
