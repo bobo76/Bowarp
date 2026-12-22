@@ -86,7 +86,10 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   machine (2026-11-15): installed hook 19–58 s per launch; the same file unblocked 1.5–15 s; a
   local `cargo build` 12 s on its first run, then 25–45 ms. The hook timeout is 5 s
   (`HOOK_TIMEOUT_SECS`), so events past it are dropped, most of them silently (Claude Code shows
-  the message for UserPromptSubmit). Workaround:
+  the message for UserPromptSubmit). A tool call waits for its hook until that timeout, then
+  runs: the hooks set `onFailure: "continue"`, without which Code Mode refuses the call ("the
+  hook did not finish, so this call was not run"). They also set `args`, so Claude Code starts
+  `agentws-hook` without a shell (needs Claude Code 2.1.139 or later). Workaround:
   `Get-ChildItem "$env:LOCALAPPDATA\Programs\AgentWorkspace" -Recurse | Unblock-File`
   (partial gain), or an antivirus exclusion for that folder. Lifting it needs signed binaries
   or an installer (MSI, winget) whose files carry no Internet mark. Separately, the hook's pipe
