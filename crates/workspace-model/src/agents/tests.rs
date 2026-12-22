@@ -168,13 +168,22 @@ fn providers_render_their_declared_hook_artifacts() {
         for event in plan.events {
             match plan.kind {
                 HookArtifactKind::SettingsFile => {
-                    #[cfg(unix)]
-                    let expected = "'/opt/my apps/agentws-hook'";
-                    #[cfg(not(unix))]
-                    let expected = "\"/opt/my apps/agentws-hook\"";
                     let handler = &json["hooks"][event][0]["hooks"][0];
                     assert_eq!(handler["type"], "command", "{selector} {event}");
-                    assert_eq!(handler["command"], expected, "{selector} {event}");
+                    assert_eq!(
+                        handler["command"],
+                        program.to_str().unwrap(),
+                        "{selector} {event}"
+                    );
+                    assert_eq!(
+                        handler["args"],
+                        Value::Array(Vec::new()),
+                        "no shell: {selector} {event}"
+                    );
+                    assert_eq!(
+                        handler["onFailure"], "continue",
+                        "a slow hook must not refuse a tool call: {selector} {event}"
+                    );
                     assert_eq!(handler["timeout"], plan.timeout_secs, "{selector} {event}");
                 }
                 HookArtifactKind::PluginDirectory => {
@@ -207,14 +216,16 @@ fn copilot_hooks_exec_windows_paths_without_shell_quoting() {
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn claude_hook_command_quotes_shell_metacharacters() {
-    let json = hook_json(CLAUDE, Path::new("/opt/$HOME/a\"b`c/agentws-hook"));
-    assert_eq!(
-        json["hooks"]["Stop"][0]["hooks"][0]["command"],
-        "'/opt/$HOME/a\"b`c/agentws-hook'"
-    );
+fn claude_hooks_name_the_program_without_shell_quoting() {
+    for path in [
+        r"C:\my apps\agentws-hook.exe",
+        r"C:\Users\$me\100%!\agentws-hook.exe",
+        "/opt/$HOME/a\"b`c/agentws-hook",
+    ] {
+        let json = hook_json(CLAUDE, Path::new(path));
+        assert_eq!(json["hooks"]["Stop"][0]["hooks"][0]["command"], path);
+    }
 }
 
 #[cfg(unix)]

@@ -488,6 +488,16 @@ pub fn apply_environment(agent: AgentId, environment: &mut HashMap<String, Strin
     }
 }
 
+/// The hook program's path as hook artifacts name it.
+fn hook_program_str(hook_program: &Path) -> io::Result<&str> {
+    hook_program.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} isn't valid UTF-8", hook_program.display()),
+        )
+    })
+}
+
 fn settings_json(events: &[&str], handler: Value) -> Value {
     let hooks: serde_json::Map<String, Value> = events
         .iter()

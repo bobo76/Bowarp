@@ -8,6 +8,10 @@ omitted unless they affect how the app is used.
 - Windows: a tab whose program exits right after it starts now shows it as ended, instead of
   sometimes staying open as if it still ran.
 
+- Claude Code tabs: a slow status hook no longer makes Claude Code refuse a tool call ("the hook
+  did not finish, so this call was not run"), and hooks start faster, without a shell. Status
+  hooks now need Claude Code 2.1.139 or later.
+
 ## 0.4.18
 
 - Merge Requests: "Check out the merge request's branch first" (Settings → Merge Requests →
