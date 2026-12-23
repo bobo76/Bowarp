@@ -7,7 +7,7 @@ use super::{
     ActivityPolicy, AgentDefinition, AgentId, AgentIdentity, AgentMode, ArgumentSetting,
     ArtifactFile, BellPrecedence, HOOK_PROGRAM_ENV, HookArtifactKind, HookArtifactPlan,
     HookNamePolicy, HookProtocol, LaunchPlan, ModeReporting, NoStatusPolicy, Presentation,
-    StatusPolicy, SubagentHooks, WorkingSpinner, copilot_hooks_json,
+    StatusPolicy, SubagentHooks, WorkingSpinner, copilot_hooks_json, hook_program_str,
 };
 
 const HOOK_EVENTS: &[&str] = &[
@@ -150,15 +150,9 @@ fn decode_hook_event(name: &str, detail: Option<&str>) -> Option<super::HookSema
 
 /// A Copilot CLI plugin (`--plugin-dir`): its manifest and the hooks it names.
 fn hooks(hook_program: &Path, events: &[&str], timeout_secs: u64) -> io::Result<Vec<ArtifactFile>> {
-    let hook_program = hook_program.to_str().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} isn't valid UTF-8", hook_program.display()),
-        )
-    })?;
     let handler = json!([{
         "type": "command",
-        "exec": hook_program,
+        "exec": hook_program_str(hook_program)?,
         "timeoutSec": timeout_secs
     }]);
     let manifest = json!({ "name": PLUGIN_NAME, "version": "1.0.0", "hooks": HOOKS_FILE });

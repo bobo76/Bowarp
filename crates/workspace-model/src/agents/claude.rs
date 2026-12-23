@@ -7,7 +7,7 @@ use super::{
     ActivityPolicy, AgentDefinition, AgentId, AgentIdentity, ArgumentSetting, ArtifactFile,
     BellPrecedence, HookArtifactKind, HookArtifactPlan, HookNamePolicy, HookProtocol,
     ImagePasteKeys, LaunchPlan, NoStatusPolicy, Presentation, StatusPolicy, SubagentHooks,
-    WorkingSpinner, claude_settings_json,
+    WorkingSpinner, claude_settings_json, hook_program_str,
 };
 
 const HOOK_EVENTS: &[&str] = &[
@@ -121,9 +121,17 @@ pub(super) fn settings(
     events: &[&str],
     timeout_secs: u64,
 ) -> io::Result<Vec<ArtifactFile>> {
-    let command = hook_command(hook_program)?;
+    // `args`, even empty, makes Claude Code start the program itself, without a shell: `command`
+    // is then a plain path, not to be quoted. `onFailure`: these hooks only report status, but
+    // in Code Mode a `PreToolUse` hook that times out refuses the tool call unless told not to.
     let handler = json!([{
-        "hooks": [{ "type": "command", "command": command, "timeout": timeout_secs }]
+        "hooks": [{
+            "type": "command",
+            "command": hook_program_str(hook_program)?,
+            "args": [],
+            "timeout": timeout_secs,
+            "onFailure": "continue"
+        }]
     }]);
     let contents = serde_json::to_string_pretty(&claude_settings_json(events, handler))
         .expect("settings serialize");
@@ -131,66 +139,4 @@ pub(super) fn settings(
         name: "settings.json",
         contents,
     }])
-}
-
-#[cfg(unix)]
-fn hook_command(hook_program: &Path) -> io::Result<String> {
-    use crate::file_tree::{ShellSyntax, quote_path};
-
-    quote_path(hook_program, ShellSyntax::Posix)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
-}
-
-#[cfg(not(unix))]
-fn hook_command(hook_program: &Path) -> io::Result<String> {
-    windows_hook_command(utf8(hook_program)?)
-}
-
-/// The hook command for the program at `path` on Windows, in double quotes. Whether Claude
-/// Code runs it with cmd or with Git Bash, nothing in it may expand: a path holding `$` or a
-/// backtick (bash) or `%` or `!` (cmd) is refused rather than run as something else.
-#[cfg_attr(
-    all(unix, not(test)),
-    expect(dead_code, reason = "Windows only; unit-tested on every platform")
-)]
-fn windows_hook_command(path: &str) -> io::Result<String> {
-    if let Some(c) = path
-        .chars()
-        .find(|c| matches!(c, '$' | '`' | '%' | '!' | '"'))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the path of agentws-hook holds `{c}`, which a shell would expand: {path}"),
-        ));
-    }
-    Ok(format!("\"{path}\""))
-}
-
-#[cfg(not(unix))]
-fn utf8(path: &Path) -> io::Result<&str> {
-    path.to_str().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} isn't valid UTF-8", path.display()),
-        )
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_windows_hook_command_refuses_what_a_shell_would_expand() {
-        let path = r"C:\Program Files\Bowarp\agentws-hook.exe";
-        assert_eq!(windows_hook_command(path).unwrap(), format!("\"{path}\""));
-        for path in [
-            r"C:\Users\$me\agentws-hook.exe",
-            r"C:\Users\%USERNAME%\agentws-hook.exe",
-            r"C:\a`b\agentws-hook.exe",
-            r"C:\wow!\agentws-hook.exe",
-        ] {
-            assert!(windows_hook_command(path).is_err(), "{path}");
-        }
-    }
 }
