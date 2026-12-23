@@ -50,6 +50,8 @@ pub enum MergeRequestsPageEvent {
 
 pub struct MergeRequestsPage {
     focus: FocusHandle,
+    /// The Retry button's (the banner's or the first failed poll's, never both).
+    retry_focus: FocusHandle,
     /// Whether the page shows: it reads the token and redraws on changes only then.
     shown: bool,
     /// The selected merge request, by project id and !iid: it survives a refresh.
@@ -79,7 +81,7 @@ impl MergeRequestsPage {
                 cx.notify();
             }
         });
-        // A poll ended or started.
+        // A poll ended or started, or the busy state ended.
         let poller = cx.observe_global::<MergeRequestPoller>(|page, cx| {
             if page.shown {
                 cx.notify();
@@ -87,6 +89,7 @@ impl MergeRequestsPage {
         });
         Self {
             focus: cx.focus_handle(),
+            retry_focus: cx.focus_handle(),
             shown: false,
             selected: None,
             scroll: ScrollHandle::new(),
@@ -144,10 +147,12 @@ impl MergeRequestsPage {
     /// Enter presses the message's button; P opens the project picker once connected; with
     /// projects subscribed, R refreshes, M marks the selection read, S snoozes its reminders,
     /// X stops them (or resumes a stop), A runs its agent prompt, and the list takes the other
-    /// keys.
+    /// keys. A focused Retry leaves them to the page, but Enter.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        if !self.focus.is_focused(window) || keystroke.modifiers.modified() {
+        let on_retry = keystroke.key != "enter" && self.retry_focus.is_focused(window);
+        let on_page = self.focus.is_focused(window) || on_retry;
+        if !on_page || keystroke.modifiers.modified() {
             return;
         }
         let state = Self::state(cx).0;
@@ -340,9 +345,11 @@ impl Render for MergeRequestsPage {
         let header = Self::header(&state, &view, cx);
         let listed = matches!(state, PageState::Subscribed(_)) && view.listed;
         self.drop_unshown_snooze_menu(listed, &view.sections, window, cx);
+        let retry_shown = matches!(state, PageState::Subscribed(_)) && !view.banner.is_empty();
+        self.take_focus_from_gone_retry(retry_shown, window, cx);
         let body = match &state {
             PageState::Subscribed(_) if view.listed => self.lists(&view, window, cx),
-            PageState::Subscribed(_) if !view.banner.is_empty() => Self::not_listed(&view, cx),
+            PageState::Subscribed(_) if !view.banner.is_empty() => self.not_listed(&view, cx),
             _ => Self::message(&state, &url, cx),
         };
         div()
@@ -368,12 +375,29 @@ impl MergeRequestsPage {
     }
 
     /// The first poll failed: no list to keep, the error and Retry in the page's middle.
-    fn not_listed(view: &PollView, cx: &mut Context<Self>) -> Div {
-        let retry = Button::new("merge-requests-retry-first")
-            .label("Retry")
-            .primary()
-            .on_click(|_, _, cx| merge_request_poller::refresh(cx));
+    fn not_listed(&self, view: &PollView, cx: &mut Context<Self>) -> Div {
+        let retry = self
+            .retry_button("merge-requests-retry-first", view)
+            .primary();
         Self::centered(NOT_LISTED, Some(view.banner.join("\n")), Some(retry), cx)
+    }
+
+    /// Retry, busy while the refresh runs.
+    fn retry_button(&self, id: &'static str, view: &PollView) -> Button {
+        Button::new(id)
+            .label("Retry")
+            .loading(view.refreshing)
+            .track_focus(&self.retry_focus)
+            .on_click(|_, _, cx| merge_request_poller::refresh(cx))
+    }
+
+    /// A good refresh removed the focused Retry: the keyboard goes back to the page.
+    fn take_focus_from_gone_retry(&self, retry_shown: bool, window: &mut Window, cx: &mut App) {
+        if retry_shown || !self.retry_focus.is_focused(window) {
+            return;
+        }
+        let focus = self.focus.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
     }
 
     fn centered(

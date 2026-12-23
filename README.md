@@ -756,7 +756,7 @@ Until it is connected (no GitLab URL, no token stored for it, or a credential st
 read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on the
 Merge Requests page. Connected with no project subscribed, it says so with **Subscribe to projects**
 (also Enter), which opens the project picker. Once projects are subscribed, the page lists their
-open merge requests in two sections: **Mine** (yours, Drafts included with a Draft chip) and **To
+open merge requests in two sections: **Mine** (yours, Drafts included with a Draft label) and **To
 review** (everyone else's; their Drafts are hidden, counted on a muted line), each with its count.
 In each section the merge requests are grouped under a header per project (its path and count). A
 row shows the title with its review state at the right (an icon and its text), then the !iid, the
@@ -769,21 +769,23 @@ thread), "No open threads". In To review: "Waiting for review" (nobody but the a
 "To re-check" (the author pushed, or answered in a thread you wrote in, since your last comment),
 "Waiting on author" (you commented, nothing since), "Reviewed by others" (others commented, you
 didn't). "State unknown" means its comments couldn't be read; it is read again at the next check.
-The first state of each section and "To re-check" are highlighted. Each section lists first the
+The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
-first, then the longest waiting (least recently updated). A click or Enter opens it in the browser
-and marks it read for the alerts; right-click offers Open in browser (the same), Copy link,
-**Run <prompt>** when an agent prompt is set for its state (see below), and on a merge request
-already reminded of (see the reminders below) **Snooze** and **Stop reminding**.
-A merge request with something new (see the count below) has a green dot at the left of its title,
+first, then the longest waiting (least recently updated). A click on the row or on the **Open in
+browser** button before its title, or Enter, opens it in the browser and marks it read for the
+alerts; right-click offers Open in browser (the same), Copy link, **Run <prompt>** when an agent
+prompt is set for its state (see below), and on a merge request already reminded of (see the
+reminders below) **Snooze** and **Stop reminding**.
+A merge request with something new (see the count below) has a green dot at the left of its button,
 like a tab Ready for review, and its project header one after its count; opening it or **Mark as
 read** (right-click, shown only then; it doesn't open the browser) clears it. Up/Down, Home/End and
 PageUp/PageDown move through both sections; **M** marks the selected one read; **S** and **X**
 snooze or stop its reminders; **A** runs its agent prompt. The header shows "Updated HH:MM" (the
 last good refresh), **Refresh** (also R) and **Projects** (also P, the same picker). A failed
-refresh keeps the last lists under a banner naming the error, with Retry; a project that fails
-alone (deleted, no access) is named there while the others list. A rejected token stops checking
-until the URL or token changes or you refresh.
+refresh keeps the last lists under a banner naming the error, with Retry; Refresh and Retry show a
+spinner while a refresh runs (half a second at least), and another click or R then does nothing. A
+project that fails alone (deleted, no access) is named there while the others list. A rejected
+token stops checking until the URL or token changes or you refresh.
 
 **Run <prompt>** (or A) starts an agent on the merge request with the prompt set for its state in
 Settings → Merge Requests → Agent prompts, e.g. `/gitlab-mr-review !112` on one waiting for your

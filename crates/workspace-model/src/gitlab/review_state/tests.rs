@@ -348,7 +348,7 @@ fn system_notes_count_for_nobody() {
 }
 
 #[test]
-fn chips_read_as_text_with_an_icon_and_only_the_first_states_and_recheck_are_accented() {
+fn labels_read_as_text_with_an_icon_and_only_the_first_states_and_recheck_are_accented() {
     assert_eq!(
         ReviewState::ThreadsToAddress(1).text(),
         "1 thread to address"

@@ -56,7 +56,7 @@ impl PromptSlot {
         }
     }
 
-    /// The settings row's title: the state's chip text (without Mine's count).
+    /// The settings row's title: the state's label text (without Mine's count).
     pub fn title(self) -> &'static str {
         match self {
             Self::MineThreads => "Threads to address",

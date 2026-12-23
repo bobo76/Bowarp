@@ -9,8 +9,107 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
+### Merge Requests
+
+The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
+
+- **Show a toast when a merge request's review moves on**, not only when one is opened, leaves
+  Draft or gets a comment on yours (today's alerts). When a check finds that someone else:
+  - approved yours: "Approved by <name>" ("Approved by 2" for several new ones);
+  - resolved the last open thread on yours: "No open threads". Read `resolved_by` from the
+    discussion notes (`review_state.rs`) to leave out threads the user resolved; no toast when
+    GitLab doesn't send it;
+  - pushed or replied on theirs after the user's last comment: "To re-check", once until the
+    user comments again.
+
+  No toast for the rest: an approval withdrawn (the user's own push can reset approvals, and a
+  403/404 reads as nobody), "Reviewed by others" and approvals on others' merge requests
+  (comments there stay with the dot), a change of the thread count alone, or a change to or from
+  "State unknown".
+
+  Same rules as today's alerts: one toast per merge request, the summary past three, click
+  selects the row, none while the page shows or with In-app notifications off, never for the
+  user's own actions, nothing on a project's first check. A comment and the state change it
+  causes make one toast, the comment's. "To re-check" also sets the green dot and the count,
+  through a saved unseen mark cleared like the dot; the other two don't. Save the last alerted
+  state and approvers in `merge_requests.json` (an entry without them is recorded silently); add
+  the `AlertKind`s and the comparison in `workspace-model/src/gitlab/seen.rs`, unit-tested.
+  Update docs/features.md (the alerts line) and docs/ux-decisions.md "Alerts" and "Count".
+- **Show a toast when the pipeline of one of your merge requests fails** ("Pipeline failed"),
+  Drafts included, also when the user's own push started it; none for one that passes, runs or is
+  canceled. Same rules as the other alerts otherwise. It sets the green dot and the count,
+  through the unseen mark of the step above.
+  - The open merge requests list doesn't give the pipeline: read `head_pipeline` (id and status)
+    from the single merge request; check the `read_api` scope is enough. A pipeline ending may
+    not change the merge request's update time, so read it at every check, for the user's own
+    only (one more request each). A failed read leaves the review state and the last pipeline
+    as they were.
+  - Once per pipeline: save the last alerted id. One retried keeps its id, so failing again
+    stays silent (docs/known-limitations.md when built).
+  - With a comment or another alert in the same check, one toast says both ("<name> commented ·
+    Pipeline failed"), so the failure is never recorded without being shown.
+
+  Update docs/features.md and docs/ux-decisions.md ("Alerts", "Request budget").
+- **Show who the reviewers are on each merge request, with "you" in bold.** "Show reviewers"
+  (`gitlab_show_reviewers`) in Settings → Merge Requests, off by default (a plain `bool`, so the
+  lenient default fits), disabled with the Merge Requests page switch off. The assigned reviewers
+  come from `reviewers` in the open merge requests list already fetched (no extra request): add
+  them to `MergeRequest` (`workspace-model/src/gitlab/merge_requests.rs`), none when GitLab
+  doesn't send them. The words are made in `workspace-model`, unit-tested.
+  - On the row's second line, after the author in To review and after the !iid in Mine (which
+    shows no author), before the approval. The user is matched by user id and comes first.
+  - One: "Reviewer: **you**" or "Reviewer: Bob". Two: "Reviewers: **you**, Bob". More:
+    "Reviewers: **you** and 2", or "Reviewers: 3" without the user. All named on hover; nothing
+    when none is assigned.
+  - The line is one joined string today (`detail_line`): the bold needs styled text, still cut
+    with an ellipsis in a narrow window.
+
+  Off keeps today's rows. Update docs/features.md, README.md and docs/ux-decisions.md "Rows".
+- **Add a switch to list the merge requests you review first.** "List merge requests I review
+  first" (`gitlab_my_reviews_first`), off by default, same group and rules as "Show reviewers"
+  but independent of it. In To review, projects holding one the user is a reviewer of come first,
+  and those merge requests come first in their project; then today's order (state, then longest
+  waiting). Both the project order (`project_urgency`) and the row order (`by_state`) in
+  `merge_requests.rs`, unit-tested. Mine doesn't change; the list follows the switch at once.
+  Update docs/features.md, README.md and docs/ux-decisions.md "Rows".
+- **Add a switch to be notified only of the merge requests you review.** "Only notify me of merge
+  requests I review" (`gitlab_notify_my_reviews_only`), off by default, same group, independent of
+  the two above. On: toasts and reminders about others' merge requests come only for those the
+  user is a reviewer of; the user's own notify as today. One with no reviewer assigned doesn't
+  notify (the setting's description says so). The lists and green dots don't change.
+  - Alerts left out are still recorded as seen, so turning the switch off doesn't release old
+    toasts.
+  - Made a reviewer of a known merge request later: "You were asked to review", once, only with
+    the switch on. Save whether the user was a reviewer in `merge_requests.json` with the switch
+    off too (an entry without it is recorded silently).
+  - A reminder left out is skipped entirely: no toast, no alarm clock, nothing in the news count,
+    and not recorded as given. Clocks already showing follow the switch at once, as with the
+    Reminders switch.
+
+  Off keeps today's rule that every subscriber is a reviewer. Update docs/features.md, README.md
+  and docs/ux-decisions.md "Alerts".
+
 ### General
 
+- **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)
+  runs on the UI thread before the first frame: `launcher::discover` (PATH search, WSL
+  distros), `start_hooks`, `shell_integration::scripts_warning` (writes the scripts),
+  `InstanceLock::acquire`, settings and `tabs_file::load`, then each restored tab's spawn.
+  Measure each first (timing log, a network or WSL folder), then move what the first frame
+  doesn't need to a background thread (`cx.background_spawn`, crates/app/CLAUDE.md) and
+  apply it when ready: the window shows at once, tabs fill in as their sessions start.
+- **Add a switch to bring the window to the front when the wheel scrolls over it in the
+  background.** "Wheel brings the window to the front" (`wheel_activates_window`, off by
+  default; a plain `bool`, so the lenient default fits). Today a wheel over an inactive window
+  (Windows scrolls the window under the pointer) acts as if it were focused: wheel reports to a
+  mouse-tracking program, or Up/Down arrows on the alternate screen, which can move a background
+  Copilot or Claude Code through its history or menus unseen. On: a wheel over the inactive
+  window activates it (`window.activate_window()`) and focuses the terminal under the pointer,
+  then scrolls as usual, so the user sees what the wheel does. `TerminalView::on_scroll`
+  (`terminal_view/pointer.rs`) checks `window.is_window_active()`; activate once per gesture,
+  not per wheel event. If the system refuses the activation (Windows' foreground lock, some
+  Linux window managers), accept it: no fallback, the wheel scrolls as today; off keeps today's
+  behavior. List it in docs/known-limitations.md when built.
 - **Add OpenAI Codex CLI as a third agent**, with the same status (Working / Waiting / Ready for
   review) as Claude Code and Copilot CLI (the other agents are under "More agents" below).
   Found on `PATH` with the id `codex`, an icon and a `+` menu entry, a launch arguments
@@ -29,16 +128,6 @@ user would notice; the details after it are for whoever builds it. The target is
   command. "Bell and finished-command marks" (on): off means a bell, or a long command ending,
   in a tab that isn't selected leaves no mark. Merge with the planned "Long-command completion
   status" switch below, or keep that one under it; decide when building.
-- **Add a switch so the wheel never types into a program while the window is in the
-  background.** "Background wheel scrolls history only" (`background_wheel_history_only`,
-  off by default; a plain `bool`, so the lenient default fits). Today a wheel over an inactive
-  window (Windows scrolls the window under the pointer) does what it does when focused:
-  wheel reports to a mouse-tracking program, or Up/Down arrows on the alternate screen, which
-  can move a background Copilot or Claude Code through its history or menus. On:
-  `TerminalView::on_scroll` (`terminal_view/pointer.rs`) checks `window.is_window_active()`
-  and, when inactive, scrolls the scrollback (`WheelAction::Scrollback`) or, with none (the
-  alternate screen), does nothing. Never focuses or activates the window. Decide in
-  `mouse::wheel_action` (an `active` flag) so it stays unit-tested.
 - **List each command once in the history popup, keeping the copy run in the tab's folder.**
   Sort the matches first (run elsewhere, then run in the tab's folder next to the prompt), then
   drop the duplicates farthest from the prompt, so a command shows once, in its nearest place.
@@ -86,6 +175,7 @@ UX item IDs), in order:
 
   One shared formatter in `workspace-model`, unit-tested at the boundaries (59 s, 1 d,
   29 d 23 h, 30 d), used by the row, the hover card and the group hover card.
+
 - **Mark a background shell tab done (or failed) when a long command finishes**, like an
   agent tab is. When a command that ran longer than a threshold (default 10 s, in the settings
   file) ends while its tab isn't selected, the tab is marked done, or failed when the OSC 133
