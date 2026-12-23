@@ -53,7 +53,7 @@ Retros are about **the pipeline, not the step**: how to make the next run faster
 - Restate the agent's own section (and these bullets) in its prompt instead of asking it to read this whole plan.
 - First command: append `begin` with the task; last command, after the commit and the retro: append `end` with the outcome.
 - Stage files by path, never `git add -A`/`.`; leave files the agent didn't change alone. Never stage `pipeline/` (only this plan there is tracked); don't edit `pipeline/PIPELINE.md` (I commit it) or `CHANGELOG.md` (I write it at the squash).
-- "Before anything else, read these memory files:" + absolute paths of the entries for this agent (see "Project memory"), never their text; don't edit them.
+- "Before anything else, read these memory files:" + absolute paths of the entries for this agent (see "Project memory"), never their text, and the sections to read when only some matter (e.g. "Focus", "gpui tests"); don't edit them.
 - Final report: the library/platform facts the code relies on, each with the `file:line` that confirms it, so the next agent checks those lines instead of searching.
 - Run the toolchain memory's comment-width command right after each edit batch (and each doc edit), before the full test run.
 - Run `cargo test --no-fail-fast` once (agent 2 only when it commits a fix), tee it to a scratch file named with the slug (the scratchpad is shared) and count with the toolchain memory's test-count command.
