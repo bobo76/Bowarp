@@ -33,12 +33,14 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool) -> MergeReque
         from_fork: false,
         author_id,
         author: format!("User {author_id}"),
+        reviewers: Vec::new(),
         draft,
         created: 100,
         updated_at: String::new(),
         updated: 200,
         review: ReviewState::Unknown,
         approval: None,
+        reviewer_words: None,
     }
 }
 

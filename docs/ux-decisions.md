@@ -479,22 +479,26 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   projects sorted by their most urgent merge request, then by path; within a project, sorted
   by state, what waits on the user first, then longest waiting first. Keyboard order follows
   the drawn order and headers are not selectable. Click or Enter opens it in the browser;
-  right-click offers Open in browser and Copy link. [UX agent] An "Open in browser" button
-  (icon only, always shown, its tooltip without a key: Enter opens the selected row, not the
-  hovered one) comes before the title and does what a click on the row does; not a Tab stop, or
-  Tab would stop on every row. It is extra small so the row isn't taller, transparent at rest,
-  and hover and press tint it with the text color, since Ghost's hover background is the
-  hovered row's own color (rejected: outline, a border on every row). The second line starts
-  under the title, not under the button. [pipeline] The project header is a
-  muted sub-header (path, then count) quieter than the section header: not selectable, clickable or
-  collapsible. [pipeline] A merge request with something new (the Count's rule) has a green
-  dot, the sidebar's status dot in the Ready-for-review color, centered in the row's left
-  padding on the title line (the text doesn't move); its project header shows the same dot
-  after its count, the section headers none. "Mark as read" joins the right-click menu after
-  Copy link only on a row with the dot: it marks it read like opening it, without the browser.
-  [pipeline] A due reminder not yet seen shows an alarm-clock icon in the same spot (a shape,
-  not a second color; the dot wins when both apply), also on its project header when no row
-  there has the dot; Mark as read and M act on it too. [UX agent]
+  right-click offers Open in browser and Copy link. [UX agent] With "Show reviewers" on, the second
+  line says who the assigned reviewers are, after the author (after the !iid in Mine) and before the
+  approval, the user (matched by id) first as "you" in bold, same muted color: "Reviewer: Bob",
+  "Reviewers: you, Bob", past two "Reviewers: you and 2" or "Reviewers: 3"; nothing when nobody is
+  assigned. [user] Its tooltip names them all. In a narrow window the reviewers are cut first, with
+  an ellipsis, then the author; the approval and age never. [pipeline] An "Open in browser" button
+  (icon only, always shown, its tooltip without a key: Enter opens the selected row, not the hovered
+  one) comes before the title and does what a click on the row does; not a Tab stop, or Tab would
+  stop on every row. It is extra small so the row isn't taller, transparent at rest, and hover and
+  press tint it with the text color, since Ghost's hover background is the hovered row's own color
+  (rejected: outline, a border on every row). The second line starts under the title, not under the
+  button. [pipeline] The project header is a muted sub-header (path, then count) quieter than the
+  section header: not selectable, clickable or collapsible. [pipeline] A merge request with
+  something new (the Count's rule) has a green dot, the sidebar's status dot in the Ready-for-review
+  color, centered in the row's left padding on the title line (the text doesn't move); its project
+  header shows the same dot after its count, the section headers none. "Mark as read" joins the
+  right-click menu after Copy link only on a row with the dot: it marks it read like opening it,
+  without the browser. [pipeline] A due reminder not yet seen shows an alarm-clock icon in the same
+  spot (a shape, not a second color; the dot wins when both apply), also on its project header when
+  no row there has the dot; Mark as read and M act on it too. [UX agent]
 - **Keys on the page** (plain letters, like Git's S / U / B): Up/Down/Home/End/PageUp/PageDown
   move through both sections, Enter opens, R refreshes, P opens the project picker, M marks the
   selected row read without opening it (nothing when it isn't new) [pipeline], S and X snooze
@@ -613,6 +617,9 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Reminders switch too (value kept), like the subscription rows; either switch off disables the
   sliders. [pipeline] Off: no reminder toasts, clocks or counts. Sliders, like Check every,
   over a preset dropdown. [UX agent]
+- **"Show reviewers"**: a "Reviewers" group between the subscriptions and Reminders in Settings →
+  Merge Requests, with one switch, off by default, disabled with the page switch off (value kept).
+  [user] [pipeline: the group and its place]
 - **Snooze and Stop reminding live on the row, not the toast**: the right-click menu adds a
   "Snooze" submenu (1 hour, 4 hours, 1 day, 1 week) and "Stop reminding" on a row whose current
   state was reminded at least once, and the page keys S (the same presets as a menu at the

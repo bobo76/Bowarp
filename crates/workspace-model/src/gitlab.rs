@@ -14,6 +14,7 @@ pub mod proxy;
 pub mod reminder_hold;
 pub mod reminders;
 pub mod review_state;
+pub mod reviewers;
 pub mod seen;
 
 const DEFAULT_SCHEME: &str = "https";

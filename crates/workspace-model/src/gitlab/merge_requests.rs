@@ -18,6 +18,7 @@ use super::pipelines::Pipeline;
 use super::projects::Project;
 use super::reminders::{Reminder, Reminders};
 use super::review_state::{Activity, Key, NoteTimes, ReviewState, ReviewStates};
+use super::reviewers::{self, Reviewer, ReviewerWords};
 use crate::time::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 
 #[cfg(test)]
@@ -55,6 +56,8 @@ pub struct MergeRequest {
     pub from_fork: bool,
     pub author_id: u64,
     pub author: String,
+    /// The assigned reviewers, in GitLab's order (none when GitLab didn't send them).
+    pub reviewers: Vec<Reviewer>,
     pub draft: bool,
     /// When it was opened, in seconds since 1970 (0 when GitLab's text didn't read).
     pub created: i64,
@@ -67,6 +70,16 @@ pub struct MergeRequest {
     /// Who approved it, as its row says it, set by [`Board::sections`] (none until read, or
     /// when nobody approved).
     pub approval: Option<Arc<Approval>>,
+    /// Who its reviewers are, as its row says it, set by [`Board::sections`] (none when nobody
+    /// is assigned).
+    pub reviewer_words: Option<Arc<ReviewerWords>>,
+}
+
+impl MergeRequest {
+    /// Whether `user_id` is one of its assigned reviewers.
+    pub fn is_reviewer(&self, user_id: u64) -> bool {
+        reviewers::is_reviewer(&self.reviewers, user_id)
+    }
 }
 
 #[derive(Deserialize)]
@@ -79,7 +92,10 @@ struct MergeRequestJson {
     /// Missing on old servers: taken as the project's own.
     #[serde(default)]
     source_project_id: Option<u64>,
-    author: AuthorJson,
+    author: PersonJson,
+    /// Missing or null on servers without reviewers.
+    #[serde(default)]
+    reviewers: Option<Vec<PersonJson>>,
     #[serde(default)]
     draft: bool,
     /// The Draft flag before GitLab 14.
@@ -90,13 +106,23 @@ struct MergeRequestJson {
 }
 
 #[derive(Deserialize)]
-struct AuthorJson {
+struct PersonJson {
     id: u64,
     name: String,
 }
 
+impl PersonJson {
+    fn into_reviewer(self) -> Reviewer {
+        Reviewer {
+            id: self.id,
+            name: self.name,
+        }
+    }
+}
+
 impl MergeRequestJson {
     fn into_request(self, project: &Project) -> MergeRequest {
+        let reviewers = self.reviewers.unwrap_or_default();
         MergeRequest {
             project_id: project.id,
             project_path: project.path.clone(),
@@ -107,12 +133,17 @@ impl MergeRequestJson {
             from_fork: self.source_project_id.is_some_and(|id| id != project.id),
             author_id: self.author.id,
             author: self.author.name,
+            reviewers: reviewers
+                .into_iter()
+                .map(PersonJson::into_reviewer)
+                .collect(),
             draft: self.draft || self.work_in_progress,
             created: seconds(&self.created_at),
             updated: seconds(&self.updated_at),
             updated_at: self.updated_at,
             review: ReviewState::Unknown,
             approval: None,
+            reviewer_words: None,
         }
     }
 }
@@ -480,6 +511,8 @@ impl Board {
             let key = (request.project_id, request.iid);
             request.review = self.reviews.state(key);
             request.approval = self.reviews.approval(key);
+            request.reviewer_words =
+                reviewers::reviewer_words(&request.reviewers, user_id).map(Arc::new);
             sections.add(request, user_id);
         }
         group_by_project(&mut sections.mine);

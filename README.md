@@ -760,9 +760,11 @@ open merge requests in two sections: **Mine** (yours, Drafts included with a Dra
 review** (everyone else's; their Drafts are hidden, counted on a muted line), each with its count.
 In each section the merge requests are grouped under a header per project (its path and count). A
 row shows the title with its review state at the right (an icon and its text), then the !iid, the
-author (To review), who approved it ("Approved by you", "Approved by 2" or "Approved by you and
-2"; hover it for their names) and the age since the last update ("updated 3 d"; hover it for the
-created and updated dates). Approvals don't change the review state.
+author (To review), its reviewers when **Show reviewers** is on ("Reviewer: Bob", "Reviewers:
+**you**, Bob", "Reviewers: **you** and 2" or "Reviewers: 3"; hover it for their names), who approved
+it ("Approved by you", "Approved by 2" or "Approved by you and 2"; hover it for their names) and the
+age since the last update ("updated 3 d"; hover it for the created and updated dates). Approvals
+don't change the review state.
 States in Mine: "N threads to address" (open threads where you didn't write last),
 "Waiting for review" (nobody else wrote yet), "Waiting on reviewers" (you answered in every open
 thread), "No open threads". In To review: "Waiting for review" (nobody but the author wrote yet),
@@ -1130,6 +1132,11 @@ moved on GitLab keeps its subscription and shows its new path once a search list
 Merge Requests page switch off, the rows and the button are disabled and the subscriptions
 kept. **Check every** sets how often the subscribed projects' open merge requests are listed
 again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the switch off.
+
+**Show reviewers** (`gitlab_show_reviewers`, off by default) says on each merge request's row who
+the reviewers assigned on GitLab are, you first and in bold; nothing when nobody is assigned (see
+[Merge Requests page](#merge-requests-page)). Disabled with the Merge Requests page switch off,
+value kept.
 
 **Reminders** (`gitlab_reminders`, on by default) is followed by **Remind after**
 (`gitlab_remind_after_hours`) and **Remind again every** (`gitlab_remind_again_hours`), 1 to

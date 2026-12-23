@@ -12,12 +12,14 @@ fn request() -> MergeRequest {
         from_fork: false,
         author_id: 2,
         author: "Bob".to_owned(),
+        reviewers: Vec::new(),
         draft: false,
         created: 0,
         updated_at: String::new(),
         updated: 0,
         review: ReviewState::WaitingForReview,
         approval: None,
+        reviewer_words: None,
     }
 }
 

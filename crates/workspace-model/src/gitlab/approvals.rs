@@ -14,8 +14,8 @@ mod tests;
 
 const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
-/// How the user is named among the approvers.
-const YOU: &str = "you";
+/// How the user is named among the approvers and the reviewers.
+pub(super) const YOU: &str = "you";
 
 /// Someone who approved: their id and name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub fn approval_text(approvers: &[Approver], user_id: u64) -> Option<Approval> {
 }
 
 /// "a", "a and b", "a, b and c".
-fn name_list(names: &[&str]) -> String {
+pub(super) fn name_list(names: &[&str]) -> String {
     match names.split_last() {
         Some((last, [])) => (*last).to_owned(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),

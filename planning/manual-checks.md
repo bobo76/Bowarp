@@ -23,6 +23,14 @@ not what was already tested. Remove an entry once checked; a failed check become
   approval and age; the words keep the muted color on a hovered and a selected row and while the
   row's menu is open; the review state label stays "Waiting for review".
 
+- Merge request reviewers (a real GitLab with a second account; tests used canned answers and
+  checked the words, that the rows draw them with the switch on, and which part a narrow page
+  cuts, not their look or tooltip): with Settings → Merge Requests → Show reviewers on, a merge
+  request you and others review reads "Reviewers: you, Bob" or "Reviewers: you and 2" after its
+  author (after the !iid in Mine), only "you" bold and all in the muted color, also on a hovered
+  and a selected row; hovering names everyone, you first; a narrow page cuts the names with an
+  ellipsis before the author. The Reviewers group's look, disabled with the page switch off.
+
 - Merge request project folders (a real GitLab with a prompt set; Xvfb drove the settings rows:
   the suggestion with Use, the folder checks, the no-portal toast; gpui tests drove the run with
   stand-in sessions): with a desktop portal (GNOME, KDE) and on Windows/macOS, Browse… opens the

@@ -251,12 +251,14 @@ fn row(project_id: u64, iid: u64) -> MergeRequest {
         from_fork: false,
         author_id: 2,
         author: String::new(),
+        reviewers: Vec::new(),
         draft: false,
         created: 0,
         updated_at: String::new(),
         updated: 0,
         review: ReviewState::Unknown,
         approval: None,
+        reviewer_words: None,
     }
 }
 
@@ -1066,6 +1068,73 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
     assert!(h.drawn("merge-request-approval-0"), "Mine's row");
     assert!(!h.drawn("merge-request-approval-1"), "nobody approved");
     assert!(h.drawn("merge-request-age-0"), "the age still follows");
+}
+
+/// Merge request `iid` of `author` as GitLab lists it with `reviewers` (id, name).
+fn reviewed_request(iid: u64, author: u64, reviewers: &[(u64, &str)]) -> String {
+    let reviewers: Vec<String> = reviewers
+        .iter()
+        .map(|(id, name)| format!(r#"{{"id":{id},"name":"{name}"}}"#))
+        .collect();
+    let list = format!(r#""reviewers":[{}],"draft""#, reviewers.join(","));
+    merge_request(iid, author).replace(r#""draft""#, &list)
+}
+
+fn show_reviewers(h: &mut Harness, on: bool) {
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| settings.gitlab_show_reviewers = on);
+    });
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_rows_show_the_reviewers_only_with_the_switch_on(cx: &mut TestAppContext) {
+    let server = Server::default();
+    let requests = [
+        reviewed_request(1, 1, &[(2, "Bob")]),
+        reviewed_request(2, 2, &[(3, "Carol"), (1, "Ada")]),
+        reviewed_request(3, 2, &[]),
+    ];
+    lists(&server, &requests);
+    let mut h = open(cx, server);
+    assert!(!h.drawn("merge-request-reviewers-0") && !h.drawn("merge-request-reviewers-1"));
+    let asked = h.server.asked();
+    show_reviewers(&mut h, true);
+    assert!(h.drawn("merge-request-reviewers-0"), "Mine's row");
+    assert!(!h.drawn("merge-request-reviewers-2"), "nobody assigned");
+    let identity = h.bounds("merge-request-detail-1");
+    let reviewers = h.bounds("merge-request-reviewers-1");
+    let age = h.bounds("merge-request-age-1");
+    assert!(identity.right() <= reviewers.left() && reviewers.right() <= age.left());
+    show_reviewers(&mut h, false);
+    assert!(!h.drawn("merge-request-reviewers-0") && !h.drawn("merge-request-reviewers-1"));
+    assert_eq!(h.server.asked(), asked, "no extra request");
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_reviewers_give_way_before_the_author_and_the_age(cx: &mut TestAppContext) {
+    let server = Server::default();
+    let long = "Bartholomew Featherstonehaugh-Cholmondeley of Wolfeschlegelsteinhausen";
+    lists(&server, &[reviewed_request(1, 2, &[(1, "Ada"), (3, long)])]);
+    let mut h = open(cx, server);
+    show_reviewers(&mut h, true);
+    let width = |h: &mut Harness, selector| h.bounds(selector).size.width;
+    h.cx.simulate_resize(size(px(1200.), px(600.)));
+    let identity = width(&mut h, "merge-request-detail-0");
+    let reviewers = width(&mut h, "merge-request-reviewers-0");
+    let age = width(&mut h, "merge-request-age-0");
+    h.cx.simulate_resize(size(px(420.), px(600.)));
+    assert_eq!(width(&mut h, "merge-request-detail-0"), identity);
+    assert!(width(&mut h, "merge-request-reviewers-0") < reviewers);
+    assert_eq!(width(&mut h, "merge-request-age-0"), age);
+    let row = h.bounds("merge-request-0");
+    assert!(h.bounds("merge-request-age-0").right() <= row.right());
+    // Too narrow for the reviewers at all: the author is cut, the age still isn't.
+    h.cx.simulate_resize(size(px(190.), px(600.)));
+    assert!(width(&mut h, "merge-request-detail-0") < identity);
+    assert_eq!(width(&mut h, "merge-request-age-0"), age);
 }
 
 fn claude_installed(h: &mut Harness) {

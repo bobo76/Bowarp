@@ -13,21 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show who the reviewers are on each merge request, with "you" in bold.** "Show reviewers"
-  (`gitlab_show_reviewers`) in Settings → Merge Requests, off by default (a plain `bool`, so the
-  lenient default fits), disabled with the Merge Requests page switch off. The assigned reviewers
-  come from `reviewers` in the open merge requests list already fetched (no extra request): add
-  them to `MergeRequest` (`workspace-model/src/gitlab/merge_requests.rs`), none when GitLab
-  doesn't send them. The words are made in `workspace-model`, unit-tested.
-  - On the row's second line, after the author in To review and after the !iid in Mine (which
-    shows no author), before the approval. The user is matched by user id and comes first.
-  - One: "Reviewer: **you**" or "Reviewer: Bob". Two: "Reviewers: **you**, Bob". More:
-    "Reviewers: **you** and 2", or "Reviewers: 3" without the user. All named on hover; nothing
-    when none is assigned.
-  - The line is one joined string today (`detail_line`): the bold needs styled text, still cut
-    with an ellipsis in a narrow window.
-
-  Off keeps today's rows. Update docs/features.md, README.md and docs/ux-decisions.md "Rows".
 - **Add a switch to list the merge requests you review first.** "List merge requests I review
   first" (`gitlab_my_reviews_first`), off by default, same group and rules as "Show reviewers"
   but independent of it. In To review, projects holding one the user is a reviewer of come first,
