@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+## 0.4.20
+
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →
   Reviewers, off by default) keeps notifications and reminders to your own merge requests and
   those you are an assigned reviewer of, and tells you when you are asked to review one.
