@@ -7,6 +7,7 @@ use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::approvals;
 use workspace_model::gitlab::connection::{Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::CheckInterval;
+use workspace_model::gitlab::pipelines;
 use workspace_model::gitlab::review_state::ReviewState;
 use workspace_model::gitlab::seen::AlertKind;
 
@@ -35,8 +36,8 @@ impl Server {
             .insert(path.to_owned(), outcome);
     }
 
-    /// The paths asked since the last call, but the merge requests' discussions, versions and
-    /// approvals.
+    /// The paths asked since the last call, but the merge requests' discussions, versions,
+    /// approvals and pipelines.
     fn take(&self) -> Vec<String> {
         self.take_all()
             .into_iter()
@@ -115,6 +116,12 @@ fn reply_review(server: &Server, iid: u64, discussions: &str) {
     let [notes, versions, _] = review_paths(iid);
     server.reply(&notes, ok(discussions));
     server.reply(&versions, ok(r#"[{"created_at":"2026-12-01T10:00:00Z"}]"#));
+}
+
+/// Merge request `iid` of project 3's pipeline is `id`, with that status.
+fn reply_pipeline(server: &Server, iid: u64, id: u64, status: &str) {
+    let body = format!(r#"{{"iid":{iid},"head_pipeline":{{"id":{id},"status":"{status}"}}}}"#);
+    server.reply(&pipelines::pipeline_path((3, iid)), ok(&body));
 }
 
 /// Bob's open thread on a merge request.
@@ -566,15 +573,19 @@ fn review_states_are_read_only_for_merge_requests_that_changed(cx: &mut TestAppC
     let mut asked = server.take_all()[2..].to_vec();
     asked.sort();
     let mut expected = [review_paths(1), review_paths(2)].concat();
+    expected.push(pipelines::pipeline_path((3, 1)));
     expected.sort();
-    assert_eq!(asked, expected, "both, not the hidden Draft (3)");
+    assert_eq!(
+        asked, expected,
+        "both, not the hidden Draft (3); the pipeline of mine"
+    );
     let sections = shown(cx).sections;
     assert_eq!(sections.mine[0].review, ReviewState::ThreadsToAddress(1));
     assert_eq!(sections.to_review[0].review, ReviewState::WaitingForReview);
     advance(cx, FIVE_MINUTES);
     assert_eq!(
         server.take_all()[2..],
-        review_paths(1),
+        [&review_paths(1)[..], &[pipelines::pipeline_path((3, 1))]].concat(),
         "nothing changed: only my own merge request (1) is read again"
     );
     server.reply(&path(3), lists("2026-12-09T10:00:00Z"));
@@ -651,15 +662,7 @@ fn a_429_on_a_review_read_stops_the_reads_and_waits(cx: &mut TestAppContext) {
     for iid in 2..=CONCURRENT_REVIEWS as u64 + 1 {
         reply_review(&server, iid, "[]");
     }
-    let limited = HttpOutcome::Answer {
-        status: 429,
-        body: String::new(),
-        headers: Headers {
-            retry_after: Some("600".to_owned()),
-            ..Headers::default()
-        },
-    };
-    server.reply(&review_paths(1)[0], limited);
+    server.reply(&review_paths(1)[0], limited());
     start_polling(cx);
     let asked = server.take_all();
     let last = review_paths(CONCURRENT_REVIEWS as u64 + 1);
@@ -860,6 +863,70 @@ fn an_approval_and_the_last_thread_resolved_make_one_alert(cx: &mut TestAppConte
     assert_eq!(texts, ["group/p3 !1 · Approved by Carol · No open threads"]);
     assert_eq!(count(cx), 0, "neither sets the dot");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_failed_pipeline_alerts_and_counts_even_when_the_review_read_fails(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("pipeline");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 1, true)]));
+    reply_review(&server, 1, "[]");
+    reply_pipeline(&server, 1, 31, "running");
+    start_polling(cx);
+    assert_eq!((raised(cx).0, count(cx)), (0, 0));
+
+    let [notes, ..] = review_paths(1);
+    server.reply(&notes, status(500));
+    reply_pipeline(&server, 1, 31, "failed");
+    advance(cx, FIVE_MINUTES);
+    let failed = |polls| (polls, vec![((3, 1), AlertKind::PipelineFailed)]);
+    assert_eq!((raised(cx), count(cx)), (failed(1), 1));
+
+    server.reply(&notes, ok("[]"));
+    advance(cx, FIVE_MINUTES);
+    server.reply(&pipelines::pipeline_path((3, 1)), status(500));
+    advance(cx, FIVE_MINUTES);
+    let view = shown(cx);
+    assert_eq!((raised(cx).0, count(cx)), (1, 1), "once, until read");
+    assert_eq!(view.sections.mine[0].review, ReviewState::WaitingForReview);
+    assert!(
+        view.banner.is_empty(),
+        "a failed pipeline read shows nothing"
+    );
+    reply_pipeline(&server, 1, 32, "failed");
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(raised(cx), failed(2), "the next pipeline");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn limited() -> HttpOutcome {
+    HttpOutcome::Answer {
+        status: 429,
+        body: String::new(),
+        headers: Headers {
+            retry_after: Some("600".to_owned()),
+            ..Headers::default()
+        },
+    }
+}
+
+#[gpui::test]
+fn a_429_on_a_pipeline_waits_and_one_on_a_review_asks_no_pipeline(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    server.reply(&path(3), list(&[merge_request(1, 1, false)]));
+    reply_review(&server, 1, "[]");
+    let pipeline = pipelines::pipeline_path((3, 1));
+    server.reply(&pipeline, limited());
+    start_polling(cx);
+    assert!(server.take_all().contains(&pipeline));
+    advance(cx, FIVE_MINUTES);
+    assert!(server.take_all().is_empty(), "Retry-After is longer");
+    server.reply(&review_paths(1)[0], limited());
+    advance(cx, FIVE_MINUTES);
+    let asked = server.take_all();
+    assert!(asked.contains(&review_paths(1)[0]));
+    assert!(!asked.contains(&pipeline));
 }
 
 fn kept_version(cx: &mut TestAppContext) -> Option<u64> {

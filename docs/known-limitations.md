@@ -412,22 +412,24 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   user id, so a merge request you opened under another account lists in To review. Ages and
   "Updated HH:MM" are recomputed only when the page redraws (a refresh, a key, a click), not on
   a timer. A `Retry-After` given as a date (not seconds) waits 60 s.
-- Merge request alerts: any note by someone else counts as a comment, bots and CI included.
-  Two instances checking at the same moment can both toast the same alert, and an entry lost to a
-  write racing another instance's alerts once more. Alerts come only at each check (every
-  "Check every" minutes), and nothing alerts while the app is closed (what changed meanwhile
-  alerts at the next start). Who moved a merge request out of Draft isn't known: you doing it
-  on someone else's alerts you too. Nor is who pushed: your own push to someone else's merge
-  request you commented on alerts "To re-check". "No open threads" needs GitLab to say who
-  resolved the last thread; the last open one deleted, not resolved, also says it when someone
-  else resolved the one before. An approvals request answered 403/404 once reads as nobody, so
-  the approvals alert again after it. Note times are kept to the second. A merge request past a
-  project's first 2,000 alerts as opened once newer ones close and it enters the list. Pressing
+- Merge request alerts: any note by someone else counts as a comment, bots and CI included. Two
+  instances checking at the same moment can both toast the same alert, and an entry lost to a write
+  racing another instance's alerts once more. Alerts come only at each check (every "Check every"
+  minutes), and nothing alerts while the app is closed (what changed meanwhile alerts at the next
+  start). Who moved a merge request out of Draft isn't known: you doing it on someone else's alerts
+  you too. Nor is who pushed: your own push to someone else's merge request you commented on alerts
+  "To re-check". "No open threads" needs GitLab to say who resolved the last thread; the last open
+  one deleted, not resolved, also says it when someone else resolved the one before. An approvals
+  request answered 403/404 once reads as nobody, so the approvals alert again after it. A failed
+  pipeline retried keeps its id, so failing again stays silent; one the token's user may not see
+  never alerts. Only the pipeline of the last commit at each check counts: one that failed and was
+  replaced between two checks doesn't alert. Note times are kept to the second. A merge request past
+  a project's first 2,000 alerts as opened once newer ones close and it enters the list. Pressing
   Refresh or changing the settings at the very moment a check is saving drops its alerts. If
-  `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with
-  a log warning, until it can; a "To re-check" found by a skipped check alerts only once that
-  merge request is updated again or the app restarts (others' are read only when updated). A
-  missing or broken file counts as nothing seen.
+  `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with a log
+  warning, until it can; a "To re-check" found by a skipped check alerts only once that merge
+  request is updated again or the app restarts (others' are read only when updated). A missing or
+  broken file counts as nothing seen.
 - Merge request reminders: a Draft marked ready on GitLab before 14 (other note text: "unmarked
   as a Work In Progress") counts "ready for" from the creation time, so a long-open Draft
   readied today reminds at once. Reminders come only at checks while the app runs (one due while
@@ -449,23 +451,23 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   branch whose local copy has diverged from `origin` is refused before switching (an error
   toast says so, nothing changes, no tab opens): reconcile it yourself. Two runs started at
   once in the same folder can make git refuse the second (its lock is taken).
-- Merge request count: it shows only after the first check of each run, and a merge request
-  opened in another instance leaves this one's count at the next check. Your own new merge
-  requests never count until someone else comments. Merge requests first seen by a version
-  without the count count as opened. A comment counts once the merge request's comments are
-  read (the check after its update).
+- Merge request count: it shows only after the first check of each run, and a merge request opened
+  in another instance leaves this one's count at the next check. Your own new merge requests never
+  count until someone else comments or their pipeline fails. Merge requests first seen by a version
+  without the count count as opened. A comment counts once the merge request's comments are read
+  (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
   Approvals don't count as a review, so an approved merge request with no comment still waits for
-  review (and keeps its "no review yet" reminders); its row says who approved it. Approvals are
-  read with the comments, so only once the merge request was updated (GitLab's approval note
-  updates it); an instance or project answering the approvals request with 403/404 shows none.
-  Pushes come from diff versions: a rebase or a force-push counts as a push (To re-check) even
-  when nothing changed. Only the first 2,000 threads and versions of a merge request are read
-  (20 pages of 100). A state that couldn't be read shows "State unknown" until the next check
-  reads it. Others' Drafts are never read (they are hidden). Your own merge requests are read at
-  every check (2+ requests each, as resolving a thread may not change their update time), others'
-  only once updated.
+  review (and keeps its "no review yet" reminders); its row says who approved it. Approvals are read
+  with the comments, so only once the merge request was updated (GitLab's approval note updates it);
+  an instance or project answering the approvals request with 403/404 shows none. Pushes come from
+  diff versions: a rebase or a force-push counts as a push (To re-check) even when nothing changed.
+  Only the first 2,000 threads and versions of a merge request are read (20 pages of 100). A state
+  that couldn't be read shows "State unknown" until the next check reads it. Others' Drafts are
+  never read (they are hidden). Your own merge requests are read at every check (4+ requests each,
+  as resolving a thread or a pipeline ending may not change their update time), others' only once
+  updated.
 - A merge request's agent prompt (Run <prompt>, A) checks only this machine for the agent: from
   a remote tab the item is disabled when the agent isn't installed here, although the tab would
   open on the host, and the Windows `.cmd` check doesn't apply to the host. A one-word Claude

@@ -159,10 +159,10 @@ directly to model APIs.
   threads to address, to re-check) and who approved it, a dot on the ones with something new
   since the user last opened them (cleared by opening, or by "Mark as read"), and a link to
   open it in the browser.
-- Alert the user when someone else opens a merge request in a subscribed project, or moves one
-  out of Draft, when someone comments on, approves or resolves the last open thread of one of the
-  user's merge requests, and when someone else's needs a re-check (its author pushed or replied
-  after the user's last comment).
+- Alert the user when someone else opens a merge request in a subscribed project, or moves one out
+  of Draft, when someone comments on, approves or resolves the last open thread of one of the user's
+  merge requests, when the pipeline of one of those fails, and when someone else's needs a re-check
+  (its author pushed or replied after the user's last comment).
 - Remind, while a merge request is open and not a Draft:
   - nobody has reviewed it yet: every subscriber but its author;
   - reviewers commented and its author has not started (no reply to a thread, no push since

@@ -15,8 +15,8 @@
 //! [`stop_reminders`], [`resume_reminders`], kept in the same file).
 //! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions, diff versions and approvals of the merge requests whose `updated_at` changed
-//! since they were read (their review states and approvers), a few at a time; a failed read
-//! keeps that state.
+//! since they were read (their review states and approvers), a few at a time, then the pipeline
+//! of each of the user's own (for its alert only); a failed read keeps what was last read.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
@@ -33,6 +33,7 @@ use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::merge_requests::{
     self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, Sections,
 };
+use workspace_model::gitlab::pipelines::{self, Pipeline};
 use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
@@ -724,11 +725,19 @@ async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcom
     let user_id = merge_requests::user_answer(user, &target.url)?;
     let projects = list_projects(target, &token, fetch, cx).await;
     let stale = cx.update(|cx| stale_reviews(user_id, &projects, cx));
-    let reviews = read_reviews(target, &token, stale, fetch, cx).await;
+    let reviews = read_requests(target, &token, stale, fetch, ReviewRequest::read, cx).await;
+    let own = if merge_requests::rate_limited(&reviews) {
+        Vec::new()
+    } else {
+        merge_requests::own_requests(user_id, &projects)
+    };
+    let pipelines =
+        read_requests(target, &token, own, fetch, ReviewRequest::read_pipeline, cx).await;
     Ok(Polled {
         user_id,
         projects,
         reviews,
+        pipelines,
     })
 }
 
@@ -743,17 +752,18 @@ fn stale_reviews(
         .unwrap_or_default()
 }
 
-/// Each stale merge request's discussions, versions and approvals, [`CONCURRENT_REVIEWS`] at a
-/// time; none after a batch that hit a 429.
-async fn read_reviews(
+/// What `read` gives of each merge request of `keys` (its activity, or its pipeline),
+/// [`CONCURRENT_REVIEWS`] at a time; none after a batch that hit a 429.
+async fn read_requests<T: Send + 'static>(
     target: &Target,
     token: &Arc<str>,
-    stale: Vec<Key>,
+    keys: Vec<Key>,
     fetch: &Fetch,
+    read: fn(&ReviewRequest) -> Result<T, Failure>,
     cx: &AsyncApp,
-) -> Vec<(Key, Result<Activity, Failure>)> {
-    let mut reviews = Vec::with_capacity(stale.len());
-    for batch in stale.chunks(CONCURRENT_REVIEWS) {
+) -> Vec<(Key, Result<T, Failure>)> {
+    let mut answers = Vec::with_capacity(keys.len());
+    for batch in keys.chunks(CONCURRENT_REVIEWS) {
         let batch = batch.iter().map(|&key| {
             let request = ReviewRequest {
                 url: target.url.clone(),
@@ -761,18 +771,15 @@ async fn read_reviews(
                 token: token.clone(),
                 fetch: fetch.clone(),
             };
-            cx.background_spawn(async move { request.run() })
+            cx.background_spawn(async move { (key, read(&request)) })
         });
-        reviews.extend(join_all(batch).await);
-        if reviews
-            .iter()
-            .any(|(_, read)| matches!(read, Err(Failure::RateLimited(_))))
-        {
-            // The rest keep their last states and are read at the poll after the wait.
+        answers.extend(join_all(batch).await);
+        if merge_requests::rate_limited(&answers) {
+            // The rest keep what was last read and are read at the poll after the wait.
             break;
         }
     }
-    reviews
+    answers
 }
 
 /// The stored token, read again (another instance may have changed it).
@@ -809,10 +816,7 @@ async fn list_projects(
             cx.background_spawn(async move { request.run() })
         });
         lists.extend(join_all(batch).await);
-        if lists
-            .iter()
-            .any(|(_, list)| matches!(list, Err(Failure::RateLimited(_))))
-        {
+        if merge_requests::rate_limited(&lists) {
             // The rest keep their last lists until the poll after the wait.
             break;
         }
@@ -829,8 +833,8 @@ struct ProjectRequest {
     fetch: Fetch,
 }
 
-/// One merge request's discussions then diff versions, page by page, then its approvals, off
-/// the UI thread.
+/// Reads one merge request, off the UI thread: its discussions then diff versions, page by page,
+/// then its approvals ([`Self::read`]), or its pipeline.
 struct ReviewRequest {
     url: Arc<str>,
     key: Key,
@@ -843,10 +847,6 @@ struct ReviewRequest {
 type PageAnswer<T> = fn(HttpOutcome, &str) -> Result<Page<T>, Failure>;
 
 impl ReviewRequest {
-    fn run(self) -> (Key, Result<Activity, Failure>) {
-        (self.key, self.read())
-    }
-
     fn read(&self) -> Result<Activity, Failure> {
         let discussions = self.read_pages(
             review_state::discussions_path,
@@ -863,6 +863,12 @@ impl ReviewRequest {
         let path = approvals::approvals_path(self.key);
         let outcome = (self.fetch)(&self.url, &path, &self.token);
         approvals::approvals_answer(outcome, &self.url)
+    }
+
+    fn read_pipeline(&self) -> Result<Option<Pipeline>, Failure> {
+        let path = pipelines::pipeline_path(self.key);
+        let outcome = (self.fetch)(&self.url, &path, &self.token);
+        pipelines::pipeline_answer(outcome, &self.url)
     }
 
     fn read_pages<T>(
