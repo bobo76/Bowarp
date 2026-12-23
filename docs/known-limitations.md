@@ -430,6 +430,10 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   warning, until it can; a "To re-check" found by a skipped check alerts only once that merge
   request is updated again or the app restarts (others' are read only when updated). A missing or
   broken file counts as nothing seen.
+- Only notify me of merge requests I review: GitLab doesn't say who assigned a reviewer, so making
+  yourself one also alerts "You were asked to review". Being removed and asked again between two
+  checks, or asked for a new review while still a reviewer, doesn't alert. On a server that sends no
+  reviewers, others' merge requests never notify with the switch on.
 - Merge request reminders: a Draft marked ready on GitLab before 14 (other note text: "unmarked
   as a Work In Progress") counts "ready for" from the creation time, so a long-open Draft
   readied today reminds at once. Reminders come only at checks while the app runs (one due while

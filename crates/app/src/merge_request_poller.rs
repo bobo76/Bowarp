@@ -12,7 +12,8 @@
 //! alerts) and which listed merge requests have one the user hasn't seen (the rows' clocks,
 //! [`PollView::reminder_keys`], also counted), from the reminders the board last read, and
 //! where the reminded ones stand ([`PollView::reminder_holds`]: [`snooze`],
-//! [`stop_reminders`], [`resume_reminders`], kept in the same file).
+//! [`stop_reminders`], [`resume_reminders`], kept in the same file). "Only notify me of merge
+//! requests I review" ([`NotifyScope`]) leaves the others' out of the alerts and reminders.
 //! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions, diff versions and approvals of the merge requests whose `updated_at` changed
 //! since they were read (their review states and approvers), a few at a time, then the pipeline
@@ -39,6 +40,7 @@ use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
+use workspace_model::gitlab::reviewers::NotifyScope;
 use workspace_model::gitlab::seen::{Alert, Changed, Reminding, SeenFile, SeenState, Snapshot};
 
 use crate::gitlab_connection::{self, Fetch};
@@ -105,6 +107,8 @@ pub struct MergeRequestPoller {
     new_keys: Arc<BTreeSet<Key>>,
     /// The reminders switch and the page's, as last followed: off, no clock.
     reminders_on: bool,
+    /// "Only notify me of merge requests I review", as last followed: whose have clocks.
+    notify_scope: NotifyScope,
     /// The listed merge requests with a reminder not seen, by [`Self::seen_state`].
     reminder_keys: Arc<BTreeSet<Key>>,
     /// Where the reminders of the listed merge requests reminded for their state stand, by
@@ -384,6 +388,7 @@ fn read_token_if_wanted(cx: &mut App) {
 fn sync(cx: &mut App) {
     read_token_if_wanted(cx);
     follow_reminders_switch(cx);
+    follow_notify_scope(cx);
     follow_review_order(cx);
     let wanted = wanted(cx);
     let current = cx
@@ -410,6 +415,20 @@ fn follow_reminders_switch(cx: &mut App) {
     if on != current {
         let poller = poller_mut(cx);
         poller.reminders_on = on;
+        poller.find_new();
+    }
+}
+
+/// "Only notify me of merge requests I review" turned: the clocks follow at once, without a poll.
+fn follow_notify_scope(cx: &mut App) {
+    let scope = settings_file::settings(cx).notify_scope();
+    let current = cx
+        .try_global::<MergeRequestPoller>()
+        .map(|poller| poller.notify_scope)
+        .unwrap_or_default();
+    if scope != current {
+        let poller = poller_mut(cx);
+        poller.notify_scope = scope;
         poller.find_new();
     }
 }
@@ -511,23 +530,25 @@ impl MergeRequestPoller {
         }
     }
 
-    /// The listed merge requests with a reminder not seen by `state`; none while off.
+    /// The listed merge requests that may remind the user; none while reminders are off.
+    fn reminding_requests(&self) -> impl Iterator<Item = &MergeRequest> {
+        let user_id = self.board.user_id().filter(|_| self.reminders_on);
+        self.sections.requests().filter(move |request| {
+            user_id.is_some_and(|user_id| self.notify_scope.notifies(request, user_id))
+        })
+    }
+
+    /// The listed merge requests with a reminder not seen by `state`.
     fn reminded_in(&self, state: &SeenState) -> BTreeSet<Key> {
-        if !self.reminders_on {
-            return BTreeSet::new();
-        }
         let reminder = |key| self.board.reminder(key);
-        state.reminder_keys(&self.board_url, self.sections.requests(), reminder)
+        state.reminder_keys(&self.board_url, self.reminding_requests(), reminder)
     }
 
     /// Where the reminders of the listed merge requests reminded for their state stand by
-    /// `state`; none while off.
+    /// `state`.
     fn holds_in(&self, state: &SeenState) -> BTreeMap<Key, ReminderHold> {
-        if !self.reminders_on {
-            return BTreeMap::new();
-        }
         let reminder = |key| self.board.reminder(key);
-        state.reminder_holds(&self.board_url, self.sections.requests(), reminder)
+        state.reminder_holds(&self.board_url, self.reminding_requests(), reminder)
     }
 
     /// The listed merge requests with something new by `state`.
@@ -682,7 +703,7 @@ async fn check_alerts(
     let Ok(user_id) = outcome.as_ref().map(|polled| polled.user_id) else {
         return (outcome, SeenCheck::default());
     };
-    let Some((seen, kept, delays)) = cx.update(|cx| seen_and_reminders(user_id, cx)) else {
+    let Some(inputs) = cx.update(|cx| check_inputs(user_id, cx)) else {
         return (outcome, SeenCheck::default());
     };
     let (url, projects) = (target.url.clone(), target.projects.clone());
@@ -691,11 +712,12 @@ async fn check_alerts(
             |_| SeenCheck::default(),
             |polled| {
                 let reminding = Reminding {
-                    delays,
-                    now: jiff::Timestamp::now().as_second(),
-                    reminders: reminders::poll_reminders(polled, &kept),
+                    scope: inputs.scope,
+                    delays: inputs.delays,
+                    now: now(),
+                    reminders: reminders::poll_reminders(polled, &inputs.kept),
                 };
-                check_seen(&seen, &url, &projects, polled, &reminding)
+                check_seen(&inputs.seen, &url, &projects, polled, &reminding)
             },
         );
         (outcome, checked)
@@ -703,19 +725,26 @@ async fn check_alerts(
     .await
 }
 
-/// `merge_requests.json` (none: no check), the reminders the board last read for `user_id`
-/// (shared, not copied) and the reminder delays (none while off).
-fn seen_and_reminders(
-    user_id: u64,
-    cx: &App,
-) -> Option<(Arc<SeenFile>, Reminders, Option<ReminderDelays>)> {
+/// What a check takes from the poller and the settings.
+struct CheckInputs {
+    seen: Arc<SeenFile>,
+    /// The reminders the board last read (shared, not copied).
+    kept: Reminders,
+    /// None while reminders are off.
+    delays: Option<ReminderDelays>,
+    scope: NotifyScope,
+}
+
+/// The inputs of a check for `user_id`; none without `merge_requests.json`: no check.
+fn check_inputs(user_id: u64, cx: &App) -> Option<CheckInputs> {
     let poller = cx.try_global::<MergeRequestPoller>()?;
-    let delays = settings_file::settings(cx).reminder_delays();
-    Some((
-        poller.seen.clone()?,
-        poller.board.reminders(user_id),
-        delays,
-    ))
+    let settings = settings_file::settings(cx);
+    Some(CheckInputs {
+        seen: poller.seen.clone()?,
+        kept: poller.board.reminders(user_id),
+        delays: settings.reminder_delays(),
+        scope: settings.notify_scope(),
+    })
 }
 
 /// [`SeenFile::check`] for the subscribed `projects`; a failed read or write is only logged

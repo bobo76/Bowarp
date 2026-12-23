@@ -35,6 +35,14 @@ const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "r
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
 const REVIEWER_KEYWORDS: [&str; 5] = ["gitlab", "merge", "reviewer", "review", "assigned"];
+const NOTIFY_KEYWORDS: [&str; 6] = [
+    "gitlab",
+    "merge",
+    "reviewer",
+    "notification",
+    "toast",
+    "alert",
+];
 const REMINDER_KEYWORDS: [&str; 6] = ["gitlab", "merge", "remind", "stuck", "review", "hours"];
 const PROMPT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "agent", "prompt", "claude", "copilot"];
 const CHECKOUT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "branch", "checkout", "fetch", "switch"];
@@ -137,12 +145,17 @@ fn prompt_row(slot: PromptSlot) -> SettingItem {
     .keywords(PROMPT_KEYWORDS)
 }
 
-/// "Show reviewers" and the order of To review (disabled while the page's switch is off).
+/// "Show reviewers", the order of To review and whose merge requests notify (disabled while the
+/// page's switch is off).
 fn reviewers_group() -> SettingGroup {
     SettingGroup::new()
         .title("Reviewers")
         .description("The reviewers assigned to each merge request on GitLab.")
-        .items([show_reviewers_row(), my_reviews_first_row()])
+        .items([
+            show_reviewers_row(),
+            my_reviews_first_row(),
+            notify_my_reviews_row(),
+        ])
 }
 
 fn show_reviewers_row() -> SettingItem {
@@ -170,6 +183,20 @@ fn my_reviews_first_row() -> SettingItem {
         subscriptions_editable,
     )
     .keywords(REVIEWER_KEYWORDS)
+}
+
+fn notify_my_reviews_row() -> SettingItem {
+    gated_switch_row(
+        "Only notify me of merge requests I review",
+        "Toasts and reminders about others' merge requests come only for those you are a \
+         reviewer of: one with no reviewer assigned doesn't notify. Yours still do.",
+        SettingsField::new(
+            |settings| settings.gitlab_notify_my_reviews_only,
+            |settings, value| settings.gitlab_notify_my_reviews_only = value,
+        ),
+        subscriptions_editable,
+    )
+    .keywords(NOTIFY_KEYWORDS)
 }
 
 /// The Reminders switch (disabled while the page's switch is off), then its two delays

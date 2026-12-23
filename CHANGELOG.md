@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →
+  Reviewers, off by default) keeps notifications and reminders to your own merge requests and
+  those you are an assigned reviewer of, and tells you when you are asked to review one.
+
 - Merge Requests page: "List merge requests I review first" (Settings → Merge Requests →
   Reviewers, off by default) puts those you are an assigned reviewer of, and their projects, at
   the top of To review.

@@ -1224,6 +1224,26 @@ fn my_reviews_first_defaults_off_round_trips_and_gives_the_review_order() {
 }
 
 #[test]
+fn notifying_my_reviews_only_defaults_off_round_trips_and_gives_the_scope() {
+    let wrong = r#"{"gitlab_notify_my_reviews_only": "yes"}"#;
+    for json in ["{}", wrong] {
+        let settings = Settings::from_json(json).unwrap();
+        assert_eq!(settings.notify_scope(), NotifyScope::Subscribed, "{json}");
+    }
+    let on = Settings {
+        gitlab_notify_my_reviews_only: true,
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_notify_my_reviews_only"], Value::Bool(true));
+    let read = Settings::from_json(&json).unwrap();
+    assert_eq!(read, on);
+    assert_eq!(read.notify_scope(), NotifyScope::MyReviews);
+    assert!(!read.gitlab_show_reviewers && !read.gitlab_my_reviews_first);
+}
+
+#[test]
 fn checking_out_the_branch_defaults_off_round_trips_and_falls_back_when_mistyped() {
     for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
         assert!(!settings.gitlab_checkout_branch);

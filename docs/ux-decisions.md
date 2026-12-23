@@ -467,10 +467,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
 - **Subscriptions are stored per instance URL**, each by project id (survives renames) with
   its path for display, refreshed when GitLab reports a new one: ids of one instance mean
   other projects on another, as tokens are kept per URL. [UX agent]
-- **Two sections in one keyboard list**: "Mine" (authored by the user, Drafts included with
-  a Draft label: muted plain text, no icon [pipeline]) then "To review" (everyone else's open
-  merge requests in subscribed projects: all subscribers are reviewers). Others' Drafts are
-  hidden, with a muted count line at the end of To review; no toggle in v1. [UX agent]
+- **Two sections in one keyboard list**: "Mine" (authored by the user, Drafts included with a Draft
+  label: muted plain text, no icon [pipeline]) then "To review" (everyone else's open merge requests
+  in subscribed projects: all subscribers are reviewers, whoever is notified, see Alerts). Others'
+  Drafts are hidden, with a muted count line at the end of To review; no toggle in v1. [UX agent]
 - **Rows**: title (one line, ellipsis) with the state label right-aligned (icon plus text, never
   color alone; no border, background or padding, which read as a button); a muted second line with
   !iid, the author (To review only), who approved it (see States) and a coarse age ("3 d")
@@ -543,15 +543,15 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   interval. [UX agent]
 - **Seen state** (merge_requests.json, per instance URL, by GitLab timestamps, never the local
   clock): per merge request, whether it is known and was a Draft, what was already alerted, where
-  its review stood (who else approved, whether a thread was open, the user's note "To re-check" was
-  last alerted after), the last failed pipeline alerted, and what the user has read. Alerting never
-  marks read: the read mark moves only when the user opens the merge request (click, Enter), uses
-  Mark as read, or writes a note (everything before it). A project with no entry yet (first run, no
-  or unreadable file, newly subscribed, new instance URL) is recorded silently as alerted and read:
-  no toast, no dot, as a first day of all-green rows would teach users to ignore the dot. An entry
-  without the review or the pipeline (an older version's file, not read yet) records it silently too
-  [pipeline]. Being offline or closed is not a baseline: what changed meanwhile alerts at the next
-  poll. [UX agent]
+  its review stood (whether the user was an assigned reviewer, who else approved, whether a thread
+  was open, the user's note "To re-check" was last alerted after), the last failed pipeline alerted,
+  and what the user has read. Alerting never marks read: the read mark moves only when the user
+  opens the merge request (click, Enter), uses Mark as read, or writes a note (everything before
+  it). A project with no entry yet (first run, no or unreadable file, newly subscribed, new instance
+  URL) is recorded silently as alerted and read: no toast, no dot, as a first day of all-green rows
+  would teach users to ignore the dot. An entry without the review or the pipeline (an older
+  version's file, not read yet) records it silently too [pipeline]. Being offline or closed is not a
+  baseline: what changed meanwhile alerts at the next poll. [UX agent]
 - **Alerts**: someone else's merge request appearing not a Draft ("Opened by <author>"), one seen as
   a Draft no longer being one ("Ready for review, out of Draft"), and on the user's own merge
   requests, Drafts included, any non-system note by someone else, replies included ("<name>
@@ -574,6 +574,15 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   auto-hide, close button, like agent toasts. One toast per merge request, keyed by it, so a newer
   alert replaces the older; more than three merge requests in one poll make one summary toast
   instead ("N merge requests have news"), so a return from offline is one toast. [UX agent]
+- **"Only notify me of merge requests I review"** (off: every subscriber is a reviewer): on, others'
+  merge requests alert and remind only when the user is an assigned reviewer; the user's own notify
+  as before, and one with no reviewer assigned doesn't notify, which the setting says. Lists and
+  dots don't change; an alert left out is recorded as shown, so turning the switch off releases
+  nothing old. Made a reviewer of a known merge request: "You were asked to review", once per ask
+  (removed then asked again alerts again), only with the switch on, recorded silently with it off or
+  when nothing was recorded yet. [user] It sets no dot and joins the check's other news ("You were
+  asked to review · To re-check"). One appearing with the user as reviewer says "Opened by" only; on
+  someone else's hidden Draft it is recorded silently, "Ready for review" saying it. [pipeline]
 - **Toast click shows the page with that row selected** (the page alone if it left the
   list), like an agent toast selecting its tab; it doesn't count as opening it, Enter then
   does. Rejected: opening the browser from a toast (an unexpected app switch, and the page
@@ -596,13 +605,17 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Cleared per merge request like the dot, never by just showing the page, so count and dots agree.
   Rejected: reopening the row by itself when news arrives (it brings back a row the user closed).
   [UX agent]
-- **Reminders are toasts like alerts**, sharing their per-merge-request key, click and
-  summary rule; the text after project and !iid starts with "Reminder:" and names the reason
-  with a coarse age, fixed when shown: "no review yet, ready for 3 d"; "your turn, <name>
-  commented 2 d ago"; "<author> replied (or pushed) 1 d ago, N threads still open". In one
-  poll an alert beats a reminder for the same merge request (the reminder counts as given); a
-  summary including reminders says "N merge requests have news or reminders". Only reminders
-  of this user (the app knows no other subscriber). [UX agent]
+- **Reminders are toasts like alerts**, sharing their per-merge-request key, click and summary rule;
+  the text after project and !iid starts with "Reminder:" and names the reason with a coarse age,
+  fixed when shown: "no review yet, ready for 3 d"; "your turn, <name> commented 2 d ago"; "<author>
+  replied (or pushed) 1 d ago, N threads still open". In one poll an alert beats a reminder for the
+  same merge request (the reminder counts as given); a summary including reminders says "N merge
+  requests have news or reminders". Only reminders of this user (the app knows no other subscriber).
+  [UX agent] With "Only notify me of merge requests I review" on, one about someone else's merge
+  request the user isn't a reviewer of is skipped entirely: no toast, clock, snooze words or count,
+  and not recorded as given, so it comes at the next check once the switch is off. [user] Clocks and
+  snooze words showing follow the switch at once, both ways; a saved snooze or stop is kept.
+  [pipeline]
 - **A reminder repeats while its reason holds**: due once the reason has lasted the first
   delay, measured from GitLab's time of the event that started it (ready for review: creation
   or the last "marked as ready" note; your turn: while the page shows "threads to address" for the user's own merge request, since
@@ -621,10 +634,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Reminders switch too (value kept), like the subscription rows; either switch off disables the
   sliders. [pipeline] Off: no reminder toasts, clocks or counts. Sliders, like Check every,
   over a preset dropdown. [UX agent]
-- **"Show reviewers" and "List merge requests I review first"**: a "Reviewers" group between the
-  subscriptions and Reminders in Settings → Merge Requests, with these two independent switches, off
-  by default, disabled with the page switch off (values kept). [user] [pipeline: the group and its
-  place]
+- **"Show reviewers", "List merge requests I review first" and "Only notify me of merge requests I
+  review"**: a "Reviewers" group between the subscriptions and Reminders in Settings → Merge
+  Requests, with these three independent switches, off by default, disabled with the page switch off
+  (values kept). [user] [pipeline: the group and its place]
 - **Snooze and Stop reminding live on the row, not the toast**: the right-click menu adds a
   "Snooze" submenu (1 hour, 4 hours, 1 day, 1 week) and "Stop reminding" on a row whose current
   state was reminded at least once, and the page keys S (the same presets as a menu at the

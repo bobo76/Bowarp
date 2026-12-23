@@ -38,6 +38,14 @@ not what was already tested. Remove an entry once checked; a failed check become
   keeps its order; off, the order is back at once. The row's look and its long title in a narrow
   window, disabled with the page switch off.
 
+- Only notify me of merge requests I review (a real GitLab with a second account; gpui tests checked
+  the alerts, clocks and count with canned answers): with the switch on in Settings → Merge Requests
+  → Reviewers, a merge request the other account opens with no reviewer gets its green dot but no
+  toast; assigning you to it on GitLab toasts "You were asked to review" at the next check, once;
+  one opened with you as reviewer toasts "Opened by". An alarm clock on one you don't review goes as
+  soon as the switch is on and is back when off, and the sidebar count follows. The row's look and
+  description, disabled with the page switch off.
+
 - Merge request project folders (a real GitLab with a prompt set; Xvfb drove the settings rows:
   the suggestion with Use, the folder checks, the no-portal toast; gpui tests drove the run with
   stand-in sessions): with a desktop portal (GNOME, KDE) and on Windows/macOS, Browse… opens the

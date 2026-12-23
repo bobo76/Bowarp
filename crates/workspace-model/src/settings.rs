@@ -24,6 +24,7 @@ use crate::gitlab::agent_prompt::PromptSlot;
 use crate::gitlab::merge_requests::{CheckInterval, ReviewOrder};
 use crate::gitlab::projects::Subscriptions;
 use crate::gitlab::reminders::{ReminderDelays, ReminderHours};
+use crate::gitlab::reviewers::NotifyScope;
 use crate::keymap::KeybindingOverlay;
 use crate::pane_width::{ExplorerWidth, GitListWidth, ViewerFraction};
 use crate::remote_hosts::RemoteHosts;
@@ -182,6 +183,10 @@ pub struct Settings {
     /// Settings → Merge Requests, Reviewers; off by default).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_my_reviews_first: bool,
+    /// "Only notify me of merge requests I review": whose alert and remind
+    /// ([`Settings::notify_scope`]; Settings → Merge Requests, Reviewers; off by default).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_notify_my_reviews_only: bool,
     /// Reminders about stuck merge requests (Settings → Merge Requests, Reminders).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_reminders: FeatureSwitch<true>,
@@ -410,6 +415,14 @@ impl Settings {
             return ReviewOrder::MyReviewsFirst;
         }
         ReviewOrder::ByState
+    }
+
+    /// Whose merge requests alert and remind the user.
+    pub fn notify_scope(&self) -> NotifyScope {
+        if self.gitlab_notify_my_reviews_only {
+            return NotifyScope::MyReviews;
+        }
+        NotifyScope::Subscribed
     }
 
     /// The reminder delays; none while reminders or the Merge Requests page are off.

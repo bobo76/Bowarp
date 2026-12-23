@@ -848,6 +848,13 @@ each check, so another instance mostly doesn't repeat an alert; a project seen f
 while the app was closed or offline alerts at the next check. Writing a comment yourself marks
 everything before it read.
 
+With **Only notify me of merge requests I review** on (Settings → Merge Requests, Reviewers),
+others' merge requests alert and remind only when you are one of their reviewers on GitLab, so one
+with no reviewer assigned never does; yours notify as usual. Being made a reviewer of one already
+listed then alerts too ("You were asked to review"). The lists and the green dots stay the same.
+What was left out isn't shown when you turn the switch off, but reminders still due come at the next
+check.
+
 Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge Requests):
 someone else's that nobody reviewed since it was opened or marked ready ("Reminder: no review yet,
 ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name commented 2 d
@@ -1139,7 +1146,10 @@ again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the
 the reviewers assigned on GitLab are, you first and in bold; nothing when nobody is assigned (see
 [Merge Requests page](#merge-requests-page)). **List merge requests I review first**
 (`gitlab_my_reviews_first`, off by default) puts them, and their projects, first in To review; Mine
-keeps its order. Both are disabled with the Merge Requests page switch off, values kept.
+keeps its order. **Only notify me of merge requests I review** (`gitlab_notify_my_reviews_only`, off
+by default) keeps the toasts and reminders to your own merge requests and those you are a reviewer
+of; one with no reviewer assigned doesn't notify. The three are independent, and disabled with the
+Merge Requests page switch off, values kept.
 
 **Reminders** (`gitlab_reminders`, on by default) is followed by **Remind after**
 (`gitlab_remind_after_hours`) and **Remind again every** (`gitlab_remind_again_hours`), 1 to
