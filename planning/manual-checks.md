@@ -147,6 +147,14 @@ not what was already tested. Remove an entry once checked; a failed check become
   and watch a new merge request appear within a minute; with the page closed (row closed),
   checks go on (a proxy log or GitLab's access log shows them); the switch off stops them.
 
+- Merge requests Retry (Windows and Linux; tests used canned answers, nothing drove the page):
+  with the network or VPN off, click Retry in the banner, then R, then Refresh: each time both
+  buttons show a spinner, dimmed, for about half a second, the error text staying, and further
+  clicks do nothing. The same with Retry in the page's middle (start the app offline). The
+  button's change of width with the spinner doesn't disturb the text; Light, Sepia and Dark.
+  Tab to Retry, press Enter with the network back: the lists show and the arrows move the
+  selection at once.
+
 - Merge requests grouped by project (Windows and Linux against a real GitLab; tests used canned
   answers and a gpui draw check, nothing drove the page): with open merge requests in two or
   more subscribed projects, Mine and To review each show a muted header per project (path,

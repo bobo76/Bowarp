@@ -781,9 +781,10 @@ read** (right-click, shown only then; it doesn't open the browser) clears it. Up
 PageUp/PageDown move through both sections; **M** marks the selected one read; **S** and **X**
 snooze or stop its reminders; **A** runs its agent prompt. The header shows "Updated HH:MM" (the
 last good refresh), **Refresh** (also R) and **Projects** (also P, the same picker). A failed
-refresh keeps the last lists under a banner naming the error, with Retry; a project that fails
-alone (deleted, no access) is named there while the others list. A rejected token stops checking
-until the URL or token changes or you refresh.
+refresh keeps the last lists under a banner naming the error, with Retry; Refresh and Retry show a
+spinner while a refresh runs (half a second at least), and another click or R then does nothing. A
+project that fails alone (deleted, no access) is named there while the others list. A rejected
+token stops checking until the URL or token changes or you refresh.
 
 **Run <prompt>** (or A) starts an agent on the merge request with the prompt set for its state in
 Settings → Merge Requests → Agent prompts, e.g. `/gitlab-mr-review !112` on one waiting for your

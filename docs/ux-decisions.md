@@ -517,7 +517,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   subscribed, whether the page shows or not, starting at launch (token read then, off the UI
   thread): alerts that wait for the page to be opened once per run would miss the point; a
   locked Linux keyring prompting at launch is accepted. Refresh (button or R) resets the
-  timer and shows a static busy state. Each instance polls on its own. [UX agent]
+  timer and shows a busy state. Each instance polls on its own. [UX agent] The busy state is a
+  spinner on Refresh and Retry, which are disabled meanwhile (R too), for at least half a second
+  so an instant failure shows; the result itself is never delayed. A focused Retry keeps the
+  keyboard while busy, and gives it back to the page when a good refresh removes it. [pipeline]
 - **Request budget**: per poll, one open-merge-requests list per project, then discussions,
   versions and approvals only for merge requests whose update time changed since the last poll (a note or a
   push changes it), a few requests at a time. A 429 waits for its Retry-After; a network error

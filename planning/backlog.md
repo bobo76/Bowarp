@@ -13,15 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show that Retry is working on a failed merge request refresh**: today a click on Retry (e.g.
-  VPN down) gives no sign anything happened when the poll fails again. While the refresh runs,
-  Retry shows a spinner and is disabled (the header's Refresh busy state, `Button::loading`).
-  Both Retry buttons: `banner` in `crates/app/src/merge_requests_page/list.rs` and the first
-  failed check's, `not_listed` in `merge_requests_page.rs`. Keep the poller's `refreshing`
-  (`merge_request_poller.rs`) at least about half a second, so an instant failure still shows on
-  them and on Refresh; only for a refresh the user asked for. R does the same, and does nothing
-  while a refresh runs (today it restarts it). The error's text stays until the result arrives.
-  Notify only when the busy state changes.
 - **Give each merge request row an "Open in browser" button** at its left, before the title, in
   Mine and To review: a real `gpui-component` button, icon only (hover and pressed looks, pointer
   cursor), always shown, its tooltip "Open in browser" without a key (Enter opens the selected

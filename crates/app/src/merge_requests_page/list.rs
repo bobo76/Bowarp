@@ -13,7 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
@@ -187,8 +186,51 @@ impl MergeRequestsPage {
             .min_h_0()
             .flex()
             .flex_col()
-            .children(banner(&view.banner, cx))
+            .children(self.banner(view, cx))
             .child(list)
+    }
+
+    /// The banner of a failed refresh: its lines and Retry.
+    fn banner(&self, view: &PollView, cx: &App) -> Option<Div> {
+        if view.banner.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let retry = self
+            .retry_button("merge-requests-retry", view)
+            .outline()
+            .small();
+        let banner = div()
+            .debug_selector(|| "merge-requests-banner".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.muted)
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .small()
+                    .text_color(theme.warning),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .text_sm()
+                    .children(view.banner.iter().map(|line| div().child(line.clone()))),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "merge-requests-retry".into())
+                    .child(retry),
+            );
+        Some(banner)
     }
 
     /// One section's header with its count, then its project groups, or its muted line when it
@@ -528,44 +570,4 @@ fn hidden_drafts(count: usize, cx: &App) -> Option<Div> {
         _ => format!("{count} Drafts by others hidden"),
     };
     Some(muted_line(text, cx).debug_selector(|| "merge-requests-hidden-drafts".into()))
-}
-
-/// The banner of a failed refresh: its lines and Retry.
-fn banner(lines: &[String], cx: &App) -> Option<Div> {
-    if lines.is_empty() {
-        return None;
-    }
-    let theme = cx.theme();
-    let retry = Button::new("merge-requests-retry")
-        .label("Retry")
-        .outline()
-        .small()
-        .on_click(|_, _, cx| merge_request_poller::refresh(cx));
-    let banner = div()
-        .debug_selector(|| "merge-requests-banner".into())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .py_2()
-        .border_b_1()
-        .border_color(theme.border)
-        .bg(theme.muted)
-        .child(
-            Icon::new(IconName::TriangleAlert)
-                .small()
-                .text_color(theme.warning),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .text_sm()
-                .children(lines.iter().map(|line| div().child(line.clone()))),
-        )
-        .child(retry);
-    Some(banner)
 }

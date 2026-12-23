@@ -425,6 +425,138 @@ fn a_failed_refresh_keeps_the_lists_under_the_banner(cx: &mut TestAppContext) {
     }
 }
 
+/// The page with one merge request under the banner of a failed check.
+fn open_with_banner(cx: &mut TestAppContext) -> Harness {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2)]);
+    let h = open(cx, server);
+    refuse(&h.server);
+    h.cx.executor().advance_clock(Duration::from_secs(300));
+    h.cx.run_until_parked();
+    h
+}
+
+fn refuse(server: &Server) {
+    server.reply(
+        connection::USER_PATH,
+        HttpOutcome::Failed("refused".to_owned()),
+    );
+}
+
+fn refreshing(h: &mut Harness) -> bool {
+    h.cx.update(|_, cx| merge_request_poller::view(cx).refreshing)
+}
+
+fn end_busy(h: &mut Harness) {
+    h.cx.executor().advance_clock(Duration::from_millis(500));
+    h.cx.run_until_parked();
+    assert!(!refreshing(h));
+}
+
+fn focus_retry(h: &mut Harness) {
+    let page = h.page.clone();
+    h.cx.update(|window, cx| {
+        let retry = page.read(cx).retry_focus.clone();
+        window.focus(&retry, cx);
+    });
+}
+
+fn retry_focused(h: &mut Harness) -> bool {
+    let page = h.page.clone();
+    h.cx.update(|window, cx| page.read(cx).retry_focus.is_focused(window))
+}
+
+/// Enter pressed and released: a button clicks on the release.
+fn press_enter(h: &mut Harness) {
+    h.press("enter");
+    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+    h.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn a_clicked_retry_is_busy_and_takes_no_other_click(cx: &mut TestAppContext) {
+    let first = open(cx, Server::default());
+    click_retry_twice(first, "merge-requests-button");
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_banners_clicked_retry_is_busy_and_takes_no_other_click(cx: &mut TestAppContext) {
+    let banner = open_with_banner(cx);
+    click_retry_twice(banner, "merge-requests-retry");
+}
+
+fn click_retry_twice(mut h: Harness, retry: &'static str) {
+    let before = h.server.asked();
+    for _ in 0..2 {
+        assert!(h.drawn(retry), "it stays with the error while busy");
+        let at = h.cx.debug_bounds(retry).unwrap().center();
+        h.cx.simulate_click(at, Modifiers::default());
+        h.cx.run_until_parked();
+        assert!(refreshing(&mut h));
+        assert_eq!(h.server.asked(), before + 1);
+    }
+    assert!(page_focused(&mut h), "a click leaves the keyboard");
+    end_busy(&mut h);
+    let at = h.cx.debug_bounds(retry).unwrap().center();
+    h.cx.simulate_click(at, Modifiers::default());
+    h.cx.run_until_parked();
+    assert_eq!(h.server.asked(), before + 2);
+}
+
+#[gpui::test]
+fn r_does_nothing_while_a_refresh_is_busy(cx: &mut TestAppContext) {
+    let mut h = open_with_banner(cx);
+    let before = h.server.asked();
+    h.press("r");
+    h.press("r");
+    assert_eq!(h.server.asked(), before + 1);
+    end_busy(&mut h);
+    h.press("r");
+    assert_eq!(h.server.asked(), before + 2);
+}
+
+#[gpui::test]
+fn a_focused_retry_keeps_the_keyboard_while_busy_and_the_page_its_keys(cx: &mut TestAppContext) {
+    let mut h = open_with_banner(cx);
+    focus_retry(&mut h);
+    let before = h.server.asked();
+    press_enter(&mut h);
+    assert_eq!(h.server.asked(), before + 1, "Enter retries");
+    press_enter(&mut h);
+    assert_eq!(h.server.asked(), before + 1, "busy: Enter does nothing");
+    assert!(retry_focused(&mut h));
+    h.press("down");
+    assert_eq!(h.selected(), Some((3, 1)));
+    press_enter(&mut h);
+    assert_eq!(h.cx.opened_url(), None, "Enter is Retry's, not the row's");
+    end_busy(&mut h);
+    h.press("r");
+    assert_eq!(h.server.asked(), before + 2);
+}
+
+#[gpui::test]
+fn a_good_retry_gives_the_keyboard_back_to_the_page(cx: &mut TestAppContext) {
+    for first_poll in [true, false] {
+        let mut cx = cx.clone();
+        let mut h = if first_poll {
+            open(&mut cx, Server::default())
+        } else {
+            open_with_banner(&mut cx)
+        };
+        focus_retry(&mut h);
+        lists(&h.server, &[merge_request(1, 2)]);
+        press_enter(&mut h);
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.cx.run_until_parked();
+        assert!(page_focused(&mut h), "Retry is gone");
+        h.press("down");
+        assert_eq!(h.selected(), Some((3, 1)));
+    }
+}
+
 #[gpui::test]
 fn reveal_selects_a_listed_merge_request_only(cx: &mut TestAppContext) {
     let server = Server::default();

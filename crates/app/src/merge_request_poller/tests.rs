@@ -361,7 +361,155 @@ fn a_new_interval_during_a_retry_keeps_the_retry(cx: &mut TestAppContext) {
         settings.gitlab_check_minutes = CheckInterval::new(1.0)
     });
     assert_eq!(server.take().len(), 1, "the Retry still asks");
+    advance(cx, BUSY_MINIMUM);
     assert!(!shown(cx).refreshing, "the busy state ends");
+}
+
+const ONE_MILLISECOND: Duration = Duration::from_millis(1);
+
+/// A project listed once, then a refresh that failed at once: its busy state lingers.
+fn fail_a_refresh(cx: &mut TestAppContext) -> Server {
+    let server = setup(cx, &[3]);
+    start_polling(cx);
+    server.reply(
+        connection::USER_PATH,
+        HttpOutcome::Failed("refused".to_owned()),
+    );
+    server.take();
+    cx.update(refresh);
+    cx.run_until_parked();
+    assert_eq!(server.take().len(), 1);
+    server
+}
+
+#[gpui::test]
+fn an_instant_failure_shows_at_once_and_stays_busy_for_the_minimum(cx: &mut TestAppContext) {
+    let server = fail_a_refresh(cx);
+    let view = shown(cx);
+    assert!(view.refreshing);
+    assert!(!view.banner.is_empty(), "the result does not wait");
+    advance(cx, BUSY_MINIMUM - ONE_MILLISECOND);
+    assert!(shown(cx).refreshing);
+    advance(cx, ONE_MILLISECOND);
+    assert!(!shown(cx).refreshing);
+    advance(cx, FIVE_MINUTES - BUSY_MINIMUM);
+    assert_eq!(server.take().len(), 1, "the timer counts from the result");
+    assert!(!shown(cx).refreshing, "a timed poll never shows as busy");
+}
+
+#[gpui::test]
+fn a_poll_that_ends_past_its_minimum_leaves_nothing_busy(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let now = cx.background_executor().now();
+        let early = busy_after_poll(Some(now + ONE_MILLISECOND), cx);
+        assert!(matches!(early, Busy::Lingering { .. }));
+        assert!(matches!(busy_after_poll(Some(now), cx), Busy::Idle));
+        assert!(matches!(busy_after_poll(None, cx), Busy::Idle));
+    });
+}
+
+#[gpui::test]
+fn a_refresh_while_busy_does_nothing(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    start_polling(cx);
+    server.take();
+    let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = changes.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe_global::<MergeRequestPoller>(move |_| counted.set(counted.get() + 1))
+    });
+    cx.update(refresh);
+    cx.update(refresh);
+    assert_eq!(changes.get(), 1, "the second one redraws nothing");
+    cx.run_until_parked();
+    assert_eq!(server.take().len(), 2, "one poll");
+    cx.update(refresh);
+    cx.run_until_parked();
+    assert!(server.take().is_empty(), "still busy after the result");
+    assert_eq!(changes.get(), 2, "the result");
+    advance(cx, BUSY_MINIMUM);
+    assert_eq!(changes.get(), 3, "the end of the busy state");
+    cx.update(refresh);
+    cx.run_until_parked();
+    assert_eq!(server.take().len(), 2);
+}
+
+#[gpui::test]
+fn a_refresh_during_the_first_poll_does_nothing(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    cx.update(|cx| {
+        start(cx);
+        assert!(view(cx).refreshing);
+        refresh(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(server.take().len(), 2);
+    assert!(!shown(cx).refreshing, "the first poll has no minimum");
+}
+
+#[gpui::test]
+fn a_new_interval_while_the_busy_state_lingers_polls_nothing(cx: &mut TestAppContext) {
+    let server = fail_a_refresh(cx);
+    update_settings(cx, |settings| {
+        settings.gitlab_check_minutes = CheckInterval::new(1.0)
+    });
+    assert!(server.take().is_empty());
+    assert!(shown(cx).refreshing);
+    advance(cx, BUSY_MINIMUM);
+    assert!(!shown(cx).refreshing);
+    advance(cx, Duration::from_secs(60) - BUSY_MINIMUM);
+    assert_eq!(server.take().len(), 1);
+}
+
+#[gpui::test]
+fn a_new_interval_while_a_stopped_poller_lingers_stays_stopped(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    server.reply(connection::USER_PATH, status(401));
+    start_polling(cx);
+    cx.update(refresh);
+    cx.run_until_parked();
+    server.take();
+    update_settings(cx, |settings| {
+        settings.gitlab_check_minutes = CheckInterval::new(1.0)
+    });
+    advance(cx, FIVE_MINUTES);
+    assert!(server.take().is_empty());
+    assert!(!shown(cx).refreshing);
+}
+
+#[gpui::test]
+fn stopping_or_another_url_ends_the_lingering_busy_state(cx: &mut TestAppContext) {
+    fail_a_refresh(cx);
+    update_settings(cx, |settings| {
+        settings.merge_requests_page = FeatureSwitch::new(false)
+    });
+    assert!(!shown(cx).refreshing, "switched off");
+    update_settings(cx, |settings| {
+        settings.merge_requests_page = FeatureSwitch::new(true)
+    });
+    advance(cx, BUSY_MINIMUM);
+    cx.update(refresh);
+    cx.run_until_parked();
+    assert!(shown(cx).refreshing);
+    update_settings(cx, |settings| {
+        settings.gitlab_url = "https://other.example.com".to_owned()
+    });
+    assert!(!shown(cx).refreshing, "another URL");
+}
+
+#[gpui::test]
+fn an_old_minimum_never_ends_a_newer_refresh(cx: &mut TestAppContext) {
+    fail_a_refresh(cx);
+    advance(cx, BUSY_MINIMUM / 2);
+    cx.update(|cx| gitlab_token::save(URL, TOKEN.to_owned(), cx));
+    cx.run_until_parked();
+    assert!(!shown(cx).refreshing, "a new token polls unseen");
+    cx.update(refresh);
+    cx.run_until_parked();
+    advance(cx, BUSY_MINIMUM - ONE_MILLISECOND);
+    assert!(shown(cx).refreshing, "the first refresh's timer is gone");
+    advance(cx, ONE_MILLISECOND);
+    assert!(!shown(cx).refreshing);
 }
 
 #[gpui::test]

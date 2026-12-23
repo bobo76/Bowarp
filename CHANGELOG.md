@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: Retry shows a spinner while a failed refresh is tried again, for at least
+  half a second, like Refresh; pressing R or clicking again meanwhile does nothing. R, the arrows
+  and the page's other keys now also work while Retry has the keyboard.
+
 - Merge Requests page: a merge request's review state and Draft mark are now plain labels, without
   the border and background that made them look like buttons.
 

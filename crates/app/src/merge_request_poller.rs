@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Task};
@@ -49,6 +49,8 @@ mod tests;
 
 /// The local time of a good poll, as the header shows it.
 const UPDATED_FORMAT: &str = "%H:%M";
+/// A refresh the user asked for shows as busy at least this long, so an instant failure shows.
+const BUSY_MINIMUM: Duration = Duration::from_millis(500);
 
 /// What the poller polls: a change of anything but the interval polls again at once.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,18 @@ struct Target {
     projects: Arc<[Project]>,
     /// [`gitlab_token::changes`]: a saved or removed token.
     token_changes: u64,
+}
+
+/// The busy state of Refresh and the Retry buttons.
+#[derive(Default)]
+enum Busy {
+    #[default]
+    Idle,
+    /// A poll the page waits for runs: a refresh, busy until `until` at least, or the first poll
+    /// (no minimum).
+    Polling { until: Option<Instant> },
+    /// The refresh's result came before its minimum: the task ends the busy state.
+    Lingering { _end: Task<()> },
 }
 
 #[derive(Default)]
@@ -73,8 +87,7 @@ pub struct MergeRequestPoller {
     updated: Option<SharedString>,
     /// The system time zone as that poll read it (off the UI thread).
     time_zone: Option<TimeZone>,
-    /// A refresh the user asked for (or the first poll) runs.
-    refreshing: bool,
+    busy: Busy,
     /// Set by [`start`]: follows the settings and the token.
     _watches: Option<[Subscription; 2]>,
     /// `merge_requests.json`; none (no home folder, unit tests): no alerts.
@@ -105,6 +118,8 @@ pub struct PollView {
     pub listed: bool,
     pub banner: Vec<String>,
     pub updated: Option<SharedString>,
+    /// A refresh the user asked for (or the first poll) runs, or ended less than
+    /// [`BUSY_MINIMUM`] after it was asked for.
     pub refreshing: bool,
     /// The listed merge requests with something new: their rows show a dot.
     pub new_keys: Arc<BTreeSet<Key>>,
@@ -128,7 +143,7 @@ pub fn view(cx: &App) -> PollView {
         listed: poller.board.listed(),
         banner: poller.board.banner(updated.as_deref()),
         updated,
-        refreshing: poller.refreshing,
+        refreshing: poller.refreshing(),
         new_keys: poller.new_keys.clone(),
         reminder_keys: poller.reminder_keys.clone(),
         reminder_holds: poller.reminder_holds.clone(),
@@ -307,18 +322,20 @@ pub fn start(cx: &mut App) {
 }
 
 /// Poll now (Refresh, R, Retry), resetting the timer, while polling is on; a stopped poller
-/// starts again.
+/// starts again. Nothing while a refresh or the first poll shows as busy.
 pub fn refresh(cx: &mut App) {
     let Some((target, _)) = cx
         .try_global::<MergeRequestPoller>()
+        .filter(|poller| !poller.refreshing())
         .and_then(|poller| poller.polling.clone())
     else {
         return;
     };
     let fetch = gitlab_connection::fetcher(cx);
     let task = spawn_loop(target, fetch, cx);
+    let until = cx.background_executor().now() + BUSY_MINIMUM;
     let poller = poller_mut(cx);
-    poller.refreshing = true;
+    poller.busy = Busy::Polling { until: Some(until) };
     poller.task = Some(task);
 }
 
@@ -398,12 +415,22 @@ fn stop(cx: &mut App) {
     let poller = poller_mut(cx);
     poller.polling = None;
     poller.task = None;
-    poller.refreshing = false;
+    poller.busy = Busy::Idle;
     poller.forget_other_url(url);
     poller.find_new();
 }
 
 impl MergeRequestPoller {
+    /// Whether Refresh and the Retry buttons show as busy.
+    fn refreshing(&self) -> bool {
+        !matches!(self.busy, Busy::Idle)
+    }
+
+    /// Whether a poll the page waits for runs (its result has not come).
+    fn awaits_poll(&self) -> bool {
+        matches!(self.busy, Busy::Polling { .. })
+    }
+
     /// A poll's alerts, if any, for the workspace's observer.
     fn record_alerts(&mut self, alerts: Vec<Alert>) {
         if alerts.is_empty() {
@@ -501,12 +528,12 @@ impl MergeRequestPoller {
 /// stopped (a Retry under way).
 fn retime(target: Target, interval: Duration, cx: &mut App) {
     let poller = cx.global::<MergeRequestPoller>();
-    let first = if poller.refreshing {
+    let first = if poller.awaits_poll() {
         Duration::ZERO
     } else {
         interval
     };
-    let task = (poller.refreshing || !poller.board.stopped()).then(|| {
+    let task = (poller.awaits_poll() || !poller.board.stopped()).then(|| {
         let fetch = gitlab_connection::fetcher(cx);
         spawn_loop_after(first, target.clone(), fetch, cx)
     });
@@ -525,7 +552,11 @@ fn restart((target, interval): (Target, Duration), cx: &mut App) {
     poller.board.retain_projects(&ids);
     poller.sections = Arc::new(poller.board.sections());
     poller.find_new();
-    poller.refreshing = !poller.board.listed();
+    poller.busy = if poller.board.listed() {
+        Busy::Idle
+    } else {
+        Busy::Polling { until: None }
+    };
     poller.polling = Some((target, interval));
     poller.task = Some(task);
 }
@@ -551,6 +582,19 @@ fn spawn_loop_after(first: Duration, target: Target, fetch: Fetch, cx: &mut App)
     })
 }
 
+/// The busy state once the poll the page waits for ended: it lingers until its minimum.
+fn busy_after_poll(until: Option<Instant>, cx: &mut App) -> Busy {
+    let now = cx.background_executor().now();
+    let Some(until) = until.filter(|until| *until > now) else {
+        return Busy::Idle;
+    };
+    let end = cx.spawn(async move |cx| {
+        cx.background_executor().timer(until - now).await;
+        cx.update(|cx| poller_mut(cx).busy = Busy::Idle);
+    });
+    Busy::Lingering { _end: end }
+}
+
 /// Take a poll's outcome, alerts and seen state; the delay before the next poll, none once
 /// stopped.
 fn finish_poll(
@@ -559,13 +603,15 @@ fn finish_poll(
     (time, zone): (SharedString, TimeZone),
     cx: &mut App,
 ) -> Option<Duration> {
+    if let Busy::Polling { until } = poller_mut(cx).busy {
+        poller_mut(cx).busy = busy_after_poll(until, cx);
+    }
     let poller = poller_mut(cx);
     poller.record_alerts(seen.alerts);
     if poller.board.apply(outcome) {
         poller.updated = Some(time);
         poller.time_zone = Some(zone);
     }
-    poller.refreshing = false;
     poller.sections = Arc::new(poller.board.sections());
     poller.take_seen(seen.snapshot);
     let (_, interval) = poller.polling.as_ref()?;
