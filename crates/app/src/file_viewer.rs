@@ -10,6 +10,7 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
@@ -130,6 +131,9 @@ pub struct FileViewer {
     place: FilePlace,
     /// The last save started. The next one waits for it, so two saves never write at once.
     saving: Option<Task<()>>,
+    /// Shared with the saves of the file shown: set once it is deleted, so one still running off
+    /// the UI thread doesn't write it back. The next file gets a new one (`close_deleted`).
+    file_deleted: Arc<AtomicBool>,
     /// For shortening the folder to `~` in the header.
     home: Option<PathBuf>,
     /// Ctrl+F in the rendered Markdown view and the feature page.
@@ -156,12 +160,16 @@ enum DiskCheck {
 struct Save {
     path: PathBuf,
     text: String,
+    /// See [`FileViewer::file_deleted`].
+    file_deleted: Arc<AtomicBool>,
 }
 
 enum SaveOutcome {
     Written,
     /// Not written: the file changed on disk since it was read.
     ChangedOnDisk,
+    /// Not written: the file was deleted from the explorer meanwhile.
+    FileDeleted,
     /// Not written, and why.
     Failed(String),
 }
@@ -198,6 +206,7 @@ impl FileViewer {
             rendering: None,
             place: FilePlace::default(),
             saving: None,
+            file_deleted: Arc::default(),
             home: std::env::home_dir(),
             search: ViewerSearch::default(),
         }
@@ -256,16 +265,45 @@ impl FileViewer {
     /// Close the panel, asking first when the file has unsaved edits.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard_then(window, cx, |viewer, window, cx| {
-            viewer.hide_search(cx);
-            viewer.forget_image(window, cx);
-            viewer.path = None;
-            viewer.content = None;
-            viewer.reading = None;
-            viewer.rendering = None;
-            viewer.watch(None, cx);
+            viewer.clear(window, cx);
             cx.emit(ViewerEvent::Closed);
-            cx.notify();
         });
+    }
+
+    /// Close the panel without asking: the file shown was deleted. Returns its path when unsaved
+    /// edits went with it. No `Closed` event: the workspace, which calls this, decides where the
+    /// keyboard goes. The viewer stays usable, as a question still open may go on with it.
+    pub(crate) fn close_deleted(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        let lost = self.path.clone().filter(|_| self.is_dirty());
+        // A save that has not begun to write would bring the file back. It still ends, telling
+        // whoever waits for it.
+        std::mem::take(&mut self.file_deleted).store(true, Ordering::Relaxed);
+        self.clear(window, cx);
+        lost
+    }
+
+    /// Show no file.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_search(cx);
+        self.forget_image(window, cx);
+        self.path = None;
+        self.content = None;
+        self.reading = None;
+        self.rendering = None;
+        self.watch(None, cx);
+        cx.notify();
+    }
+
+    /// A question about the file ended without going on. When the file was deleted while it was
+    /// open, what had the keyboard before it is gone: the workspace places it.
+    fn question_ended(&self, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            cx.emit(ViewerEvent::Closed);
+        }
     }
 
     /// The folders the viewer asked to watch last.
@@ -432,7 +470,7 @@ impl FileViewer {
                     true
                 })
                 .on_cancel(move |_, _, cx| {
-                    (on_escape.on_cancel)(cx);
+                    on_escape.cancel(cx);
                     true
                 })
                 .footer(unsaved_footer(choice))
@@ -557,6 +595,9 @@ impl FileViewer {
         cx: &mut Context<Self>,
     ) {
         let Some(save) = self.save_request(cx) else {
+            // Deferred: the caller may be updating what `on_fail` updates.
+            cx.defer(move |cx| on_fail(cx));
+            self.question_ended(cx);
             return;
         };
         let previous = self.saving.take();
@@ -586,7 +627,11 @@ impl FileViewer {
     fn save_request(&self, cx: &App) -> Option<Save> {
         let path = self.path.clone()?;
         let text = self.open_file()?.editor.read(cx).value().to_string();
-        Some(Save { path, text })
+        Some(Save {
+            path,
+            text,
+            file_deleted: self.file_deleted.clone(),
+        })
     }
 
     /// The text of `path` as last read or saved, while it is the file shown.
@@ -618,7 +663,7 @@ impl FileViewer {
                 then(self, window, cx);
             }
             SaveOutcome::ChangedOnDisk if shown => self.ask_overwrite(then, on_fail, window, cx),
-            SaveOutcome::ChangedOnDisk => on_fail(cx),
+            SaveOutcome::ChangedOnDisk | SaveOutcome::FileDeleted => on_fail(cx),
             SaveOutcome::Failed(reason) => {
                 window
                     .push_notification(Notification::error(format!("Couldn't save: {reason}")), cx);
@@ -639,7 +684,7 @@ impl FileViewer {
         let viewer = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let (viewer, then, on_fail) = (viewer.clone(), then.clone(), on_fail.clone());
-            let cancelled = on_fail.clone();
+            let (cancelled, asking) = (on_fail.clone(), viewer.clone());
             alert
                 .title(format!("\"{name}\" changed on disk"))
                 .description("Saving replaces the changes made outside the viewer.")
@@ -655,6 +700,7 @@ impl FileViewer {
                 })
                 .on_cancel(move |_, _, cx| {
                     cancelled(cx);
+                    let _ = asking.update(cx, |viewer, cx| viewer.question_ended(cx));
                     true
                 })
         });
@@ -1151,6 +1197,11 @@ impl UnsavedChoice {
         window.defer(cx, move |window, cx| {
             let (then, on_cancel) = (choice.then.clone(), choice.on_cancel.clone());
             let _ = choice.viewer.update(cx, |viewer, cx| {
+                // Saved, or its file deleted, while the question was open.
+                if !viewer.is_dirty() {
+                    then(viewer, window, cx);
+                    return;
+                }
                 viewer.save_then(
                     window,
                     cx,
@@ -1159,6 +1210,11 @@ impl UnsavedChoice {
                 );
             });
         });
+    }
+
+    fn cancel(&self, cx: &mut App) {
+        (self.on_cancel)(cx);
+        let _ = (self.viewer).update(cx, |viewer, cx| viewer.question_ended(cx));
     }
 
     fn discard(&self, window: &mut Window, cx: &mut App) {
@@ -1184,7 +1240,7 @@ fn unsaved_footer(choice: UnsavedChoice) -> impl IntoElement {
                 .label("Cancel")
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
-                    (cancel.on_cancel)(cx);
+                    cancel.cancel(cx);
                 }),
         )
         .child(
@@ -1552,6 +1608,10 @@ fn read_file(path: &Path) -> FileRead {
 fn write_file(save: &Save, saved: &str, check: DiskCheck) -> SaveOutcome {
     if check == DiskCheck::KeepChanges && file_view::changed_on_disk(saved, fs::read(&save.path)) {
         return SaveOutcome::ChangedOnDisk;
+    }
+    // After the read, which is slow on a network share.
+    if save.file_deleted.load(Ordering::Relaxed) {
+        return SaveOutcome::FileDeleted;
     }
     match fs::write(&save.path, &save.text) {
         Ok(()) => SaveOutcome::Written,

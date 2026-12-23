@@ -602,7 +602,8 @@ manager, Rename, Delete (asks first, then moves the entry to the system trash: t
 desktop's trash; where there is none, as on a network mount or a WSL path, it asks again
 before deleting for good), Copy path, Copy
 relative path (from the explorer's root). cd and the Open in new tab entries use the folder
-itself, or a file's parent folder.
+itself, or a file's parent folder. Deleting a file, or a folder holding it, closes it in every
+tab's file viewer; a warning says so when unsaved edits are lost with it.
 
 ## File viewer
 

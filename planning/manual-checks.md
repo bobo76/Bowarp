@@ -348,6 +348,10 @@ Explorer Delete to the trash:
   link's target stays). On a network mount or a WSL path (`\\wsl$\...`): "Couldn't move ...
   to the trash" with the reason, and Delete permanently removes it; Cancel keeps it.
 - Windows: no console window or shell dialog shows during the move.
+- Windows: with a file open in two tabs' viewers, with unsaved edits in one, Delete on it (then
+  on a folder holding an open file) closes both viewers, one warning names the file, and typing
+  goes to the terminal; the same through Delete permanently on a WSL path. Linux trash was
+  checked in Xvfb.
 
 Remote host Start and Stop (rebuild app and server: protocol 7):
 

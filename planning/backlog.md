@@ -11,11 +11,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### General
 
-- **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
-  Move to trash), today it stays open on a file that no longer exists. Also when a deleted
-  folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer
-  without the unsaved-edit confirmation (the file is gone; say so if it had unsaved edits) and
-  return focus to the terminal.
 - **Add OpenAI Codex CLI as a third agent**, with the same status (Working / Waiting / Ready for
   review) as Claude Code and Copilot CLI (the other agents are under "More agents" below).
   Found on `PATH` with the id `codex`, an icon and a `+` menu entry, a launch arguments

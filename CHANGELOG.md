@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- File explorer: deleting a file, or a folder that contains it, closes it in every tab's file
+  viewer instead of leaving it open; a warning names each file whose unsaved edits are lost. The
+  keyboard goes back to the terminal, unless a dialog is open or you are typing a name or a tab
+  search.
+
 - Windows: a tab whose program exits right after it starts now shows it as ended, instead of
   sometimes staying open as if it still ran.
 
