@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Mutex;
 
 use gpui_kit::TestAppContext;
@@ -269,6 +271,75 @@ fn a_new_subscription_polls_at_once_and_a_removed_one_leaves_the_lists(cx: &mut 
         "p4 failed: its last list stays"
     );
     assert_eq!(sections.to_review[0].project_id, 4);
+}
+
+/// Bob's merge request `iid` with the user among its reviewers.
+fn for_the_user(iid: u64) -> String {
+    let reviewers = r#""reviewers":[{"id":1,"name":"Ada"}],"draft""#;
+    merge_request(iid, 2, false).replace(r#""draft""#, reviewers)
+}
+
+fn set_my_reviews_first(cx: &mut TestAppContext, on: bool) {
+    update_settings(cx, |settings| settings.gitlab_my_reviews_first = on);
+}
+
+fn review_keys(cx: &mut TestAppContext) -> Vec<Key> {
+    let sections = shown(cx).sections;
+    let key = |request: &MergeRequest| (request.project_id, request.iid);
+    sections.to_review.iter().map(key).collect()
+}
+
+#[gpui::test]
+fn to_review_follows_my_reviews_first_at_once_without_a_poll(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let requests = [merge_request(1, 2, false), for_the_user(2)];
+    server.reply(&path(3), list(&requests));
+    start_polling(cx);
+    assert_eq!(review_keys(cx), [(3, 1), (3, 2)]);
+    server.take_all();
+    let changes = Rc::new(Cell::new(0));
+    let counted = changes.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe_global::<MergeRequestPoller>(move |_| counted.set(counted.get() + 1))
+    });
+    set_my_reviews_first(cx, true);
+    assert_eq!(review_keys(cx), [(3, 2), (3, 1)]);
+    assert_eq!(changes.get(), 1);
+    update_settings(cx, |settings| settings.gitlab_show_reviewers = true);
+    assert_eq!(changes.get(), 1, "another setting leaves the poller alone");
+    set_my_reviews_first(cx, false);
+    assert_eq!(review_keys(cx), [(3, 1), (3, 2)]);
+    assert!(server.take_all().is_empty(), "nothing asked");
+}
+
+#[gpui::test]
+fn my_reviews_first_holds_from_the_start_and_after_polls_and_unsubscribing(
+    cx: &mut TestAppContext,
+) {
+    let server = setup(cx, &[3, 4, 5]);
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    server.reply(&path(4), list(&[merge_request(1, 2, false)]));
+    server.reply(
+        &path(5),
+        list(&[merge_request(1, 2, false), for_the_user(2)]),
+    );
+    set_my_reviews_first(cx, true);
+    start_polling(cx);
+    assert_eq!(review_keys(cx), [(5, 2), (5, 1), (3, 1), (4, 1)]);
+    server.reply(
+        &path(4),
+        list(&[merge_request(1, 2, false), for_the_user(3)]),
+    );
+    advance(cx, FIVE_MINUTES);
+    let polled = [(4, 3), (4, 1), (5, 2), (5, 1), (3, 1)];
+    assert_eq!(review_keys(cx), polled);
+    server.reply(connection::USER_PATH, status(500));
+    update_settings(cx, |settings| settings.gitlab_subscriptions.remove(URL, 4));
+    assert_eq!(
+        review_keys(cx),
+        [(5, 2), (5, 1), (3, 1)],
+        "the last lists, as the poll failed"
+    );
 }
 
 #[gpui::test]

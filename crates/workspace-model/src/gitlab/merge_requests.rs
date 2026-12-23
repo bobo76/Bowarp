@@ -500,8 +500,8 @@ impl Board {
         lines
     }
 
-    /// The lists split and sorted for the page.
-    pub fn sections(&self) -> Sections {
+    /// The lists split and sorted for the page, To review in `review_order`.
+    pub fn sections(&self, review_order: ReviewOrder) -> Sections {
         let Some(user_id) = self.user_id else {
             return Sections::default();
         };
@@ -515,8 +515,10 @@ impl Board {
                 reviewers::reviewer_words(&request.reviewers, user_id).map(Arc::new);
             sections.add(request, user_id);
         }
-        group_by_project(&mut sections.mine);
-        group_by_project(&mut sections.to_review);
+        group_by_project(&mut sections.mine, Urgency::by_state);
+        group_by_project(&mut sections.to_review, |request| {
+            review_order.urgency(request, user_id)
+        });
         sections
     }
 }
@@ -542,31 +544,80 @@ fn failure_line(failure: &Failure, updated: Option<&str>) -> String {
     line
 }
 
-/// Each project's merge requests together, by state; the projects by their most urgent one,
-/// then by path.
-fn group_by_project(requests: &mut [MergeRequest]) {
-    let urgency = project_urgency(requests);
-    let project_rank = |request: &MergeRequest| urgency[&request.project_id];
+/// The order of To review ("List merge requests I review first").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReviewOrder {
+    /// By state, then the longest waiting.
+    #[default]
+    ByState,
+    /// Those the user is a reviewer of, and the projects holding one, before the others.
+    MyReviewsFirst,
+}
+
+impl ReviewOrder {
+    fn urgency(self, request: &MergeRequest, user_id: u64) -> Urgency {
+        Urgency {
+            after_my_reviews: self == Self::MyReviewsFirst && !request.is_reviewer(user_id),
+            ..Urgency::by_state(request)
+        }
+    }
+}
+
+/// The sort key of a merge request, or of a project: the least comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Urgency {
+    after_my_reviews: bool,
+    /// [`ReviewState::rank`].
+    state_rank: u8,
+}
+
+impl Urgency {
+    fn by_state(request: &MergeRequest) -> Self {
+        Self {
+            after_my_reviews: false,
+            state_rank: request.review.rank(),
+        }
+    }
+
+    /// The least of each part, which may come from two merge requests: a project holding one
+    /// the user reviews still counts its most urgent one.
+    fn most_urgent_parts(self, other: Self) -> Self {
+        Self {
+            after_my_reviews: self.after_my_reviews.min(other.after_my_reviews),
+            state_rank: self.state_rank.min(other.state_rank),
+        }
+    }
+}
+
+/// Each project's merge requests together, by `urgency` then the longest waiting; the projects
+/// by their own ([`project_urgency`]), then by path.
+fn group_by_project(requests: &mut [MergeRequest], urgency: impl Fn(&MergeRequest) -> Urgency) {
+    let projects = project_urgency(requests, &urgency);
+    let project_rank = |request: &MergeRequest| projects[&request.project_id];
     requests.sort_by(|a, b| {
         project_rank(a)
             .cmp(&project_rank(b))
             .then_with(|| a.project_path.cmp(&b.project_path))
             .then_with(|| a.project_id.cmp(&b.project_id))
-            .then_with(|| by_state(a, b))
+            .then_with(|| urgency(a).cmp(&urgency(b)))
+            .then_with(|| longest_waiting_first(a, b))
     });
 }
 
-/// Each project's most urgent rank among `requests`.
-fn project_urgency(requests: &[MergeRequest]) -> BTreeMap<u64, u8> {
-    let mut urgency = BTreeMap::new();
+/// Each project's urgency among `requests`.
+fn project_urgency(
+    requests: &[MergeRequest],
+    urgency: impl Fn(&MergeRequest) -> Urgency,
+) -> BTreeMap<u64, Urgency> {
+    let mut projects = BTreeMap::new();
     for request in requests {
-        let rank = request.review.rank();
-        urgency
+        let own = urgency(request);
+        projects
             .entry(request.project_id)
-            .and_modify(|best: &mut u8| *best = (*best).min(rank))
-            .or_insert(rank);
+            .and_modify(|best: &mut Urgency| *best = best.most_urgent_parts(own))
+            .or_insert(own);
     }
-    urgency
+    projects
 }
 
 /// The project groups of a section's merge requests (grouped by [`Board::sections`]), in
@@ -584,14 +635,6 @@ pub fn groups_through(requests: &[MergeRequest], index: usize) -> usize {
         .filter(|pair| pair[0].project_id != pair[1].project_id)
         .count();
     usize::from(!requests.is_empty()) + starts
-}
-
-/// What waits on the user first, then the longest waiting.
-fn by_state(a: &MergeRequest, b: &MergeRequest) -> Ordering {
-    a.review
-        .rank()
-        .cmp(&b.review.rank())
-        .then_with(|| longest_waiting_first(a, b))
 }
 
 /// The least recently updated first (waiting longest), then by project and !iid.

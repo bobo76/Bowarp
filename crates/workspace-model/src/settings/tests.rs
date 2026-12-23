@@ -1204,6 +1204,26 @@ fn showing_reviewers_defaults_off_round_trips_and_falls_back_when_mistyped() {
 }
 
 #[test]
+fn my_reviews_first_defaults_off_round_trips_and_gives_the_review_order() {
+    let wrong = r#"{"gitlab_my_reviews_first": "yes"}"#;
+    for json in ["{}", wrong] {
+        let settings = Settings::from_json(json).unwrap();
+        assert_eq!(settings.review_order(), ReviewOrder::ByState, "{json}");
+    }
+    let on = Settings {
+        gitlab_my_reviews_first: true,
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_my_reviews_first"], Value::Bool(true));
+    let read = Settings::from_json(&json).unwrap();
+    assert_eq!(read, on);
+    assert_eq!(read.review_order(), ReviewOrder::MyReviewsFirst);
+    assert!(!read.gitlab_show_reviewers, "independent of Show reviewers");
+}
+
+#[test]
 fn checking_out_the_branch_defaults_off_round_trips_and_falls_back_when_mistyped() {
     for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
         assert!(!settings.gitlab_checkout_branch);

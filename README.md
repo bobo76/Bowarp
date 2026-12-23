@@ -773,7 +773,9 @@ thread), "No open threads". In To review: "Waiting for review" (nobody but the a
 didn't). "State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
-first, then the longest waiting (least recently updated). A click on the row or on the **Open in
+first, then the longest waiting (least recently updated). With **List merge requests I review
+first** on, To review puts the projects with a merge request you are a reviewer of before the
+others, and those merge requests first in their project. A click on the row or on the **Open in
 browser** button before its title, or Enter, opens it in the browser and marks it read for the
 alerts; right-click offers Open in browser (the same), Copy link, **Run <prompt>** when an agent
 prompt is set for its state (see below), and on a merge request already reminded of (see the
@@ -1135,8 +1137,9 @@ again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the
 
 **Show reviewers** (`gitlab_show_reviewers`, off by default) says on each merge request's row who
 the reviewers assigned on GitLab are, you first and in bold; nothing when nobody is assigned (see
-[Merge Requests page](#merge-requests-page)). Disabled with the Merge Requests page switch off,
-value kept.
+[Merge Requests page](#merge-requests-page)). **List merge requests I review first**
+(`gitlab_my_reviews_first`, off by default) puts them, and their projects, first in To review; Mine
+keeps its order. Both are disabled with the Merge Requests page switch off, values kept.
 
 **Reminders** (`gitlab_reminders`, on by default) is followed by **Remind after**
 (`gitlab_remind_after_hours`) and **Remind again every** (`gitlab_remind_again_hours`), 1 to

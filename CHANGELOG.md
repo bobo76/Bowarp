@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: "List merge requests I review first" (Settings → Merge Requests →
+  Reviewers, off by default) puts those you are an assigned reviewer of, and their projects, at
+  the top of To review.
+
 - Merge Requests page: "Show reviewers" (Settings → Merge Requests → Reviewers, off by default)
   says who reviews each merge request ("Reviewers: you and 2"), with "you" in bold and all their
   names on hover.
