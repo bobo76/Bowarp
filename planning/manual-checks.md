@@ -21,7 +21,7 @@ not what was already tested. Remove an entry once checked; a failed check become
   hovering the words shows "Approved by you and <name>"; revoking the approval removes them at
   the next check; a long title or narrow page truncates the !iid and author first, keeping the
   approval and age; the words keep the muted color on a hovered and a selected row and while the
-  row's menu is open; the review state chip stays "Waiting for review".
+  row's menu is open; the review state label stays "Waiting for review".
 
 - Merge request project folders (a real GitLab with a prompt set; Xvfb drove the settings rows:
   the suggestion with Use, the folder checks, the no-portal toast; gpui tests drove the run with
@@ -134,7 +134,7 @@ not what was already tested. Remove an entry once checked; a failed check become
 
 - Merge request lists (Windows and Linux against a real GitLab; tests used canned answers):
   with projects subscribed, the page shows "Loading merge requests…", then Mine and To review
-  with their counts, your Drafts with a Draft chip and others' Drafts counted; rows read the
+  with their counts, your Drafts with a Draft label and others' Drafts counted; rows read the
   title, !iid, author (To review) and age, long titles cut with an ellipsis. Click and
   Enter open the merge request in the default browser; right-click → Open in browser and Copy
   link work, and after the menu closes the keyboard is back on the page (arrows move the
@@ -156,9 +156,11 @@ not what was already tested. Remove an entry once checked; a failed check become
   view. A long project path is cut with an ellipsis; light and dark themes stay readable.
 
 - Merge request review states (Windows and Linux against a real GitLab; tests used canned
-  answers, nothing drove the page with real merge requests): each row shows a chip at the right
-  with an icon and text, readable in light and dark themes, the accented ones ("N threads to
-  address", "Waiting for review" in To review, "To re-check") standing out. With real merge
+  answers, nothing drove the page with real merge requests): each row shows a plain label at the
+  right with an icon and text, no border or background (your Drafts' muted "Draft" before it
+  matches), not looking clickable, readable in light and dark themes, also on a hovered and a
+  selected row, the accented ones ("N threads to address", "Waiting for review" in To review,
+  "To re-check") standing out. With real merge
   requests in each state: yours with no comment (Waiting for review), with a reviewer's open
   thread (1 thread to address), after replying in it (Waiting on reviewers), after it is
   resolved (No open threads); someone else's with no comment (Waiting for review), commented by
@@ -166,7 +168,7 @@ not what was already tested. Remove an entry once checked; a failed check become
   author pushes or answers your thread (To re-check). A comment or push shows the new state at
   the next check; a check with nothing changed asks no discussions or versions for others' merge
   requests (proxy or GitLab access log; yours are read every check). Each section lists the
-  states that wait on you first. A long title still ends in an ellipsis before the chip.
+  states that wait on you first. A long title still ends in an ellipsis before the label.
 
 - GitLab project subscriptions (Windows and Linux against a real GitLab; tests used canned
   answers and a local fake HTTP server, Xvfb drove only the picker opening from Settings, typing

@@ -13,12 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Stop the merge request state chip looking like a button**: drop its border, its faint
-  background and the padding and rounding they needed, keep the icon and the colored text (info
-  color when accented, muted otherwise), so it reads as a label, not something to click. The
-  Draft chip gets the same look, so the two match. `state_chip` and the Draft chip in
-  `title_line`, `crates/app/src/merge_requests_page/list.rs` (`CHIP_TINT` goes away); check both
-  themes. Update docs/ux-decisions.md "Merge Requests page" (Rows and States: "accented chips").
 - **Show that Retry is working on a failed merge request refresh**: today a click on Retry (e.g.
   VPN down) gives no sign anything happened when the poll fails again. While the refresh runs,
   Retry shows a spinner and is disabled (the header's Refresh busy state, `Button::loading`).

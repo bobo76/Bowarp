@@ -1,7 +1,7 @@
 //! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under
 //! the banner of a failed refresh. In each section the merge requests are grouped under a muted
 //! header per project (its path and count), not selectable. Each row reads the merge request's
-//! title (a Draft chip in Mine) and its review state's chip at the right, over its !iid, author
+//! title (a Draft label in Mine) and its review state's label at the right, over its !iid, author
 //! (To review only), who approved it ("Approved by you and 2", named on hover) and the age
 //! since its last update, recomputed on each render. A merge
 //! request with something new has a green dot in the row's left padding, and its project header
@@ -37,8 +37,6 @@ const MINE: &str = "Mine";
 const TO_REVIEW: &str = "To review";
 const NO_MINE: &str = "No open merge request of yours";
 const NOTHING_TO_REVIEW: &str = "Nothing to review";
-/// The accented chip's background: its color, faint.
-const CHIP_TINT: f32 = 0.15;
 /// The new dot's left edge from the title's: centered in the row's 16 px left padding.
 const NEW_DOT_INSET: f32 = -11.5;
 /// The reminder clock's size, and its left edge from the title's, centered like the dot.
@@ -356,16 +354,12 @@ fn mark_element(mark: Mark, cx: &App) -> AnyElement {
     }
 }
 
-/// The title, cut with an ellipsis, then in Mine a Draft's chip, and the review state's chip.
+/// The title, cut with an ellipsis, then in Mine a Draft's label, and the review state's label.
 fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) -> Div {
     let theme = cx.theme();
-    let chip = (request.draft && section == Section::Mine).then(|| {
+    let draft_label = (request.draft && section == Section::Mine).then(|| {
         div()
             .flex_none()
-            .px_1()
-            .rounded_sm()
-            .border_1()
-            .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted_foreground)
             .child("Draft")
@@ -384,12 +378,13 @@ fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) 
                 .text_sm()
                 .child(request.title.clone()),
         )
-        .children(chip)
-        .child(state_chip(index, request.review, section, cx))
+        .children(draft_label)
+        .child(state_label(index, request.review, section, cx))
 }
 
-/// The review state's icon and text: accented when it waits on the user, else muted.
-fn state_chip(index: usize, state: ReviewState, section: Section, cx: &App) -> Div {
+/// The review state's icon and text, a plain label (a border or background would read as a
+/// button): accented when it waits on the user, else muted.
+fn state_label(index: usize, state: ReviewState, section: Section, cx: &App) -> Div {
     let theme = cx.theme();
     let accented = match section {
         Section::Mine => state.accented_in_mine(),
@@ -406,11 +401,6 @@ fn state_chip(index: usize, state: ReviewState, section: Section, cx: &App) -> D
         .flex()
         .items_center()
         .gap_1()
-        .px_1()
-        .rounded_sm()
-        .border_1()
-        .border_color(if accented { theme.info } else { theme.border })
-        .when(accented, |chip| chip.bg(theme.info.opacity(CHIP_TINT)))
         .text_xs()
         .text_color(color)
         .child(state_icon(state.icon()).xsmall().text_color(color))

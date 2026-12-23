@@ -55,7 +55,7 @@ pub enum ReviewState {
     Unknown,
 }
 
-/// The icon drawn before a state's text (the chip is never color alone).
+/// The icon drawn before a state's text (the label is never color alone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateIcon {
     Threads,
@@ -68,7 +68,7 @@ pub enum StateIcon {
 }
 
 impl ReviewState {
-    /// The chip's text.
+    /// The label's text.
     pub fn text(self) -> String {
         match self {
             Self::ThreadsToAddress(1) => "1 thread to address".to_owned(),
@@ -95,12 +95,12 @@ impl ReviewState {
         }
     }
 
-    /// Whether the chip draws accented in Mine: its first state only, the others are passive.
+    /// Whether the label draws accented in Mine: its first state only, the others are passive.
     pub fn accented_in_mine(self) -> bool {
         matches!(self, Self::ThreadsToAddress(_))
     }
 
-    /// Whether the chip draws accented in To review: its first state and To re-check.
+    /// Whether the label draws accented in To review: its first state and To re-check.
     pub fn accented_in_to_review(self) -> bool {
         matches!(self, Self::WaitingForReview | Self::ToRecheck)
     }

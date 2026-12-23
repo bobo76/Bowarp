@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: a merge request's review state and Draft mark are now plain labels, without
+  the border and background that made them look like buttons.
+
 - File explorer: deleting a file, or a folder that contains it, closes it in every tab's file
   viewer instead of leaving it open; a warning names each file whose unsaved edits are lost. The
   keyboard goes back to the terminal, unless a dialog is open or you are typing a name or a tab

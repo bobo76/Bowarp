@@ -756,7 +756,7 @@ Until it is connected (no GitLab URL, no token stored for it, or a credential st
 read), the page says so with **Open GitLab settings** (also Enter), which opens Settings on the
 Merge Requests page. Connected with no project subscribed, it says so with **Subscribe to projects**
 (also Enter), which opens the project picker. Once projects are subscribed, the page lists their
-open merge requests in two sections: **Mine** (yours, Drafts included with a Draft chip) and **To
+open merge requests in two sections: **Mine** (yours, Drafts included with a Draft label) and **To
 review** (everyone else's; their Drafts are hidden, counted on a muted line), each with its count.
 In each section the merge requests are grouped under a header per project (its path and count). A
 row shows the title with its review state at the right (an icon and its text), then the !iid, the
@@ -769,7 +769,7 @@ thread), "No open threads". In To review: "Waiting for review" (nobody but the a
 "To re-check" (the author pushed, or answered in a thread you wrote in, since your last comment),
 "Waiting on author" (you commented, nothing since), "Reviewed by others" (others commented, you
 didn't). "State unknown" means its comments couldn't be read; it is read again at the next check.
-The first state of each section and "To re-check" are highlighted. Each section lists first the
+The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
 first, then the longest waiting (least recently updated). A click or Enter opens it in the browser
 and marks it read for the alerts; right-click offers Open in browser (the same), Copy link,

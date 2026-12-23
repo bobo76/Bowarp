@@ -468,12 +468,13 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   its path for display, refreshed when GitLab reports a new one: ids of one instance mean
   other projects on another, as tokens are kept per URL. [UX agent]
 - **Two sections in one keyboard list**: "Mine" (authored by the user, Drafts included with
-  a Draft chip) then "To review" (everyone else's open merge requests in subscribed
-  projects: all subscribers are reviewers). Others' Drafts are hidden, with a muted count
-  line at the end of To review; no toggle in v1. [UX agent]
-- **Rows**: title (one line, ellipsis) with the state chip right-aligned (icon plus text,
-  never color alone); a muted second line with !iid, the author (To review only), who approved
-  it (see States) and a coarse age ("3 d") recomputed when the page renders, no timer. In each section the rows are
+  a Draft label: muted plain text, no icon [pipeline]) then "To review" (everyone else's open
+  merge requests in subscribed projects: all subscribers are reviewers). Others' Drafts are
+  hidden, with a muted count line at the end of To review; no toggle in v1. [UX agent]
+- **Rows**: title (one line, ellipsis) with the state label right-aligned (icon plus text,
+  never color alone; no border, background or padding, which read as a button); a muted
+  second line with !iid, the author (To review only), who approved it (see States) and a coarse
+  age ("3 d") recomputed when the page renders, no timer. In each section the rows are
   grouped under a header per project with an open merge request (its path and count), the
   projects sorted by their most urgent merge request, then by path; within a project, sorted
   by state, what waits on the user first, then longest waiting first. Keyboard order follows
@@ -504,7 +505,7 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   "To re-check" (the author pushed, or replied in a thread the user wrote in, after the
   user's last note), "Waiting on author" (the user commented, nothing since), "Reviewed by
   others" (others commented, the user didn't). Only the first state of each list and "To
-  re-check" draw as accented chips; the passive ones are muted. [UX agent] Approvals don't change
+  re-check" draw in the info color; the passive ones are muted. [UX agent] Approvals don't change
   the state (an approval without a comment still waits for review) but are shown, reversing
   "Approvals are not read in v1": muted on the row's second line after the author and before
   the age, "Approved by you", "Approved by 2" or "Approved by you and 2", its tooltip naming
@@ -608,7 +609,7 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   none); the passive states and "State unknown" never offer a run. An "Agent prompts" group
   after Reminders in Settings → Merge Requests: one "Run with" dropdown for all prompts
   (Claude Code or Copilot CLI, Claude Code by default; prompts are agent syntax, so one per
-  prompt adds nothing), then one single-line text row per state titled with its chip text,
+  prompt adds nothing), then one single-line text row per state titled with its label text,
   its description naming the section, its placeholder an example using the variables. The
   group description lists `{iid}`, `{url}`, `{project}`, `{branch}` and says empty means
   no action. Single-line because a line break would submit early. Disabled with the page
