@@ -52,7 +52,6 @@ impl TabSearch {
     }
 
     /// Whether the field has the keyboard.
-    #[cfg(test)]
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         gpui_kit::Focusable::focus_handle(self.input.read(cx), cx).is_focused(window)
     }

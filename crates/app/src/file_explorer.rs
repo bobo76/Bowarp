@@ -69,6 +69,41 @@ pub enum ExplorerEvent {
     OpenFile(PathBuf),
     /// A folder asked to be revealed is not under the root shown.
     RevealOutside(PathBuf),
+    /// The entry is gone: moved to the trash or deleted for good.
+    Deleted(DeletedEntry),
+}
+
+/// An entry deleted from the explorer.
+pub struct DeletedEntry {
+    /// As the tree names it.
+    path: PathBuf,
+    /// With the links on the way to it resolved, as git and compilers name it.
+    real_path: Option<PathBuf>,
+}
+
+impl DeletedEntry {
+    /// Resolves links on disk: call it off the UI thread, before the entry goes.
+    fn resolve(path: PathBuf) -> Self {
+        let real_folder = path
+            .parent()
+            .and_then(|folder| fs::canonicalize(folder).ok());
+        // The entry itself is not resolved: a deleted link leaves its target.
+        let real_path = real_folder
+            .zip(path.file_name())
+            .map(|(folder, name)| without_verbatim_prefix(&folder, cfg!(windows)).join(name));
+        Self { path, real_path }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(path: PathBuf) -> Self {
+        Self::resolve(path)
+    }
+
+    /// Whether `file` was the entry or in it.
+    pub fn held(&self, file: &Path) -> bool {
+        file.starts_with(&self.path)
+            || (self.real_path.as_ref()).is_some_and(|path| file.starts_with(path))
+    }
 }
 
 /// What an entry's context menu does.
@@ -290,9 +325,57 @@ impl FileExplorer {
         self.changes.len()
     }
 
+    /// Open `path`'s name editor, as the menu's Rename does.
+    #[cfg(test)]
+    pub(crate) fn rename_for_test(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_edit(EditTarget::Rename(path), window, cx);
+    }
+
+    /// The name being typed, while its editor is open and has the keyboard.
+    #[cfg(test)]
+    pub(crate) fn typed_name_for_test(&self, window: &Window, cx: &App) -> Option<String> {
+        let input = self.editing.as_ref()?.input.read(cx);
+        let focus = gpui_kit::Focusable::focus_handle(input, cx);
+        focus.is_focused(window).then(|| input.value().to_string())
+    }
+
+    /// Ask to delete `path` for good, as when there is no trash.
+    #[cfg(test)]
+    pub(crate) fn confirm_delete_for_test(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reason = "No trash".to_owned();
+        self.confirm_permanent_delete(path, EntryKind::File, reason, window, cx);
+    }
+
+    /// Move `path` to the trash. Only for a path that doesn't exist: the trash is the user's.
+    #[cfg(test)]
+    pub(crate) fn trash_missing_for_test(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        assert!(!path.exists());
+        self.trash(path, EntryKind::File, window, cx);
+    }
+
     /// Whether a name editor or an entry menu is open, which a popup must not cover.
     pub fn holds_popups(&self) -> bool {
         self.editing.is_some() || self.menu.is_open()
+    }
+
+    /// Whether an entry's name is being typed.
+    pub fn is_naming(&self) -> bool {
+        self.editing.is_some()
     }
 
     /// Show `root` (the selected tab's folder) with the tab's directory-change capability.
@@ -768,9 +851,10 @@ impl FileExplorer {
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     let path = path.clone();
+                    close_confirmation(window, cx);
                     let _ =
                         explorer.update(cx, |explorer, cx| explorer.trash(path, kind, window, cx));
-                    true
+                    false
                 })
         });
     }
@@ -785,21 +869,24 @@ impl FileExplorer {
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
-            let trashed = path.clone();
-            let result = cx
-                .background_spawn(async move { move_to_trash(&trashed) })
+            let (entry, result) = cx
+                .background_spawn(async move {
+                    let entry = DeletedEntry::resolve(path);
+                    let result = move_to_trash(&entry.path);
+                    (entry, result)
+                })
                 .await;
             let _ = this.update_in(cx, |explorer, window, cx| match result {
-                Ok(()) => explorer.removed(&path, cx),
+                Ok(()) => explorer.removed(entry, cx),
                 Err(TrashFailure { reason, gone: true }) => {
                     window.push_notification(
                         Notification::error(format!("Couldn't move to the trash: {reason}")),
                         cx,
                     );
-                    explorer.removed(&path, cx);
+                    explorer.removed(entry, cx);
                 }
                 Err(TrashFailure { reason, .. }) => {
-                    explorer.confirm_permanent_delete(path, kind, reason, window, cx);
+                    explorer.confirm_permanent_delete(entry.path, kind, reason, window, cx);
                 }
             });
         })
@@ -835,8 +922,9 @@ impl FileExplorer {
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     let path = path.clone();
+                    close_confirmation(window, cx);
                     let _ = explorer.update(cx, |explorer, cx| explorer.delete(path, window, cx));
-                    true
+                    false
                 })
         });
     }
@@ -845,25 +933,36 @@ impl FileExplorer {
     /// folder that held it as it is.
     fn delete(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
-            let removed = path.clone();
-            let result = cx
-                .background_spawn(async move { remove_entry(&removed) })
+            let (entry, result) = cx
+                .background_spawn(async move {
+                    let entry = DeletedEntry::resolve(path);
+                    let result = remove_entry(&entry.path);
+                    (entry, result)
+                })
                 .await;
-            let _ = this.update_in(cx, |explorer, window, cx| {
-                if let Err(err) = result {
+            let _ = this.update_in(cx, |explorer, window, cx| match result {
+                Ok(()) => explorer.removed(entry, cx),
+                Err(err) => {
                     window.push_notification(
                         Notification::error(format!("Couldn't delete: {}", describe(&err))),
                         cx,
                     );
+                    // A folder may be partly deleted.
+                    explorer.show_without(&entry.path, cx);
                 }
-                explorer.removed(&path, cx);
             });
         })
         .detach();
     }
 
+    /// `entry` is gone: update the tree and tell the workspace.
+    fn removed(&mut self, entry: DeletedEntry, cx: &mut Context<Self>) {
+        self.show_without(&entry.path, cx);
+        cx.emit(ExplorerEvent::Deleted(entry));
+    }
+
     /// Show the folder that held `path` as it is now that `path` was removed (or failed to be).
-    fn removed(&mut self, path: &Path, cx: &mut Context<Self>) {
+    fn show_without(&mut self, path: &Path, cx: &mut Context<Self>) {
         if let Some(folder) = path.parent()
             && self.listings.contains_key(folder)
         {
@@ -1295,7 +1394,6 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// Remove `path`: a folder with its contents, a symlink itself (not its target).
 /// Why moving an entry to the trash failed, and whether the entry is gone anyway.
 struct TrashFailure {
     reason: String,
@@ -1327,6 +1425,14 @@ fn trash_reason(err: &trash::Error) -> String {
     }
 }
 
+/// Close a confirmation from its own `on_ok` (which then returns false), giving the keyboard back
+/// at once. Closed by the alert itself, it does so only after its exit animation, which would
+/// take the keyboard back from the terminal once a quick deletion has closed the viewer.
+fn close_confirmation(window: &mut Window, cx: &mut App) {
+    window.close_dialog(cx);
+}
+
+/// Remove `path`: a folder with its contents, a symlink itself (not its target).
 fn remove_entry(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),

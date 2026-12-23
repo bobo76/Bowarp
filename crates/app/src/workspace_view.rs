@@ -1,4 +1,5 @@
 mod busy_close;
+mod deleted_files;
 mod empty_state;
 mod git_pane;
 mod merge_requests_pane;
@@ -2396,6 +2397,7 @@ impl WorkspaceView {
                 self.open_launcher_in(agent, Some(folder.clone()), window, cx);
             }
             ExplorerEvent::EditEnded => self.focus_active(window, cx),
+            ExplorerEvent::Deleted(entry) => self.close_deleted_viewers(entry, window, cx),
             ExplorerEvent::RevealOutside(folder) => {
                 let message = format!("{} is outside the explorer's folder", folder.display());
                 window.push_notification(Notification::info(message), cx);
@@ -2451,10 +2453,15 @@ impl WorkspaceView {
             }
             ViewerEvent::Closed => {
                 // Only this tab's viewer closes; the next file opened gets a new one.
-                if let Some(index) = self.tab_index(tab_id) {
+                let index = self.tab_index(tab_id);
+                if let Some(index) = index {
                     self.tabs[index].viewer = None;
                 }
-                self.focus_active(window, cx);
+                // A background tab's viewer closes when its file was deleted while a question
+                // about it was open: the selected tab keeps the keyboard.
+                if index == Some(self.active) {
+                    self.focus_active(window, cx);
+                }
                 cx.notify();
             }
         }

@@ -99,11 +99,6 @@ The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per ste
   not per wheel event. If the system refuses the activation (Windows' foreground lock, some
   Linux window managers), accept it: no fallback, the wheel scrolls as today; off keeps today's
   behavior. List it in docs/known-limitations.md when built.
-- **Close the file viewer when the file it shows is deleted** from the file explorer (Delete or
-  Move to trash), today it stays open on a file that no longer exists. Also when a deleted
-  folder contains the shown file. After `FileExplorer::removed` succeeds, close the viewer
-  without the unsaved-edit confirmation (the file is gone; say so if it had unsaved edits) and
-  return focus to the terminal.
 - **Add OpenAI Codex CLI as a third agent**, with the same status (Working / Waiting / Ready for
   review) as Claude Code and Copilot CLI (the other agents are under "More agents" below).
   Found on `PATH` with the id `codex`, an icon and a `+` menu entry, a launch arguments
