@@ -1,15 +1,15 @@
 //! What the merge request alerts already told (docs/ux-decisions.md "Merge Requests page",
 //! "Seen state" and "Alerts"): `merge_requests.json` in the config folder, per instance URL,
 //! per subscribed project, per open merge request: whether it was a Draft, the newest note
-//! alerted and the time up to which the user read it (GitLab's times in seconds since 1970,
-//! never the local clock). [`SeenState::check`] turns a good poll into alerts and moves the
-//! marks. [`SeenFile`] reads the file again before each change and writes it back
-//! (read-modify-write: a write racing another instance may lose an entry, accepted).
-//! [`SeenState::is_new`] says which merge requests have something new ("Count", the rows' dot).
-//! The same check gives the reminders due (the reminder entries): when each merge request was
-//! last reminded (the local clock) and whether the user saw it since
-//! ([`SeenState::reminder_unseen`], the rows' clock), and a snooze or stop of its reminders
-//! ([`SeenState::choose_reminders`], `super::reminder_hold`).
+//! alerted, where its review stood (approvers, open threads, To re-check) and the time up to
+//! which the user read it (GitLab's times in seconds since 1970, never the local clock).
+//! [`SeenState::check`] turns a good poll into alerts and moves the marks. [`SeenFile`] reads the
+//! file again before each change and writes it back (read-modify-write: a write racing another
+//! instance may lose an entry, accepted). [`SeenState::is_new`] says which merge requests have
+//! something new ("Count", the rows' dot). The same check gives the reminders due (the reminder
+//! entries): when each merge request was last reminded (the local clock) and whether the user saw
+//! it since ([`SeenState::reminder_unseen`], the rows' clock), and a snooze or stop of its
+//! reminders ([`SeenState::choose_reminders`], `super::reminder_hold`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -18,10 +18,11 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use super::approvals::Approver;
 use super::merge_requests::{MergeRequest, Polled};
 use super::reminder_hold::{ReminderChoice, ReminderHold, Snooze};
 use super::reminders::{Reminder, ReminderDelays, ReminderState, Reminders};
-use super::review_state::{Activity, Key, Note, NoteTimes};
+use super::review_state::{Activity, Key, Note, NoteTimes, ReviewState, review_state};
 use crate::window_state::write_atomic;
 
 #[cfg(test)]
@@ -46,8 +47,9 @@ struct Instance {
 
 type Requests = BTreeMap<u64, Seen>;
 
-/// What is known of one open merge request.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What is known of one open merge request. Where its review stood is none until recorded (its
+/// activity not read yet, or a file from an older version): the next read records it silently.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     #[serde(default)]
     pub draft: bool,
@@ -61,6 +63,24 @@ pub struct Seen {
     /// user hasn't opened yet.
     #[serde(default)]
     pub unopened: bool,
+    /// The user's merge request: who else had approved it at the last check.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approvers: Option<BTreeSet<u64>>,
+    /// The user's merge request: whether a thread was open at the last check.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_threads: Option<bool>,
+    /// Someone else's: the user's note (its time) that "To re-check" was last alerted after
+    /// (0: never), so it alerts once per note of the user.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rechecked: Option<i64>,
+    /// News other than a note that the user hasn't seen, for the dot: the time of the user's
+    /// newest note when it came (0: none), as a newer one clears it.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unseen_news: Option<i64>,
     /// When a reminder was last given, by the local clock (0: never): for the repeat delay.
     #[serde(default)]
     pub reminded: i64,
@@ -82,6 +102,21 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// A merge request that appeared in a known project: everything since its creation is news.
+    fn appeared(request: &MergeRequest, user_id: u64) -> Self {
+        let mine = request.author_id == user_id;
+        Self {
+            draft: request.draft,
+            alerted: request.created,
+            read: request.created,
+            unopened: !mine,
+            approvers: mine.then(BTreeSet::new),
+            open_threads: mine.then_some(false),
+            rechecked: (!mine).then_some(0),
+            ..Self::default()
+        }
+    }
+
     /// Apply `choice`: a snooze or stop replaces the other and takes the reminder out of the
     /// clocks; resuming drops both.
     fn choose(&mut self, choice: ReminderChoice) {
@@ -144,7 +179,8 @@ pub struct Alert {
     pub key: Key,
     pub title: String,
     pub project_path: String,
-    pub kind: AlertKind,
+    /// What happened, never empty: joined in one toast.
+    pub news: Vec<AlertKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,20 +193,39 @@ pub enum AlertKind {
     Commented { name: String },
     /// That many notes by others on the user's merge request since the user read it.
     Comments(usize),
+    /// One more person approved the user's merge request.
+    Approved { name: String },
+    /// That many more people approved the user's merge request.
+    Approvals(usize),
+    /// Someone else resolved the last open thread on the user's merge request.
+    NoOpenThreads,
+    /// Someone else's merge request moved on after the user's last note.
+    ToRecheck,
     /// A reminder fell due: its words ([`Reminder::text`]).
     Reminder(String),
+}
+
+impl AlertKind {
+    fn text(&self) -> String {
+        match self {
+            Self::Opened { author } => format!("Opened by {author}"),
+            Self::ReadyForReview => "Ready for review, out of Draft".to_owned(),
+            Self::Commented { name } => format!("{name} commented"),
+            Self::Comments(count) => format!("{count} new comments"),
+            Self::Approved { name } => format!("Approved by {name}"),
+            Self::Approvals(count) => format!("Approved by {count}"),
+            Self::NoOpenThreads => ReviewState::NoOpenThreads.text(),
+            Self::ToRecheck => ReviewState::ToRecheck.text(),
+            Self::Reminder(text) => text.clone(),
+        }
+    }
 }
 
 impl Alert {
     /// The toast's text: the project and !iid, then what happened.
     pub fn text(&self) -> String {
-        let news = match &self.kind {
-            AlertKind::Opened { author } => format!("Opened by {author}"),
-            AlertKind::ReadyForReview => "Ready for review, out of Draft".to_owned(),
-            AlertKind::Commented { name } => format!("{name} commented"),
-            AlertKind::Comments(count) => format!("{count} new comments"),
-            AlertKind::Reminder(text) => text.clone(),
-        };
+        let news: Vec<String> = self.news.iter().map(AlertKind::text).collect();
+        let news = news.join(" · ");
         format!("{} !{} · {news}", self.project_path, self.key.1)
     }
 }
@@ -196,7 +251,8 @@ pub fn summary_text(alerts: &[Alert]) -> String {
     let count = alerts.len();
     if alerts
         .iter()
-        .any(|alert| matches!(alert.kind, AlertKind::Reminder(_)))
+        .flat_map(|alert| &alert.news)
+        .any(|news| matches!(news, AlertKind::Reminder(_)))
     {
         return format!("{count} merge requests have news or reminders");
     }
@@ -233,21 +289,26 @@ impl SeenState {
         let Some(seen) = self.seen_mut(url, key) else {
             return false;
         };
-        let before = *seen;
+        let before = seen.clone();
         seen.read = seen.read.max(time);
         seen.unopened = false;
+        seen.unseen_news = None;
         seen.reminder_unseen = false;
         *seen != before
     }
 
     /// Whether merge request `request` of instance `url` has something new, its newest
     /// notes being `notes` (none until its activity was read): someone else's that the user
-    /// hasn't opened yet, or a note by someone else since the user read it (a note by the user
-    /// reads everything before it and opens it). Nothing is new before its project's baseline.
+    /// hasn't opened yet, other news not seen ([`Seen::unseen_news`]), or a note by someone else
+    /// since the user read it (a note by the user reads everything before it and opens it).
+    /// Nothing is new before its project's baseline.
     pub fn is_new(&self, url: &str, request: &MergeRequest, notes: Option<NoteTimes>) -> bool {
         let Some(seen) = self.seen(url, (request.project_id, request.iid)) else {
             return false;
         };
+        if seen.unseen_news.is_some() {
+            return true;
+        }
         let Some(notes) = notes else {
             return seen.unopened;
         };
@@ -309,7 +370,7 @@ impl SeenState {
         let Some(seen) = self.seen_mut(url, key) else {
             return false;
         };
-        let before = *seen;
+        let before = seen.clone();
         seen.choose(choice);
         *seen != before
     }
@@ -351,9 +412,9 @@ impl SeenState {
     }
 
     /// What is known of merge request `key` of instance `url`.
-    pub fn seen(&self, url: &str, (project_id, iid): Key) -> Option<Seen> {
+    pub fn seen(&self, url: &str, (project_id, iid): Key) -> Option<&Seen> {
         let requests = self.instances.get(url)?.projects.get(&project_id)?;
-        requests.get(&iid).copied()
+        requests.get(&iid)
     }
 }
 
@@ -415,8 +476,10 @@ impl<'a> PollCheck<'a> {
                 read: now,
                 ..Seen::default()
             };
+            // Nothing recorded yet, so this only records.
+            self.review_news(request, &mut seen);
             let reminder = self.remind(request, &mut seen);
-            reminders.extend(reminder.map(|kind| alert(request, kind)));
+            reminders.extend(reminder.map(|kind| alert(request, vec![kind])));
             requests.insert(request.iid, seen);
         }
         (requests, reminders)
@@ -453,35 +516,116 @@ impl<'a> PollCheck<'a> {
         let mut alerts = Vec::new();
         let mut next = Requests::new();
         for request in list {
-            let (seen, kind) = self.check_request(request, requests.get(&request.iid).copied());
+            let (seen, news) = self.check_request(request, requests.remove(&request.iid));
             next.insert(request.iid, seen);
-            alerts.extend(kind.map(|kind| alert(request, kind)));
+            if !news.is_empty() {
+                alerts.push(alert(request, news));
+            }
         }
         *requests = next;
         alerts
     }
 
-    /// One merge request's new marks and alert; `known` is none for one not seen before.
-    fn check_request(
-        &self,
-        request: &MergeRequest,
-        known: Option<Seen>,
-    ) -> (Seen, Option<AlertKind>) {
-        let mut seen = known.unwrap_or(Seen {
-            draft: request.draft,
-            alerted: request.created,
-            read: request.created,
-            unopened: request.author_id != self.user_id,
-            ..Seen::default()
-        });
-        let kind = if request.author_id == self.user_id {
-            self.comments(request, &mut seen)
+    /// One merge request's new marks and news; `known` is none for one not seen before. Any
+    /// news beats a reminder.
+    fn check_request(&self, request: &MergeRequest, known: Option<Seen>) -> (Seen, Vec<AlertKind>) {
+        let status = status_change(request, known.as_ref());
+        let mut seen = known.unwrap_or_else(|| Seen::appeared(request, self.user_id));
+        let mut news = if request.author_id == self.user_id {
+            self.news_on_mine(request, &mut seen)
         } else {
-            status_change(request, known)
+            let review = self.review_news(request, &mut seen);
+            status.into_iter().chain(review).collect()
         };
         seen.draft = request.draft;
         let reminder = self.remind(request, &mut seen);
-        (seen, kind.or(reminder))
+        if news.is_empty() {
+            news.extend(reminder);
+        }
+        (seen, news)
+    }
+
+    /// The user's merge request: the comments, then how its review moved on. A comment's toast
+    /// covers the threads closed with it.
+    fn news_on_mine(&self, request: &MergeRequest, seen: &mut Seen) -> Vec<AlertKind> {
+        let comments = self.comments(request, seen);
+        let mut review = self.review_news(request, seen);
+        if comments.is_some() {
+            review.retain(|news| *news != AlertKind::NoOpenThreads);
+        }
+        comments.into_iter().chain(review).collect()
+    }
+
+    /// How `request`'s review moved on since `seen`, which takes where it stands now; what
+    /// `seen` holds nothing of is only recorded. An activity not read changes nothing.
+    fn review_news(&self, request: &MergeRequest, seen: &mut Seen) -> Vec<AlertKind> {
+        let Some(activity) = self.activity(request) else {
+            return Vec::new();
+        };
+        let own_note = activity.last_note_by(self.user_id).unwrap_or(0);
+        seen.unseen_news = seen.unseen_news.filter(|&since| own_note <= since);
+        let news = if request.author_id == self.user_id {
+            [
+                self.new_approvals(activity, seen),
+                self.threads_closed(activity, seen),
+            ]
+        } else {
+            [self.to_recheck(request, activity, seen), None]
+        };
+        news.into_iter().flatten().collect()
+    }
+
+    /// Those who approved since the last check, but the user. An approval withdrawn is forgotten.
+    fn new_approvals(&self, activity: &Activity, seen: &mut Seen) -> Option<AlertKind> {
+        let others = activity
+            .approvers
+            .iter()
+            .filter(|approver| approver.id != self.user_id);
+        let now = others.clone().map(|approver| approver.id).collect();
+        let before = seen.approvers.replace(now)?;
+        let new: Vec<&Approver> = others
+            .filter(|approver| !before.contains(&approver.id))
+            .collect();
+        match new.as_slice() {
+            [] => None,
+            [approver] => Some(AlertKind::Approved {
+                name: approver.name.clone(),
+            }),
+            _ => Some(AlertKind::Approvals(new.len())),
+        }
+    }
+
+    /// The last open thread was resolved, by someone else.
+    fn threads_closed(&self, activity: &Activity, seen: &mut Seen) -> Option<AlertKind> {
+        let open = activity.has_open_threads();
+        let was_open = seen.open_threads.replace(open)?;
+        let closed = was_open && !open && activity.last_resolved_by_other(self.user_id);
+        closed.then_some(AlertKind::NoOpenThreads)
+    }
+
+    /// Someone else's merge request waits for the user again: once per note of the user, with
+    /// the dot. What happened while it was a Draft (hidden, its activity not read) is only
+    /// recorded, once it leaves Draft: "Ready for review" says it.
+    fn to_recheck(
+        &self,
+        request: &MergeRequest,
+        activity: &Activity,
+        seen: &mut Seen,
+    ) -> Option<AlertKind> {
+        let waits = review_state(request, activity, self.user_id) == ReviewState::ToRecheck;
+        let own_note = activity
+            .last_note_by(self.user_id)
+            .filter(|_| waits)
+            .unwrap_or(0);
+        let before = seen.rechecked;
+        // The highest: the user deleting a note doesn't alert again after an older one.
+        seen.rechecked = before.max(Some(own_note));
+        let was_hidden = request.draft || seen.draft;
+        if was_hidden || before.is_none_or(|alerted| own_note <= alerted) {
+            return None;
+        }
+        seen.unseen_news = Some(own_note);
+        Some(AlertKind::ToRecheck)
     }
 
     /// The user's merge request: a note by the user reads everything before it; notes by
@@ -516,7 +660,7 @@ impl<'a> PollCheck<'a> {
 }
 
 /// Someone else's merge request: opened not a Draft, or out of Draft since seen.
-fn status_change(request: &MergeRequest, known: Option<Seen>) -> Option<AlertKind> {
+fn status_change(request: &MergeRequest, known: Option<&Seen>) -> Option<AlertKind> {
     if request.draft {
         return None;
     }
@@ -533,12 +677,12 @@ fn newest_note(activity: &Activity) -> Option<i64> {
     activity.notes().map(|note| note.created).max()
 }
 
-fn alert(request: &MergeRequest, kind: AlertKind) -> Alert {
+fn alert(request: &MergeRequest, news: Vec<AlertKind>) -> Alert {
     Alert {
         key: (request.project_id, request.iid),
         title: request.title.clone(),
         project_path: request.project_path.clone(),
-        kind,
+        news,
     }
 }
 

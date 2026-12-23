@@ -417,11 +417,17 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   write racing another instance's alerts once more. Alerts come only at each check (every
   "Check every" minutes), and nothing alerts while the app is closed (what changed meanwhile
   alerts at the next start). Who moved a merge request out of Draft isn't known: you doing it
-  on someone else's alerts you too. Note times are kept to the second. A merge request past a
+  on someone else's alerts you too. Nor is who pushed: your own push to someone else's merge
+  request you commented on alerts "To re-check". "No open threads" needs GitLab to say who
+  resolved the last thread; the last open one deleted, not resolved, also says it when someone
+  else resolved the one before. An approvals request answered 403/404 once reads as nobody, so
+  the approvals alert again after it. Note times are kept to the second. A merge request past a
   project's first 2,000 alerts as opened once newer ones close and it enters the list. Pressing
   Refresh or changing the settings at the very moment a check is saving drops its alerts. If
   `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with
-  a log warning, until it can; a missing or broken file counts as nothing seen.
+  a log warning, until it can; a "To re-check" found by a skipped check alerts only once that
+  merge request is updated again or the app restarts (others' are read only when updated). A
+  missing or broken file counts as nothing seen.
 - Merge request reminders: a Draft marked ready on GitLab before 14 (other note text: "unmarked
   as a Work In Progress") counts "ready for" from the creation time, so a long-open Draft
   readied today reminds at once. Reminders come only at checks while the app runs (one due while

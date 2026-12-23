@@ -82,6 +82,18 @@ not what was already tested. Remove an entry once checked; a failed check become
   existing merge requests. `merge_requests.json` in the config folder holds the marks and loses
   merged or closed ones.
 
+- Merge request review toasts (Windows and Linux against a real GitLab with a second account;
+  tests used canned answers, nothing drove GitLab): with the page closed, the other account
+  approves one of yours: within one check a toast reads "group/project !N · Approved by Name";
+  revoking it toasts nothing, approving again toasts again. It resolves your merge request's last
+  open thread: "No open threads" (resolving one of two: nothing; you resolving the last one:
+  nothing, also when your push resolves outdated threads by itself). Both between two checks: one
+  toast, "Approved by Name · No open threads", readable at the toast's width; a comment with the
+  resolving: "Name commented" only. On one of theirs you commented on, the other account pushes:
+  "To re-check", with the green dot and the count; a second push toasts nothing; opening it or a
+  comment of yours clears the dot, and a push after your comment toasts again. Restart: nothing
+  re-toasts; the first start after updating toasts none of the approvals already there.
+
 - Merge request count (Windows and Linux against a real GitLab with a second account; tests
   used canned answers and an injected count): restart with projects subscribed: no chip. The
   other account opens a merge request: after one check the title bar button shows a green check

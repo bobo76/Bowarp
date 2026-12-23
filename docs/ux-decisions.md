@@ -533,21 +533,34 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   keeps the lists and retries at the next interval. [UX agent]
 - **Seen state** (merge_requests.json, per instance URL, by GitLab timestamps, never the local
   clock): per merge request, whether it is known and was a Draft, what was already alerted,
-  and what the user has read. Alerting never marks read: the read mark moves only when the
-  user opens the merge request (click, Enter), uses Mark as read, or writes a note (everything
-  before it). A project with no entry yet (first run, no or unreadable file, newly
-  subscribed, new instance URL) is recorded silently as alerted and read: no toast, no dot,
-  as a first day of all-green rows would teach users to ignore the dot. Being offline or
-  closed is not a baseline: what changed meanwhile alerts at the next poll. [UX agent]
+  where its review stood (who else approved, whether a thread was open, the user's note "To
+  re-check" was last alerted after), and what the user has read. Alerting never marks read: the read
+  mark moves only when the user opens the merge request (click, Enter), uses Mark as read, or writes
+  a note (everything before it). A project with no entry yet (first run, no or unreadable file,
+  newly subscribed, new instance URL) is recorded silently as alerted and read: no toast, no dot,
+  as a first day of all-green rows would teach users to ignore the dot. An entry without the
+  review (an older version's file, comments not read yet) records it silently too [pipeline]. Being
+  offline or closed is not a baseline: what changed meanwhile alerts at the next poll. [UX agent]
 - **Alerts**: someone else's merge request appearing not a Draft ("Opened by <author>"), one
   seen as a Draft no longer being one ("Ready for review, out of Draft"), and on the user's
   own merge requests, Drafts included, any non-system note by someone else, replies included
-  ("<name> commented", or "N new comments" since the user last read it). The user's own
-  actions never alert; comments on others' merge requests only get the dot (spec). Toast
-  title is the merge request's title, the text adds its project and !iid; info kind, auto-hide,
-  close button, like agent toasts. One toast per merge request, keyed by it, so a newer alert
-  replaces the older; more than three merge requests in one poll make one summary toast
-  instead ("N merge requests have news"), so a return from offline is one toast. [UX agent]
+  ("<name> commented", or "N new comments" since the user last read it). A review moving on
+  alerts too: someone else approved the user's ("Approved by <name>", "Approved by 2" for
+  several new ones) or resolved its last open thread ("No open threads", only when GitLab says
+  who resolved the last one), and someone else's went "To re-check", once until the user
+  comments again. Not an approval withdrawn (the user's own push can reset them), "Reviewed by
+  others", approvals on others' merge requests, the thread count alone, nor "State unknown".
+  Several news about one merge request in one check are one toast, joined by " · " ("Approved by
+  Bob · No open threads"), so nothing is recorded without being said; a comment's toast leaves
+  out "No open threads", which it covers. Someone else's hidden Draft going "To re-check" is
+  recorded silently, when it leaves Draft (it isn't read before). One that
+  appears in a known project says what already happened to it ("Opened by Bob · To re-check"), like
+  its comments. [pipeline] The user's own actions never alert; comments on others' merge
+  requests only get the dot (spec). Toast title is the merge request's title, the text adds its
+  project and !iid; info kind, auto-hide, close button, like agent toasts. One toast per merge
+  request, keyed by it, so a newer alert replaces the older; more than three merge requests in one
+  poll make one summary toast instead ("N merge requests have news"), so a return from offline is
+  one toast. [UX agent]
 - **Toast click shows the page with that row selected** (the page alone if it left the
   list), like an agent toast selecting its tab; it doesn't count as opening it, Enter then
   does. Rejected: opening the browser from a toast (an unexpected app switch, and the page
@@ -563,7 +576,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   and the clock's rows, once per merge request), not of alerts, shown as the group-summary chip
   (status mark and number, Ready-for-review color) at the right of the sidebar row while it is open
   and after the icon in the title bar button, whose tooltip says it in words. Status, so the
-  notifications switch doesn't hide it and the window title's "(N)" stays tabs only. Cleared per
+  notifications switch doesn't hide it and the window title's "(N)" stays tabs only. "To
+  re-check" counts as something new (a push leaves no note, so a saved unseen mark sets its dot,
+  cleared like it: opened, marked read, or a newer note by the user); approvals and "No open
+  threads" don't, as they ask nothing of the user [pipeline]. Cleared per
   merge request like the dot, never by just showing the page, so count and dots agree. Rejected:
   reopening the row by itself when news arrives (it brings back a row the user closed). [UX agent]
 - **Reminders are toasts like alerts**, sharing their per-merge-request key, click and
