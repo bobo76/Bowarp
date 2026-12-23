@@ -462,6 +462,11 @@ impl Board {
         self.reviews.reminder(key)
     }
 
+    /// The user the lists were read for; none before a good poll.
+    pub fn user_id(&self) -> Option<u64> {
+        self.user_id
+    }
+
     /// Whether any poll was good: the lists can show.
     pub fn listed(&self) -> bool {
         self.user_id.is_some()

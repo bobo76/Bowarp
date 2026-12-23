@@ -9,28 +9,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
-### Merge Requests
-
-The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
-
-- **Add a switch to be notified only of the merge requests you review.** "Only notify me of merge
-  requests I review" (`gitlab_notify_my_reviews_only`), off by default, same group as "Show
-  reviewers" and "List merge requests I review first", independent of both. On: toasts and reminders
-  about others' merge requests come only for those the user is a reviewer of; the user's own notify
-  as today. One with no reviewer assigned doesn't notify (the setting's description says so). The
-  lists and green dots don't change.
-  - Alerts left out are still recorded as seen, so turning the switch off doesn't release old
-    toasts.
-  - Made a reviewer of a known merge request later: "You were asked to review", once, only with
-    the switch on. Save whether the user was a reviewer in `merge_requests.json` with the switch
-    off too (an entry without it is recorded silently).
-  - A reminder left out is skipped entirely: no toast, no alarm clock, nothing in the news count,
-    and not recorded as given. Clocks already showing follow the switch at once, as with the
-    Reminders switch.
-
-  Off keeps today's rule that every subscriber is a reviewer. Update docs/features.md, README.md
-  and docs/ux-decisions.md "Alerts".
-
 ### General
 
 - **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)

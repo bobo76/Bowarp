@@ -1,9 +1,9 @@
 //! What the merge request alerts already told (docs/ux-decisions.md "Merge Requests page",
 //! "Seen state" and "Alerts"): `merge_requests.json` in the config folder, per instance URL,
-//! per subscribed project, per open merge request: whether it was a Draft, the newest note
-//! alerted, where its review stood (approvers, open threads, To re-check), its last failed pipeline
-//! alerted and the time up to which the user read it (GitLab's times in seconds since 1970, never
-//! the local clock).
+//! per subscribed project, per open merge request: whether it was a Draft and the user its
+//! reviewer, the newest note alerted, where its review stood (approvers, open threads, To
+//! re-check), its last failed pipeline alerted and the time up to which the user read it (GitLab's
+//! times in seconds since 1970, never the local clock).
 //! [`SeenState::check`] turns a good poll into alerts and moves the marks. [`SeenFile`] reads the
 //! file again before each change and writes it back (read-modify-write: a write racing another
 //! instance may lose an entry, accepted). [`SeenState::is_new`] says which merge requests have
@@ -25,6 +25,7 @@ use super::pipelines::Pipeline;
 use super::reminder_hold::{ReminderChoice, ReminderHold, Snooze};
 use super::reminders::{Reminder, ReminderDelays, ReminderState, Reminders};
 use super::review_state::{Activity, Key, Note, NoteTimes, ReviewState, review_state};
+use super::reviewers::NotifyScope;
 use crate::window_state::write_atomic;
 
 #[cfg(test)]
@@ -49,8 +50,9 @@ struct Instance {
 
 type Requests = BTreeMap<u64, Seen>;
 
-/// What is known of one open merge request. Where its review stood is none until recorded (its
-/// activity not read yet, or a file from an older version): the next read records it silently.
+/// What is known of one open merge request. Where its review stood, or whether the user was a
+/// reviewer, is none until recorded (its activity not read yet, or a file from an older version):
+/// the next read records it silently.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     #[serde(default)]
@@ -65,6 +67,11 @@ pub struct Seen {
     /// user hasn't opened yet.
     #[serde(default)]
     pub unopened: bool,
+    /// Someone else's: whether the user was an assigned reviewer at the last check, recorded
+    /// whatever [`NotifyScope`] is on.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<bool>,
     /// The user's merge request: who else had approved it at the last check.
     #[serde(default, deserialize_with = "crate::settings::lenient")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -172,10 +179,11 @@ impl Seen {
     }
 }
 
-/// What a check needs to remind: the delays (none while reminders are off), the local time
-/// and each listed merge request's reminder.
+/// What a check needs besides the poll: whose merge requests alert and remind, and to remind, the
+/// delays (none while reminders are off), the local time and each listed merge request's reminder.
 #[derive(Clone, Debug, Default)]
 pub struct Reminding {
+    pub scope: NotifyScope,
     pub delays: Option<ReminderDelays>,
     pub now: i64,
     pub reminders: Reminders,
@@ -197,6 +205,8 @@ pub enum AlertKind {
     Opened { author: String },
     /// Someone else's merge request seen as a Draft no longer is one.
     ReadyForReview,
+    /// The user became a reviewer of someone else's known merge request.
+    AskedToReview,
     /// One note by someone else on the user's merge request since the user read it.
     Commented { name: String },
     /// That many notes by others on the user's merge request since the user read it.
@@ -220,6 +230,7 @@ impl AlertKind {
         match self {
             Self::Opened { author } => format!("Opened by {author}"),
             Self::ReadyForReview => "Ready for review, out of Draft".to_owned(),
+            Self::AskedToReview => "You were asked to review".to_owned(),
             Self::Commented { name } => format!("{name} commented"),
             Self::Comments(count) => format!("{count} new comments"),
             Self::Approved { name } => format!("Approved by {name}"),
@@ -477,6 +488,11 @@ impl<'a> PollCheck<'a> {
         }
     }
 
+    /// Whether `request` may alert and remind the user.
+    fn notifies(&self, request: &MergeRequest) -> bool {
+        self.reminding.scope.notifies(request, self.user_id)
+    }
+
     fn activity(&self, request: &MergeRequest) -> Option<&'a Activity> {
         self.activities
             .get(&(request.project_id, request.iid))
@@ -497,6 +513,7 @@ impl<'a> PollCheck<'a> {
                 ..Seen::default()
             };
             // Nothing recorded yet, so this only records.
+            self.asked_to_review(request, &mut seen);
             self.review_news(request, &mut seen);
             self.pipeline_failed(request, &mut seen);
             let reminder = self.remind(request, &mut seen);
@@ -508,10 +525,14 @@ impl<'a> PollCheck<'a> {
 
     /// `request`'s reminder when one is due: it counts as given (also when an alert shows
     /// instead), and ends a snooze. A Draft drops the one not seen. Snoozed or stopped, none;
-    /// a snooze or stop of another state is dropped.
+    /// a snooze or stop of another state is dropped. One that doesn't notify the user is left as
+    /// it was.
     fn remind(&self, request: &MergeRequest, seen: &mut Seen) -> Option<AlertKind> {
         if request.draft {
             seen.reminder_unseen = false;
+            return None;
+        }
+        if !self.notifies(request) {
             return None;
         }
         let (delays, now) = (self.reminding.delays?, self.reminding.now);
@@ -555,8 +576,7 @@ impl<'a> PollCheck<'a> {
         let mut news = if request.author_id == self.user_id {
             self.news_on_mine(request, &mut seen)
         } else {
-            let review = self.review_news(request, &mut seen);
-            status.into_iter().chain(review).collect()
+            self.news_on_theirs(request, status, &mut seen)
         };
         seen.draft = request.draft;
         let reminder = self.remind(request, &mut seen);
@@ -576,6 +596,36 @@ impl<'a> PollCheck<'a> {
         }
         let pipeline = self.pipeline_failed(request, seen);
         comments.into_iter().chain(review).chain(pipeline).collect()
+    }
+
+    /// Someone else's merge request: its `status` change, the user asked to review it, then how
+    /// its review moved on. All is recorded, also when it doesn't notify the user.
+    fn news_on_theirs(
+        &self,
+        request: &MergeRequest,
+        status: Option<AlertKind>,
+        seen: &mut Seen,
+    ) -> Vec<AlertKind> {
+        let asked = self.asked_to_review(request, seen);
+        let review = self.review_news(request, seen);
+        if !self.notifies(request) {
+            return Vec::new();
+        }
+        status.into_iter().chain(asked).chain(review).collect()
+    }
+
+    /// The user became a reviewer of someone else's merge request, told only while the reviewers
+    /// alone are notified. While it was a Draft (hidden) it is only recorded: "Ready for review"
+    /// says it.
+    fn asked_to_review(&self, request: &MergeRequest, seen: &mut Seen) -> Option<AlertKind> {
+        if request.author_id == self.user_id {
+            return None;
+        }
+        let reviewer = request.is_reviewer(self.user_id);
+        let was_reviewer = seen.reviewer.replace(reviewer)?;
+        let was_hidden = request.draft || seen.draft;
+        let told = self.reminding.scope == NotifyScope::MyReviews && !was_hidden;
+        (told && reviewer && !was_reviewer).then_some(AlertKind::AskedToReview)
     }
 
     /// A pipeline of the user's merge request failed: once per pipeline, with the dot. One not

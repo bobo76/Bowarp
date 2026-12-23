@@ -1129,3 +1129,80 @@ fn a_snooze_takes_a_reminder_out_of_the_count_at_once(cx: &mut TestAppContext) {
     assert_eq!(count(cx), 0, "resuming waits for the next check");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn set_notify_my_reviews_only(cx: &mut TestAppContext, on: bool) {
+    update_settings(cx, |settings| settings.gitlab_notify_my_reviews_only = on);
+}
+
+#[gpui::test]
+fn with_notify_my_reviews_only_alerts_come_only_for_the_users_reviews(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("notify-scope");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(false);
+        settings.gitlab_notify_my_reviews_only = true;
+    });
+    let bobs = |iid| merge_request(iid, 2, false);
+    server.reply(&path(3), list(&[bobs(1)]));
+    start_polling(cx);
+
+    server.reply(&path(3), list(&[bobs(1), bobs(2)]));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!((raised(cx).0, count(cx)), (0, 1), "a dot, no toast");
+
+    server.reply(&path(3), list(&[for_the_user(1), bobs(2), for_the_user(3)]));
+    advance(cx, FIVE_MINUTES);
+    let opened = AlertKind::Opened {
+        author: "User 2".to_owned(),
+    };
+    let news = vec![((3, 1), AlertKind::AskedToReview), ((3, 3), opened)];
+    assert_eq!((raised(cx), count(cx)), ((1, news), 2));
+
+    set_notify_my_reviews_only(cx, false);
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(raised(cx).0, 1, "off: nothing old comes out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn clocks_follow_notify_my_reviews_only_at_once_without_a_poll(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("notify-clocks");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    let requests = [merge_request(1, 2, false), for_the_user(2)];
+    server.reply(&path(3), list(&requests));
+    reply_review(&server, 1, "[]");
+    reply_review(&server, 2, "[]");
+    set_notify_my_reviews_only(cx, true);
+    start_polling(cx);
+    assert_eq!(raised(cx).1.len(), 1, "the user's review alone");
+    assert_eq!((count(cx), reminder_keys(cx)), (1, vec![(3, 2)]));
+    set_notify_my_reviews_only(cx, false);
+    assert_eq!(reminder_keys(cx), [(3, 2)], "the other was never given");
+    advance(cx, FIVE_MINUTES);
+    let (polls, given) = raised(cx);
+    assert_eq!((polls, given[0].0), (2, (3, 1)), "due once off");
+    assert_eq!(reminder_keys(cx), [(3, 1), (3, 2)]);
+
+    cx.update(|cx| snooze((3, 2), 24, cx));
+    cx.run_until_parked();
+    server.take_all();
+    let changes = Rc::new(Cell::new(0));
+    let counted = changes.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe_global::<MergeRequestPoller>(move |_| counted.set(counted.get() + 1))
+    });
+    let before = holds(cx);
+    assert_eq!(before.len(), 2);
+    set_notify_my_reviews_only(cx, true);
+    assert_eq!((count(cx), reminder_keys(cx)), (0, Vec::new()));
+    assert_eq!(holds(cx), before[1..], "the snooze of the user's review");
+    update_settings(cx, |settings| settings.gitlab_show_reviewers = true);
+    assert_eq!(changes.get(), 1, "another setting leaves the poller alone");
+    set_notify_my_reviews_only(cx, false);
+    assert_eq!((count(cx), reminder_keys(cx)), (1, vec![(3, 1)]));
+    assert_eq!(holds(cx), before);
+    assert!(server.take_all().is_empty(), "nothing asked");
+    let _ = std::fs::remove_dir_all(&dir);
+}

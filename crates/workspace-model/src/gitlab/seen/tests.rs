@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use crate::gitlab::reminders::{ReminderDetail, ReminderHours, ReminderReason, ReminderState};
 use crate::gitlab::review_state::{NoteTimes, ReviewState, Thread};
+use crate::gitlab::reviewers::Reviewer;
 
 const URL: &str = "https://gitlab.example.com";
 const ADA: u64 = 1;
@@ -544,6 +545,7 @@ fn reminding_since(now: i64, since: i64, keys: &[Key]) -> Reminding {
         detail: ReminderDetail::NoReviewYet,
     });
     Reminding {
+        scope: NotifyScope::Subscribed,
         delays: Some(ReminderDelays {
             after: ReminderHours::new(24.),
             again: ReminderHours::new(24.),
@@ -1178,7 +1180,7 @@ fn a_file_without_the_review_or_with_an_unknown_one_records_it_silently() {
     let entries = [
         r#"{"alerted":200,"read":200}"#,
         r#"{"alerted":200,"read":200,"approvers":"x","open_threads":{},"rechecked":[1],
-            "unseen_news":"y","failed_pipeline":-1}"#,
+            "unseen_news":"y","failed_pipeline":-1,"reviewer":"z"}"#,
     ];
     for entry in entries {
         let text =
@@ -1342,4 +1344,218 @@ fn the_failed_pipeline_is_kept_in_the_file_and_one_without_it_records_silently()
         assert!(check(&mut state, &poll(32)).is_empty());
         assert_eq!(check(&mut state, &poll(33)), [AlertKind::PipelineFailed]);
     }
+}
+
+/// Merge request !`iid` by Bob, reviewed by `reviewers`.
+fn bobs(iid: u64, draft: bool, reviewers: &[u64]) -> MergeRequest {
+    let reviewer = |&id: &u64| Reviewer {
+        id,
+        name: format!("User {id}"),
+    };
+    MergeRequest {
+        reviewers: reviewers.iter().map(reviewer).collect(),
+        ..request(APP, iid, BOB, draft)
+    }
+}
+
+/// A check with "Only notify me of merge requests I review" on, reminders off.
+fn check_my_reviews(state: &mut SeenState, polled: &Polled) -> Vec<AlertKind> {
+    let my_reviews = Reminding {
+        scope: NotifyScope::MyReviews,
+        ..Reminding::default()
+    };
+    remind(state, polled, &my_reviews)
+}
+
+/// Bob's merge request alone, listed with `reviewers`, its activity not read.
+fn poll_bobs(draft: bool, reviewers: &[u64]) -> Polled {
+    polled(vec![bobs(1, draft, reviewers)], Vec::new())
+}
+
+#[test]
+fn alerts_left_out_are_recorded_as_if_shown_and_never_come_later() {
+    let recheck = || vec![((APP, 1), discussed(&[(ADA, 300)], &[400]))];
+    let first = vec![bobs(1, false, &[CAROL]), bobs(2, true, &[])];
+    let commented = vec![((APP, 1), discussed(&[(ADA, 300)], &[]))];
+    let mut everyone = known(first.clone(), commented);
+    let mut my_reviews = everyone.clone();
+    let next = vec![
+        bobs(1, false, &[CAROL]),
+        bobs(2, false, &[]),
+        bobs(3, false, &[]),
+    ];
+    let poll = polled(next.clone(), recheck());
+    let shown = [AlertKind::ToRecheck, AlertKind::ReadyForReview, opened(BOB)];
+    assert_eq!(check(&mut everyone, &poll), shown);
+    assert!(check_my_reviews(&mut my_reviews, &poll).is_empty());
+    assert_eq!(my_reviews, everyone, "the same marks, dots included");
+    let pushed = discussed(&[(ADA, 300)], &[400]);
+    assert!(my_reviews.is_new(URL, &next[0], Some(NoteTimes::of(&pushed, ADA))));
+    assert!(check(&mut my_reviews, &poll).is_empty(), "off again");
+}
+
+#[test]
+fn only_the_users_own_and_those_they_review_alert_with_the_switch_on() {
+    let mut state = known(vec![request(APP, 1, ADA, false)], Vec::new());
+    let requests = vec![
+        request(APP, 1, ADA, false),
+        bobs(2, false, &[CAROL, ADA]),
+        bobs(3, false, &[CAROL]),
+        bobs(4, false, &[]),
+    ];
+    let poll = polled(requests, vec![((APP, 1), activity(&[(BOB, 300)]))]);
+    let commented = AlertKind::Commented {
+        name: "User 2".to_owned(),
+    };
+    assert_eq!(
+        check_my_reviews(&mut state, &poll),
+        [commented, opened(BOB)],
+        "a first appearance with the user as reviewer says Opened only"
+    );
+    assert!(check_my_reviews(&mut state, &poll).is_empty(), "once");
+}
+
+#[test]
+fn being_asked_to_review_a_known_merge_request_alerts_once_per_ask_without_a_dot() {
+    let mut state = known(vec![bobs(1, false, &[CAROL])], Vec::new());
+    let (asked, removed) = (poll_bobs(false, &[CAROL, ADA]), poll_bobs(false, &[CAROL]));
+    assert_eq!(
+        check_my_reviews(&mut state, &asked),
+        [AlertKind::AskedToReview]
+    );
+    assert_eq!(AlertKind::AskedToReview.text(), "You were asked to review");
+    assert!(!is_new(&state, &bobs(1, false, &[ADA]), None), "no dot");
+    assert!(check_my_reviews(&mut state, &asked).is_empty(), "once");
+    assert!(check_my_reviews(&mut state, &removed).is_empty());
+    assert_eq!(
+        check_my_reviews(&mut state, &asked),
+        [AlertKind::AskedToReview],
+        "asked again"
+    );
+}
+
+#[test]
+fn being_asked_with_the_switch_off_is_recorded_silently() {
+    let mut state = known(vec![bobs(1, false, &[])], Vec::new());
+    let asked = poll_bobs(false, &[ADA]);
+    assert!(check(&mut state, &asked).is_empty());
+    assert_eq!(state.seen(URL, (APP, 1)).unwrap().reviewer, Some(true));
+    assert!(
+        check_my_reviews(&mut state, &asked).is_empty(),
+        "turned on later"
+    );
+    assert!(check(&mut state, &poll_bobs(false, &[])).is_empty());
+    assert_eq!(
+        check_my_reviews(&mut state, &asked),
+        [AlertKind::AskedToReview],
+        "the removal was recorded with the switch off"
+    );
+}
+
+#[test]
+fn being_asked_on_a_hidden_draft_is_said_by_ready_for_review_only() {
+    let mut state = known(vec![bobs(1, true, &[])], Vec::new());
+    let asked_on_draft = poll_bobs(true, &[ADA]);
+    assert!(check_my_reviews(&mut state, &asked_on_draft).is_empty());
+    let ready = poll_bobs(false, &[ADA]);
+    assert_eq!(
+        check_my_reviews(&mut state, &ready),
+        [AlertKind::ReadyForReview]
+    );
+    let mut state = known(vec![bobs(1, true, &[])], Vec::new());
+    assert_eq!(
+        check_my_reviews(&mut state, &ready),
+        [AlertKind::ReadyForReview],
+        "asked and out of Draft between two checks"
+    );
+}
+
+#[test]
+fn whether_the_user_reviews_is_recorded_silently_when_missing_and_kept_in_the_file() {
+    let entry = r#"{"alerted":200,"read":200}"#;
+    let text = format!(r#"{{"instances":{{"{URL}":{{"projects":{{"10":{{"1":{entry}}}}}}}}}}}"#);
+    let mut state: SeenState = serde_json::from_str(&text).unwrap();
+    let asked = poll_bobs(false, &[ADA]);
+    assert!(check_my_reviews(&mut state, &asked).is_empty(), "missing");
+    let text = serde_json::to_string(&state).unwrap();
+    assert!(text.contains(r#""reviewer":true"#), "{text}");
+    assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
+    let mut state = SeenState::default();
+    assert!(
+        check_my_reviews(&mut state, &asked).is_empty(),
+        "first check"
+    );
+    assert_eq!(state.seen(URL, (APP, 1)).unwrap().reviewer, Some(true));
+}
+
+/// [`reminding`] all of `APP`'s !1 to !3 with the switch on.
+fn reminding_my_reviews(now: i64) -> Reminding {
+    Reminding {
+        scope: NotifyScope::MyReviews,
+        ..reminding(now, &[(APP, 1), (APP, 2), (APP, 3)])
+    }
+}
+
+#[test]
+fn being_asked_joins_the_other_news_and_beats_a_reminder() {
+    let commented = vec![((APP, 1), discussed(&[(ADA, 300)], &[]))];
+    let mut state = known(vec![bobs(1, false, &[])], commented);
+    let pushed = vec![((APP, 1), discussed(&[(ADA, 300)], &[400]))];
+    let poll = polled(vec![bobs(1, false, &[ADA])], pushed);
+    assert_eq!(
+        remind(&mut state, &poll, &reminding_my_reviews(200 + DAY)),
+        [AlertKind::AskedToReview, AlertKind::ToRecheck]
+    );
+    assert_eq!(
+        state.seen(URL, (APP, 1)).unwrap().reminded,
+        200 + DAY,
+        "the reminder counts as given"
+    );
+}
+
+#[test]
+fn a_reminder_left_out_is_not_given_and_comes_once_the_switch_is_off() {
+    let mut state = known(vec![bobs(1, false, &[CAROL])], Vec::new());
+    let poll = poll_bobs(false, &[CAROL]);
+    let now = 200 + DAY;
+    assert!(remind(&mut state, &poll, &reminding_my_reviews(now)).is_empty());
+    let seen = state.seen(URL, (APP, 1)).unwrap();
+    assert_eq!((seen.reminded, seen.reminder_unseen), (0, false));
+    assert_eq!(
+        remind(&mut state, &poll, &reminding(now, &[(APP, 1)])),
+        [reminder_text(1)]
+    );
+}
+
+#[test]
+fn a_snooze_is_kept_while_its_merge_request_is_left_out() {
+    let (mut state, poll, _) = reminded_once();
+    let until = 200 + 3 * DAY;
+    let snooze = ReminderChoice::Snooze {
+        state: no_review_since(200),
+        until,
+    };
+    assert!(choose(&mut state, snooze));
+    let left_out = reminding_my_reviews(until);
+    assert!(remind(&mut state, &poll, &left_out).is_empty());
+    assert!(state.seen(URL, (APP, 1)).unwrap().snooze.is_some());
+    assert_eq!(
+        remind(&mut state, &poll, &reminding(until, &[(APP, 1)])),
+        [reminder_text(3)],
+        "it ended meanwhile"
+    );
+}
+
+#[test]
+fn a_projects_first_check_reminds_only_of_the_users_own_and_their_reviews() {
+    let mut state = SeenState::default();
+    let requests = vec![
+        request(APP, 1, ADA, false),
+        bobs(2, false, &[ADA]),
+        bobs(3, false, &[CAROL]),
+    ];
+    let poll = polled(requests, Vec::new());
+    let alerts = state.check(URL, &poll, &[APP], &reminding_my_reviews(200 + DAY));
+    let keys: Vec<Key> = alerts.iter().map(|alert| alert.key).collect();
+    assert_eq!(keys, [(APP, 1), (APP, 2)]);
 }

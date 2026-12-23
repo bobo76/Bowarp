@@ -1,9 +1,11 @@
 //! Who the assigned reviewers of a merge request are, as its row on the Merge Requests page
-//! says it ("Show reviewers" on): read from `reviewers` in the open merge requests list.
+//! says it ("Show reviewers" on): read from `reviewers` in the open merge requests list; and
+//! whose merge requests notify the user ([`NotifyScope`]).
 
 use std::ops::Range;
 
 use super::approvals::{YOU, name_list};
+use super::merge_requests::MergeRequest;
 
 #[cfg(test)]
 mod tests;
@@ -47,6 +49,26 @@ pub fn reviewer_words(reviewers: &[Reviewer], user_id: u64) -> Option<ReviewerWo
 /// Whether `user_id` is one of `reviewers`.
 pub fn is_reviewer(reviewers: &[Reviewer], user_id: u64) -> bool {
     reviewers.iter().any(|reviewer| reviewer.id == user_id)
+}
+
+/// Whose merge requests alert and remind the user ("Only notify me of merge requests I review").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyScope {
+    /// Every one in the subscribed projects: each subscriber is a reviewer.
+    #[default]
+    Subscribed,
+    /// The user's own, and others' they are an assigned reviewer of.
+    MyReviews,
+}
+
+impl NotifyScope {
+    /// Whether `request` may alert and remind `user_id`.
+    pub fn notifies(self, request: &MergeRequest, user_id: u64) -> bool {
+        match self {
+            Self::Subscribed => true,
+            Self::MyReviews => request.author_id == user_id || request.is_reviewer(user_id),
+        }
+    }
 }
 
 /// The reviewers' names, the user's as "you" and first, the others in GitLab's order.

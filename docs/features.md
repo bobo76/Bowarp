@@ -152,8 +152,9 @@ directly to model APIs.
 - Connect to a GitLab instance (its URL, self-hosted included) with the user's personal access
   token, kept out of the settings file.
 - Subscribe to GitLab projects: only the projects a user subscribes to send them alerts and
-  reminders, and all users of the app subscribed to a project are its reviewers (no server, no
-  bot account: each app asks GitLab what waits on its own user).
+  reminders, and all users of the app subscribed to a project are its reviewers (no server, no bot
+  account: each app asks GitLab what waits on its own user). Optionally (one switch, off by default)
+  only the reviewers assigned on GitLab are alerted and reminded about others' merge requests.
 - List the open merge requests of the subscribed projects in two groups: the user's own, and the
   others' to review, each grouped by project (optionally, one switch off by default, the ones the
   user is a reviewer of first), with its state (waiting for review, N threads to address, to
@@ -163,9 +164,11 @@ directly to model APIs.
 - Alert the user when someone else opens a merge request in a subscribed project, or moves one out
   of Draft, when someone comments on, approves or resolves the last open thread of one of the user's
   merge requests, when the pipeline of one of those fails, and when someone else's needs a re-check
-  (its author pushed or replied after the user's last comment).
+  (its author pushed or replied after the user's last comment). With only the assigned reviewers
+  notified, also when the user is made a reviewer of a known one.
 - Remind, while a merge request is open and not a Draft:
-  - nobody has reviewed it yet: every subscriber but its author;
+  - nobody has reviewed it yet: every subscriber but its author (only its assigned reviewers with
+    that switch on);
   - reviewers commented and its author has not started (no reply to a thread, no push since
     the first review comment): its author;
   - its author started but threads are still unresolved: the reviewers who commented.
