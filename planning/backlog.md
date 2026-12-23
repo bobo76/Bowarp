@@ -13,32 +13,10 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show a toast when a merge request's review moves on**, not only when one is opened, leaves
-  Draft or gets a comment on yours (today's alerts). When a check finds that someone else:
-  - approved yours: "Approved by <name>" ("Approved by 2" for several new ones);
-  - resolved the last open thread on yours: "No open threads". Read `resolved_by` from the
-    discussion notes (`review_state.rs`) to leave out threads the user resolved; no toast when
-    GitLab doesn't send it;
-  - pushed or replied on theirs after the user's last comment: "To re-check", once until the
-    user comments again.
-
-  No toast for the rest: an approval withdrawn (the user's own push can reset approvals, and a
-  403/404 reads as nobody), "Reviewed by others" and approvals on others' merge requests
-  (comments there stay with the dot), a change of the thread count alone, or a change to or from
-  "State unknown".
-
-  Same rules as today's alerts: one toast per merge request, the summary past three, click
-  selects the row, none while the page shows or with In-app notifications off, never for the
-  user's own actions, nothing on a project's first check. A comment and the state change it
-  causes make one toast, the comment's. "To re-check" also sets the green dot and the count,
-  through a saved unseen mark cleared like the dot; the other two don't. Save the last alerted
-  state and approvers in `merge_requests.json` (an entry without them is recorded silently); add
-  the `AlertKind`s and the comparison in `workspace-model/src/gitlab/seen.rs`, unit-tested.
-  Update docs/features.md (the alerts line) and docs/ux-decisions.md "Alerts" and "Count".
 - **Show a toast when the pipeline of one of your merge requests fails** ("Pipeline failed"),
   Drafts included, also when the user's own push started it; none for one that passes, runs or is
   canceled. Same rules as the other alerts otherwise. It sets the green dot and the count,
-  through the unseen mark of the step above.
+  through the unseen mark "To re-check" uses (`Seen::unseen_news`, `seen.rs`).
   - The open merge requests list doesn't give the pipeline: read `head_pipeline` (id and status)
     from the single merge request; check the `read_api` scope is enough. A pipeline ending may
     not change the merge request's update time, so read it at every check, for the user's own

@@ -481,6 +481,7 @@ fn a_click_marks_the_merge_request_read_until_its_last_update(cx: &mut TestAppCo
         .load()
         .unwrap()
         .seen(URL, (3, 1))
+        .cloned()
         .unwrap();
     assert_eq!(seen.read, merge_requests::seconds(updated));
     let _ = std::fs::remove_dir_all(&dir);
@@ -784,6 +785,7 @@ fn enter_marks_the_merge_request_read_until_its_last_update(cx: &mut TestAppCont
             .load()
             .unwrap()
             .seen(URL, (3, 1))
+            .cloned()
             .unwrap()
     };
     let first = merge_requests::seconds("2026-12-01T10:00:00Z");

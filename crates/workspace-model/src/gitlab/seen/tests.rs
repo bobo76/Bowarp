@@ -47,13 +47,12 @@ fn activity(notes: &[(u64, i64)]) -> Activity {
     let threads = notes
         .iter()
         .map(|&(author_id, created)| Thread {
-            resolvable: false,
-            resolved: false,
             notes: vec![Note {
                 author_id,
                 author: format!("User {author_id}"),
                 created,
             }],
+            ..Thread::default()
         })
         .collect();
     Activity {
@@ -80,7 +79,7 @@ fn check(state: &mut SeenState, polled: &Polled) -> Vec<AlertKind> {
     state
         .check(URL, polled, &[APP, LIB], &Reminding::default())
         .into_iter()
-        .map(|alert| alert.kind)
+        .flat_map(|alert| alert.news)
         .collect()
 }
 
@@ -264,7 +263,7 @@ fn alert_texts_name_the_project_and_iid() {
         key: (APP, 12),
         title: "Fix".to_owned(),
         project_path: "group/app".to_owned(),
-        kind,
+        news: vec![kind],
     };
     assert_eq!(
         alert(opened(BOB)).text(),
@@ -281,6 +280,23 @@ fn alert_texts_name_the_project_and_iid() {
     assert_eq!(
         alert(AlertKind::Comments(4)).text(),
         "group/app !12 · 4 new comments"
+    );
+    let approved = AlertKind::Approved {
+        name: "Bob".to_owned(),
+    };
+    let mut both = alert(approved);
+    both.news.push(AlertKind::NoOpenThreads);
+    assert_eq!(
+        both.text(),
+        "group/app !12 · Approved by Bob · No open threads"
+    );
+    assert_eq!(
+        alert(AlertKind::Approvals(2)).text(),
+        "group/app !12 · Approved by 2"
+    );
+    assert_eq!(
+        alert(AlertKind::ToRecheck).text(),
+        "group/app !12 · To re-check"
     );
     let news = vec![alert(opened(BOB)); 5];
     assert_eq!(summary_text(&news), "5 merge requests have news");
@@ -531,7 +547,7 @@ fn remind(state: &mut SeenState, polled: &Polled, reminding: &Reminding) -> Vec<
     state
         .check(URL, polled, &[APP], reminding)
         .into_iter()
-        .map(|alert| alert.kind)
+        .flat_map(|alert| alert.news)
         .collect()
 }
 
@@ -866,4 +882,328 @@ fn a_hold_with_an_unknown_reason_reads_as_none_and_keeps_the_rest() {
     let seen: Seen = serde_json::from_str(json).unwrap();
     assert_eq!(seen.reminded, 5);
     assert_eq!((seen.snooze, seen.stop), (None, None));
+}
+
+/// Merge request !1's thread started by Bob at 150: open, or resolved at a time by someone.
+fn bobs_thread(resolved: Option<(i64, Option<u64>)>) -> Thread {
+    Thread {
+        resolvable: true,
+        resolved: resolved.is_some(),
+        resolved_at: resolved.map(|(at, _)| at),
+        resolved_by: resolved.and_then(|(_, by)| by),
+        ..activity(&[(BOB, 150)]).threads.remove(0)
+    }
+}
+
+fn threads(threads: Vec<Thread>) -> Activity {
+    Activity {
+        threads,
+        ..Activity::default()
+    }
+}
+
+/// `activity` with these users' approvals.
+fn approved(activity: Activity, users: &[u64]) -> Activity {
+    let approver = |&id: &u64| Approver {
+        id,
+        name: format!("User {id}"),
+    };
+    Activity {
+        approvers: users.iter().map(approver).collect(),
+        ..activity
+    }
+}
+
+/// Notes (author, time) in one thread, and the pushes.
+fn discussed(notes: &[(u64, i64)], pushes: &[i64]) -> Activity {
+    let notes = activity(notes).notes().cloned().collect();
+    Activity {
+        threads: vec![Thread {
+            notes,
+            ..Thread::default()
+        }],
+        pushes: pushes.to_vec(),
+        ..Activity::default()
+    }
+}
+
+/// A poll of merge request !1 by `author_id` alone, its activity read.
+fn poll_one(author_id: u64, activity: Activity) -> Polled {
+    let requests = vec![request(APP, 1, author_id, false)];
+    polled(requests, vec![((APP, 1), activity)])
+}
+
+/// The state after a first, silent poll of merge request !1.
+fn known_one(author_id: u64, activity: Activity) -> SeenState {
+    let mut state = SeenState::default();
+    assert!(check(&mut state, &poll_one(author_id, activity)).is_empty());
+    state
+}
+
+/// What each toast of a check of merge request !1 says after its project and !iid.
+fn toasts(state: &mut SeenState, author_id: u64, activity: Activity) -> Vec<String> {
+    let poll = poll_one(author_id, activity);
+    let alerts = state.check(URL, &poll, &[APP], &Reminding::default());
+    let words = |alert: Alert| alert.text().replace("group/p10 !1 · ", "");
+    alerts.into_iter().map(words).collect()
+}
+
+/// Whether merge request !1 by `author_id` shows a dot with `activity` read.
+fn dot(state: &SeenState, author_id: u64, activity: &Activity) -> bool {
+    let notes = NoteTimes::of(activity, ADA);
+    state.is_new(URL, &request(APP, 1, author_id, false), Some(notes))
+}
+
+#[test]
+fn an_approval_by_someone_else_alerts_once_and_sets_no_dot() {
+    let by = |users: &[u64]| approved(Activity::default(), users);
+    let mut state = known_one(ADA, by(&[]));
+    assert_eq!(toasts(&mut state, ADA, by(&[BOB])), ["Approved by User 2"]);
+    assert!(toasts(&mut state, ADA, by(&[BOB])).is_empty(), "once");
+    assert!(!dot(&state, ADA, &by(&[BOB])));
+    assert!(
+        toasts(&mut state, ADA, by(&[ADA, BOB])).is_empty(),
+        "the user's own"
+    );
+    assert_eq!(
+        toasts(&mut state, ADA, by(&[BOB, CAROL, 4])),
+        ["Approved by 2"],
+        "the new ones only"
+    );
+}
+
+#[test]
+fn a_withdrawn_approval_is_silent_and_alerts_again_when_given_back() {
+    let by = |users: &[u64]| approved(Activity::default(), users);
+    let mut state = known_one(ADA, by(&[BOB]));
+    assert!(toasts(&mut state, ADA, by(&[])).is_empty());
+    assert_eq!(toasts(&mut state, ADA, by(&[BOB])), ["Approved by User 2"]);
+}
+
+#[test]
+fn approvals_on_someone_elses_merge_request_never_alert() {
+    let mut state = known_one(BOB, Activity::default());
+    let carol = approved(Activity::default(), &[CAROL]);
+    assert!(toasts(&mut state, BOB, carol).is_empty());
+}
+
+#[test]
+fn the_last_open_thread_resolved_by_someone_else_alerts_once_and_sets_no_dot() {
+    let open = || bobs_thread(None);
+    let by_bob = || bobs_thread(Some((400, Some(BOB))));
+    let mut state = known_one(ADA, threads(vec![open(), open()]));
+    let one_left = threads(vec![by_bob(), open()]);
+    assert!(
+        toasts(&mut state, ADA, one_left).is_empty(),
+        "the count alone"
+    );
+    let none_left = || threads(vec![by_bob(), by_bob()]);
+    assert_eq!(toasts(&mut state, ADA, none_left()), ["No open threads"]);
+    assert!(toasts(&mut state, ADA, none_left()).is_empty(), "once");
+    assert!(!dot(&state, ADA, &none_left()));
+    toasts(&mut state, ADA, threads(vec![by_bob(), open()]));
+    assert_eq!(
+        toasts(&mut state, ADA, none_left()),
+        ["No open threads"],
+        "opened again, then resolved"
+    );
+}
+
+#[test]
+fn threads_the_user_or_nobody_known_resolved_last_never_alert() {
+    let by = |at, user| bobs_thread(Some((at, user)));
+    for (last, says) in [(Some(ADA), false), (None, false), (Some(CAROL), true)] {
+        let mut state = known_one(ADA, threads(vec![by(300, Some(BOB)), bobs_thread(None)]));
+        let resolved = threads(vec![by(400, last), by(300, Some(BOB))]);
+        let toasted = !toasts(&mut state, ADA, resolved).is_empty();
+        assert_eq!(toasted, says, "resolved last by {last:?}");
+    }
+}
+
+#[test]
+fn news_of_one_check_make_one_toast_and_a_comment_covers_the_threads() {
+    let mut state = known_one(ADA, threads(vec![bobs_thread(None)]));
+    let resolved = || threads(vec![bobs_thread(Some((400, Some(BOB))))]);
+    let mut both = state.clone();
+    assert_eq!(
+        toasts(&mut both, ADA, approved(resolved(), &[BOB])),
+        ["Approved by User 2 · No open threads"]
+    );
+    let commented = || {
+        let mut read = approved(resolved(), &[CAROL]);
+        read.threads.extend(activity(&[(BOB, 390)]).threads);
+        read
+    };
+    assert_eq!(
+        toasts(&mut state, ADA, commented()),
+        ["User 2 commented · Approved by User 3"]
+    );
+    assert!(
+        toasts(&mut state, ADA, commented()).is_empty(),
+        "the threads are recorded too"
+    );
+}
+
+#[test]
+fn a_push_or_reply_after_the_users_note_alerts_to_recheck_once_with_a_dot() {
+    for moved in [
+        discussed(&[(ADA, 300)], &[400]),
+        discussed(&[(ADA, 300), (BOB, 400)], &[]),
+    ] {
+        let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[100]));
+        assert_eq!(toasts(&mut state, BOB, moved.clone()), ["To re-check"]);
+        assert!(dot(&state, BOB, &moved));
+        assert!(toasts(&mut state, BOB, moved.clone()).is_empty(), "once");
+        assert!(dot(&state, BOB, &moved), "until seen");
+    }
+}
+
+#[test]
+fn to_recheck_once_read_waits_for_the_users_next_note() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    let pushed = discussed(&[(ADA, 300)], &[400]);
+    toasts(&mut state, BOB, pushed.clone());
+    assert!(state.mark_read(URL, (APP, 1), 0), "the mark alone");
+    assert!(!dot(&state, BOB, &pushed));
+    let again = discussed(&[(ADA, 300)], &[400, 500]);
+    assert!(toasts(&mut state, BOB, again.clone()).is_empty());
+    assert!(!dot(&state, BOB, &again), "no dot either");
+    let answered = discussed(&[(ADA, 300), (ADA, 600)], &[400, 500]);
+    assert!(toasts(&mut state, BOB, answered).is_empty());
+    let moved = discussed(&[(ADA, 300), (ADA, 600)], &[400, 500, 700]);
+    assert_eq!(toasts(&mut state, BOB, moved), ["To re-check"]);
+    let deleted = discussed(&[(ADA, 300)], &[400, 500, 700]);
+    assert!(
+        toasts(&mut state, BOB, deleted).is_empty(),
+        "the user deleted the later note"
+    );
+}
+
+#[test]
+fn a_newer_note_of_the_user_clears_the_to_recheck_dot() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    toasts(&mut state, BOB, discussed(&[(ADA, 300)], &[400]));
+    let answered = discussed(&[(ADA, 300), (ADA, 500)], &[400]);
+    assert!(toasts(&mut state, BOB, answered.clone()).is_empty());
+    assert!(!dot(&state, BOB, &answered));
+}
+
+#[test]
+fn a_hidden_draft_never_alerts_to_recheck() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    // A poll never reads the activity of someone else's Draft.
+    let draft = polled(vec![request(APP, 1, BOB, true)], Vec::new());
+    assert!(check(&mut state, &draft).is_empty());
+    let pushed = discussed(&[(ADA, 300)], &[400]);
+    let ready = poll_one(BOB, pushed.clone());
+    assert_eq!(check(&mut state, &ready), [AlertKind::ReadyForReview]);
+    assert!(!dot(&state, BOB, &pushed));
+    assert!(toasts(&mut state, BOB, pushed).is_empty(), "recorded");
+    let moved = discussed(&[(ADA, 300), (ADA, 500)], &[400, 600]);
+    assert_eq!(toasts(&mut state, BOB, moved), ["To re-check"]);
+}
+
+#[test]
+fn a_projects_first_check_records_where_reviews_stand_silently() {
+    let resolved = threads(vec![bobs_thread(None)]);
+    let mine = approved(resolved, &[BOB]);
+    let state = known_one(ADA, mine);
+    let seen = state.seen(URL, (APP, 1)).unwrap();
+    assert_eq!(seen.approvers, Some(BTreeSet::from([BOB])));
+    assert_eq!((seen.open_threads, seen.rechecked), (Some(true), None));
+    let pushed = discussed(&[(ADA, 300)], &[400]);
+    let mut state = known_one(BOB, pushed.clone());
+    assert!(!dot(&state, BOB, &pushed));
+    assert!(toasts(&mut state, BOB, pushed).is_empty());
+}
+
+#[test]
+fn a_merge_request_appearing_in_a_known_project_alerts_what_already_happened() {
+    let mut state = known(Vec::new(), Vec::new());
+    let mine = approved(Activity::default(), &[BOB]);
+    assert_eq!(toasts(&mut state, ADA, mine), ["Approved by User 2"]);
+    let mut state = known(Vec::new(), Vec::new());
+    let pushed = discussed(&[(ADA, 300)], &[400]);
+    assert_eq!(
+        toasts(&mut state, BOB, pushed),
+        ["Opened by User 2 · To re-check"]
+    );
+}
+
+#[test]
+fn an_activity_not_read_leaves_the_review_as_it_was() {
+    let mut state = known_one(ADA, threads(vec![bobs_thread(None)]));
+    let before = state.clone();
+    let mine = vec![request(APP, 1, ADA, false)];
+    let mut failed = polled(mine.clone(), Vec::new());
+    assert!(check(&mut state, &failed).is_empty());
+    let failure = Failure::Failed("down".to_owned());
+    failed.reviews.push(((APP, 1), Err(failure)));
+    assert!(check(&mut state, &failed).is_empty());
+    assert_eq!(state, before);
+}
+
+#[test]
+fn days_offline_make_one_toast_per_merge_request() {
+    let mut state = known_one(ADA, threads(vec![bobs_thread(None)]));
+    let mut read = threads(vec![bobs_thread(Some((900, Some(CAROL))))]);
+    read.threads
+        .extend(activity(&[(BOB, 500), (CAROL, 600)]).threads);
+    assert_eq!(
+        toasts(&mut state, ADA, approved(read, &[BOB, CAROL])),
+        ["2 new comments · Approved by 2"]
+    );
+}
+
+#[test]
+fn a_review_alert_beats_a_reminder() {
+    let mut state = known_one(ADA, Activity::default());
+    let poll = poll_one(ADA, approved(Activity::default(), &[BOB]));
+    let news = remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)]));
+    assert!(matches!(news.as_slice(), [AlertKind::Approved { .. }]));
+}
+
+#[test]
+fn a_file_without_the_review_or_with_an_unknown_one_records_it_silently() {
+    let entries = [
+        r#"{"alerted":200,"read":200}"#,
+        r#"{"alerted":200,"read":200,"approvers":"x","open_threads":{},"rechecked":[1],
+            "unseen_news":"y"}"#,
+    ];
+    for entry in entries {
+        let text =
+            format!(r#"{{"instances":{{"{URL}":{{"projects":{{"10":{{"1":{entry}}}}}}}}}}}"#);
+        let before: SeenState = serde_json::from_str(&text).unwrap();
+        assert_eq!(before.seen(URL, (APP, 1)).unwrap().read, 200, "kept");
+        let mut mine = before.clone();
+        let one = |users: &[u64]| approved(threads(vec![bobs_thread(None)]), users);
+        assert!(toasts(&mut mine, ADA, one(&[BOB])).is_empty());
+        assert_eq!(
+            toasts(&mut mine, ADA, one(&[BOB, CAROL])),
+            ["Approved by User 3"]
+        );
+        let mut theirs = before;
+        let pushed = || discussed(&[(ADA, 300)], &[400]);
+        assert!(toasts(&mut theirs, BOB, pushed()).is_empty());
+        assert!(!dot(&theirs, BOB, &pushed()));
+    }
+}
+
+#[test]
+fn the_review_is_kept_in_the_file() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    toasts(&mut state, BOB, discussed(&[(ADA, 300)], &[400]));
+    let text = serde_json::to_string(&state).unwrap();
+    assert!(
+        text.contains(r#""rechecked":300,"unseen_news":300"#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
+    let state = known_one(ADA, approved(threads(vec![bobs_thread(None)]), &[BOB]));
+    let text = serde_json::to_string(&state).unwrap();
+    assert!(
+        text.contains(r#""approvers":[2],"open_threads":true"#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
 }

@@ -5,6 +5,11 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: an in-app notification also when someone approves one of yours, when someone
+  else resolves its last open thread, and when one you commented on needs a re-check (its author
+  pushed or replied since), which also shows the green dot. Several news about one merge request
+  come in one notification.
+
 - Merge Requests page: each row has an "Open in browser" button before its title, which opens the
   merge request and marks it read like a click on the row.
 

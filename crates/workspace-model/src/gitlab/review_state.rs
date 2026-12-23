@@ -130,11 +130,14 @@ pub struct Note {
 }
 
 /// A discussion with its system notes left out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Thread {
     /// Whether it can be resolved (a diff or a "start a thread" comment).
     pub resolvable: bool,
     pub resolved: bool,
+    /// Who resolved it, and when; none while open, or when GitLab doesn't say.
+    pub resolved_by: Option<u64>,
+    pub resolved_at: Option<i64>,
     /// Oldest first.
     pub notes: Vec<Note>,
 }
@@ -225,6 +228,22 @@ impl Activity {
         self.threads.iter().flat_map(|thread| &thread.notes)
     }
 
+    pub(super) fn has_open_threads(&self) -> bool {
+        self.threads.iter().any(Thread::open)
+    }
+
+    /// Whether someone other than `user_id` resolved the thread resolved last; no when GitLab
+    /// doesn't say who. Without times, or with equal ones, all those threads must be theirs.
+    pub(super) fn last_resolved_by_other(&self, user_id: u64) -> bool {
+        let resolved = || self.threads.iter().filter(|thread| thread.resolved);
+        let latest = resolved().filter_map(|thread| thread.resolved_at).max();
+        let mut last = resolved()
+            .filter(|thread| thread.resolved_at.is_none() || thread.resolved_at == latest)
+            .peekable();
+        let by_other = |thread: &Thread| thread.resolved_by.is_some_and(|by| by != user_id);
+        last.peek().is_some() && last.all(by_other)
+    }
+
     /// Whether anyone but `author_id` wrote a note.
     fn reviewed(&self, author_id: u64) -> bool {
         self.notes().any(|note| note.author_id != author_id)
@@ -267,7 +286,7 @@ fn mine_state(activity: &Activity, user_id: u64) -> ReviewState {
     if !activity.reviewed(user_id) {
         return ReviewState::WaitingForReview;
     }
-    if activity.threads.iter().any(Thread::open) {
+    if activity.has_open_threads() {
         ReviewState::WaitingOnReviewers
     } else {
         ReviewState::NoOpenThreads
@@ -341,6 +360,19 @@ struct NoteJson {
     resolvable: bool,
     #[serde(default)]
     resolved: bool,
+    /// On a resolvable note only; null while open.
+    #[serde(default)]
+    resolved_by: Option<AuthorJson>,
+    #[serde(default)]
+    resolved_at: Option<String>,
+}
+
+impl NoteJson {
+    /// When it was resolved, and by whom, as far as GitLab says.
+    fn resolution(&self) -> (Option<i64>, Option<u64>) {
+        let at = self.resolved_at.as_deref().map(merge_requests::seconds);
+        (at, self.resolved_by.as_ref().map(|user| user.id))
+    }
 }
 
 #[derive(Deserialize)]
@@ -370,7 +402,8 @@ impl DiscussionJson {
     }
 
     /// The thread without its system notes; none when only system notes are left. GitLab
-    /// marks resolvability on the notes: resolvable when one is, resolved when all those are.
+    /// marks resolvability on the notes: resolvable when one is, resolved when all those are, by
+    /// whoever resolved the last of them.
     fn into_thread(self) -> Option<Thread> {
         let notes: Vec<NoteJson> = self.notes.into_iter().filter(|note| !note.system).collect();
         let resolvable = notes.iter().any(|note| note.resolvable);
@@ -379,6 +412,12 @@ impl DiscussionJson {
                 .iter()
                 .filter(|note| note.resolvable)
                 .all(|note| note.resolved);
+        let (resolved_at, resolved_by) = notes
+            .iter()
+            .filter(|note| resolved && note.resolvable)
+            .map(NoteJson::resolution)
+            .max()
+            .unwrap_or_default();
         let notes: Vec<Note> = notes
             .into_iter()
             .map(|note| Note {
@@ -390,6 +429,8 @@ impl DiscussionJson {
         (!notes.is_empty()).then_some(Thread {
             resolvable,
             resolved,
+            resolved_by,
+            resolved_at,
             notes,
         })
     }

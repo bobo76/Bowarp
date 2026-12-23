@@ -50,6 +50,7 @@ fn thread(resolvable: bool, resolved: bool, notes: &[(u64, i64)]) -> Thread {
                 created,
             })
             .collect(),
+        ..Thread::default()
     }
 }
 
@@ -124,6 +125,58 @@ fn discussions_read_without_system_notes_and_resolvability_comes_from_the_notes(
         ],
         "a thread of system notes only goes"
     );
+}
+
+#[test]
+fn a_resolved_thread_says_who_resolved_its_last_note_when_gitlab_does() {
+    let read = |resolutions: [&str; 2]| {
+        let note = |resolution: &str| {
+            format!(
+                r#"{{"author":{{"id":2}},"created_at":"2026-12-01T10:00:00Z","resolvable":true,
+                    "resolved":true{resolution}}}"#
+            )
+        };
+        let body = format!(r#"[{{"notes":[{}]}}]"#, resolutions.map(note).join(","));
+        let thread = threads(discussions_answer(answer(200, &body), URL).unwrap()).remove(0);
+        assert!(thread.resolved);
+        (thread.resolved_by, thread.resolved_at)
+    };
+    let by_bob = r#","resolved_by":{"id":2,"name":"Bob"},"resolved_at":"2026-12-02T10:00:00Z""#;
+    let by_carol = r#","resolved_by":{"id":3},"resolved_at":"2026-12-03T10:00:00.5Z""#;
+    let at = merge_requests::seconds("2026-12-03T10:00:00Z");
+    assert_eq!(read([by_carol, by_bob]), (Some(CAROL), Some(at)));
+    assert_eq!(read(["", ""]), (None, None), "not sent");
+    let unknown = r#","resolved_by":null,"resolved_at":null"#;
+    assert_eq!(read([unknown, unknown]), (None, None));
+    let untimed = r#","resolved_by":{"id":2}"#;
+    assert_eq!(read([untimed, untimed]), (Some(BOB), None));
+}
+
+#[test]
+fn without_times_every_resolved_thread_must_be_someone_elses() {
+    let resolved = |resolved_by, resolved_at| Thread {
+        resolved_by,
+        resolved_at,
+        ..thread(true, true, &[(BOB, 1)])
+    };
+    let by_other = |threads| activity(threads, &[]).last_resolved_by_other(ADA);
+    assert!(!by_other(vec![comment(BOB, 1)]), "nothing resolved");
+    assert!(by_other(vec![
+        resolved(Some(BOB), None),
+        resolved(Some(CAROL), None)
+    ]));
+    assert!(!by_other(vec![
+        resolved(Some(BOB), None),
+        resolved(Some(ADA), None)
+    ]));
+    assert!(by_other(vec![
+        resolved(Some(ADA), Some(5)),
+        resolved(Some(BOB), Some(6))
+    ]));
+    assert!(!by_other(vec![
+        resolved(Some(ADA), Some(6)),
+        resolved(Some(BOB), Some(6))
+    ]));
 }
 
 #[test]

@@ -326,12 +326,12 @@ fn reviewed(key: (u64, u64), threads: Vec<Thread>) -> ((u64, u64), Result<Activi
 fn note(author_id: u64, created: i64) -> Thread {
     Thread {
         resolvable: true,
-        resolved: false,
         notes: vec![Note {
             author_id,
             author: String::new(),
             created,
         }],
+        ..Thread::default()
     }
 }
 

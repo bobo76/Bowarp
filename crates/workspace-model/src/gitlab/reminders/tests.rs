@@ -40,6 +40,7 @@ fn thread(resolvable: bool, resolved: bool, notes: &[(u64, i64)]) -> Thread {
         resolvable,
         resolved,
         notes,
+        ..Thread::default()
     }
 }
 

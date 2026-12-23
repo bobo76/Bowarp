@@ -714,8 +714,11 @@ fn seen_dir(name: &str) -> std::path::PathBuf {
 
 fn raised(cx: &mut TestAppContext) -> (u64, Vec<(Key, AlertKind)>) {
     let (polls, alerts) = cx.update(|cx| alerts(cx));
-    let alerts = alerts.iter().map(|alert| (alert.key, alert.kind.clone()));
-    (polls, alerts.collect())
+    let news = |alert: &Alert| -> Vec<(Key, AlertKind)> {
+        let kinds = alert.news.iter().cloned();
+        kinds.map(|kind| (alert.key, kind)).collect()
+    };
+    (polls, alerts.iter().flat_map(news).collect())
 }
 
 #[gpui::test]
@@ -796,6 +799,66 @@ fn the_new_count_follows_polls_and_merge_requests_opened(cx: &mut TestAppContext
     reply_review(&server, 3, BOB_COMMENT);
     advance(cx, FIVE_MINUTES);
     assert_eq!(count(cx), 0, "the next poll agrees");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ada's comment on a merge request.
+const ADA_COMMENT: &str = r#"[{"notes":[{"author":{"id":1,"name":"Ada"},
+    "created_at":"2026-12-05T10:00:00Z","system":false}]}]"#;
+
+#[gpui::test]
+fn a_push_after_the_users_comment_alerts_and_counts_until_read(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("recheck");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    reply_review(&server, 1, ADA_COMMENT);
+    start_polling(cx);
+    assert_eq!((raised(cx).0, count(cx)), (0, 0));
+
+    let pushed = merge_request(1, 2, false).replace("-01T10:00:00Z\"}", "-06T10:00:00Z\"}");
+    server.reply(&path(3), list(&[pushed]));
+    let [_, versions, _] = review_paths(1);
+    server.reply(&versions, ok(r#"[{"created_at":"2026-12-06T10:00:00Z"}]"#));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(raised(cx), (1, vec![((3, 1), AlertKind::ToRecheck)]));
+    assert_eq!(count(cx), 1);
+    advance(cx, FIVE_MINUTES);
+    assert_eq!((raised(cx).0, count(cx)), (1, 1), "once, until read");
+
+    let day = merge_requests::seconds("2026-12-06T10:00:00Z");
+    cx.update(|cx| mark_read((3, 1), day, cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Bob's thread, resolved by Bob, on a merge request Carol approved.
+const RESOLVED_THREAD: &str = r#"[{"notes":[{"author":{"id":2},
+    "created_at":"2026-12-05T10:00:00Z","system":false,"resolvable":true,"resolved":true,
+    "resolved_by":{"id":2,"name":"Bob"},"resolved_at":"2026-12-06T10:00:00Z"}]}]"#;
+
+#[gpui::test]
+fn an_approval_and_the_last_thread_resolved_make_one_alert(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("approved");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 1, false)]));
+    reply_review(&server, 1, BOB_THREAD);
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(false)
+    });
+    start_polling(cx);
+    assert_eq!(raised(cx).0, 0, "recorded silently");
+
+    reply_review(&server, 1, RESOLVED_THREAD);
+    server.reply(&review_paths(1)[2], ok(APPROVED));
+    advance(cx, FIVE_MINUTES);
+    let (polls, alerts) = cx.update(|cx| alerts(cx));
+    let texts: Vec<String> = alerts.iter().map(Alert::text).collect();
+    assert_eq!(polls, 1);
+    assert_eq!(texts, ["group/p3 !1 · Approved by Carol · No open threads"]);
+    assert_eq!(count(cx), 0, "neither sets the dot");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

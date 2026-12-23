@@ -436,7 +436,7 @@ fn alert(iid: u64) -> Alert {
         key: (3, iid),
         title: format!("MR {iid}"),
         project_path: "group/app".to_owned(),
-        kind: AlertKind::ReadyForReview,
+        news: vec![AlertKind::ReadyForReview],
     }
 }
 
@@ -513,7 +513,9 @@ fn a_toast_click_shows_the_page_with_the_keyboard(cx: &mut gpui_kit::TestAppCont
 
 fn reminder(iid: u64) -> Alert {
     Alert {
-        kind: AlertKind::Reminder("Reminder: no review yet, ready for 3 d".to_owned()),
+        news: vec![AlertKind::Reminder(
+            "Reminder: no review yet, ready for 3 d".to_owned(),
+        )],
         ..alert(iid)
     }
 }
