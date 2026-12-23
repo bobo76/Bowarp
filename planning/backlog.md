@@ -13,70 +13,105 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Stop the merge request state chip looking like a button**: drop its border and its faint
-  background, keep the icon and the colored text (info color when accented, muted otherwise),
-  so it reads as a label, not something to click. The Draft chip gets the same look, so the
-  two match. `state_chip` in
-  `crates/app/src/merge_requests_page/list.rs` (`CHIP_TINT` goes away); check both themes.
-  Update docs/ux-decisions.md "Merge Requests page" (Rows and States: "accented chips").
-- **Show that Retry is working on a failed merge request refresh**: today a click on the
-  banner's Retry (e.g. VPN down) gives no sign anything happened when the poll fails again.
-  While the refresh runs, Retry shows a spinner and is disabled (the header's Refresh busy
-  state, `Button::loading`), kept at least about half a second so an instant failure still
-  shows; R does the same. `banner` in `crates/app/src/merge_requests_page/list.rs`; the
-  banner's text stays until the result arrives. Notify only when the busy state changes.
-- **Give each merge request row an "Open link" button** at its left, before the title, in Mine and
-  To review: a real `gpui-component` button (hover and pressed looks, pointer cursor), always
-  shown, its tooltip "Open in browser" with Enter as its key (`merge_requests_page/list.rs`). It
-  does what opening the row does today (browser, marks it read), once: its click must not also
-  reach the row. The green dot and the alarm clock keep their spot in the left padding, before
-  the button, and the title still ends in an ellipsis in a narrow window. Clicking elsewhere on
-  the row and Enter keep opening it, as today. Update docs/ux-decisions.md "Rows" and README.md
-  when built.
-- **Show a toast when a merge request's status changes**, not only when one is opened, leaves
-  Draft or gets a comment on yours (today's alerts). When a check finds that someone else's
-  action changed the review state or the approvals:
-  - Yours: approved ("Approved by <name>") or an approval withdrawn, and a state change no
-    comment toast already covers (e.g. "No open threads" once a reviewer resolves the last one).
-  - To review: "To re-check" (the author pushed or replied after your last comment), and the
-    other state changes, naming the new state.
-  - Yours, Drafts included: its latest pipeline failed ("Pipeline failed"), once per pipeline,
-    also when the user's own push started it; no toast for one that passes, runs or is canceled.
-    The open merge requests list doesn't give the pipeline: read `head_pipeline` from the single
-    merge request (id and status; check the `read_api` scope is enough). A pipeline ending may
-    not change the merge request's update time, so read it at every check for the user's own
-    only, and save the last alerted pipeline id.
+- **Stop the merge request state chip looking like a button**: drop its border, its faint
+  background and the padding and rounding they needed, keep the icon and the colored text (info
+  color when accented, muted otherwise), so it reads as a label, not something to click. The
+  Draft chip gets the same look, so the two match. `state_chip` and the Draft chip in
+  `title_line`, `crates/app/src/merge_requests_page/list.rs` (`CHIP_TINT` goes away); check both
+  themes. Update docs/ux-decisions.md "Merge Requests page" (Rows and States: "accented chips").
+- **Show that Retry is working on a failed merge request refresh**: today a click on Retry (e.g.
+  VPN down) gives no sign anything happened when the poll fails again. While the refresh runs,
+  Retry shows a spinner and is disabled (the header's Refresh busy state, `Button::loading`).
+  Both Retry buttons: `banner` in `crates/app/src/merge_requests_page/list.rs` and the first
+  failed check's, `not_listed` in `merge_requests_page.rs`. Keep the poller's `refreshing`
+  (`merge_request_poller.rs`) at least about half a second, so an instant failure still shows on
+  them and on Refresh; only for a refresh the user asked for. R does the same, and does nothing
+  while a refresh runs (today it restarts it). The error's text stays until the result arrives.
+  Notify only when the busy state changes.
+- **Give each merge request row an "Open in browser" button** at its left, before the title, in
+  Mine and To review: a real `gpui-component` button, icon only (hover and pressed looks, pointer
+  cursor), always shown, its tooltip "Open in browser" without a key (Enter opens the selected
+  row, not the hovered one), in `merge_requests_page/list.rs`. It does what opening the row does
+  today (browser, marks it read), once: its click must not also reach the row. Not a Tab stop
+  (`tab_stop(false)`), or Tab would stop on every row. The green dot and the alarm clock keep
+  their spot in the left padding, before the button, and the title still ends in an ellipsis in a
+  narrow window. Clicking elsewhere on the row and Enter keep opening it, as today. Update
+  docs/ux-decisions.md "Rows" and README.md when built.
+- **Show a toast when a merge request's review moves on**, not only when one is opened, leaves
+  Draft or gets a comment on yours (today's alerts). When a check finds that someone else:
+  - approved yours: "Approved by <name>" ("Approved by 2" for several new ones);
+  - resolved the last open thread on yours: "No open threads". Read `resolved_by` from the
+    discussion notes (`review_state.rs`) to leave out threads the user resolved; no toast when
+    GitLab doesn't send it;
+  - pushed or replied on theirs after the user's last comment: "To re-check", once until the
+    user comments again.
+
+  No toast for the rest: an approval withdrawn (the user's own push can reset approvals, and a
+  403/404 reads as nobody), "Reviewed by others" and approvals on others' merge requests
+  (comments there stay with the dot), a change of the thread count alone, or a change to or from
+  "State unknown".
 
   Same rules as today's alerts: one toast per merge request, the summary past three, click
   selects the row, none while the page shows or with In-app notifications off, never for the
-  user's own actions (a failed pipeline excepted), nothing on a project's first check. A
-  comment and the state change it causes make one toast. Save the last alerted state and
-  approvers in `merge_requests.json` (an entry without them is recorded
-  silently); add an `AlertKind` and the comparison in `workspace-model/src/gitlab/seen.rs`,
-  unit-tested. Decide when building whether these also set the green dot and the count.
-  Update docs/features.md (the alerts line) and docs/ux-decisions.md "Alerts", which today keep
-  comments on others' merge requests to the dot.
-- **Show who the reviewers are on each merge request, with "you" in bold.** Three switches in
-  Settings → Merge Requests, independent and all off by default (plain `bool`s, so the lenient
-  default fits), disabled with the Merge Requests page switch off. The assigned reviewers come
-  from `reviewers` in the open merge requests list already fetched (no extra request): add them
-  to `MergeRequest` (`workspace-model/src/gitlab/merge_requests.rs`), none when GitLab doesn't
-  send them. The logic goes in `workspace-model`, unit-tested.
-  - "Show reviewers" (`gitlab_show_reviewers`): on the row's second line after the author, in
-    Mine and To review: "Reviewer: **you**, Bob", the user first and in bold, matched by user
-    id; more than two shorten to "**you** and 2" (or "3 reviewers" without the user), all
-    named on hover; nothing when none is assigned.
-  - "List merge requests I review first" (`gitlab_my_reviews_first`): in To review, the ones
-    the user is a reviewer of come first in each project, and projects holding one come first;
-    then today's order (state, then longest waiting). Mine doesn't change.
-  - "Only notify me of merge requests I review" (`gitlab_notify_my_reviews_only`): toasts and
-    reminders about others' merge requests come only for those the user is a reviewer of; the
-    user's own notify as today. One with no reviewer assigned doesn't notify (the setting's
-    description says so). The lists, green dots and news count don't change. Decide when
-    building what happens when the user is made a reviewer later (alert then, or stay silent).
+  user's own actions, nothing on a project's first check. A comment and the state change it
+  causes make one toast, the comment's. "To re-check" also sets the green dot and the count,
+  through a saved unseen mark cleared like the dot; the other two don't. Save the last alerted
+  state and approvers in `merge_requests.json` (an entry without them is recorded silently); add
+  the `AlertKind`s and the comparison in `workspace-model/src/gitlab/seen.rs`, unit-tested.
+  Update docs/features.md (the alerts line) and docs/ux-decisions.md "Alerts" and "Count".
+- **Show a toast when the pipeline of one of your merge requests fails** ("Pipeline failed"),
+  Drafts included, also when the user's own push started it; none for one that passes, runs or is
+  canceled. Same rules as the other alerts otherwise. It sets the green dot and the count,
+  through the unseen mark of the step above.
+  - The open merge requests list doesn't give the pipeline: read `head_pipeline` (id and status)
+    from the single merge request; check the `read_api` scope is enough. A pipeline ending may
+    not change the merge request's update time, so read it at every check, for the user's own
+    only (one more request each). A failed read leaves the review state and the last pipeline
+    as they were.
+  - Once per pipeline: save the last alerted id. One retried keeps its id, so failing again
+    stays silent (docs/known-limitations.md when built).
+  - With a comment or another alert in the same check, one toast says both ("<name> commented ·
+    Pipeline failed"), so the failure is never recorded without being shown.
 
-  Off, all three keep today's rule that every subscriber is a reviewer. Update docs/features.md
-  and docs/ux-decisions.md ("Rows", "Alerts") when built.
+  Update docs/features.md and docs/ux-decisions.md ("Alerts", "Request budget").
+- **Show who the reviewers are on each merge request, with "you" in bold.** "Show reviewers"
+  (`gitlab_show_reviewers`) in Settings → Merge Requests, off by default (a plain `bool`, so the
+  lenient default fits), disabled with the Merge Requests page switch off. The assigned reviewers
+  come from `reviewers` in the open merge requests list already fetched (no extra request): add
+  them to `MergeRequest` (`workspace-model/src/gitlab/merge_requests.rs`), none when GitLab
+  doesn't send them. The words are made in `workspace-model`, unit-tested.
+  - On the row's second line, after the author in To review and after the !iid in Mine (which
+    shows no author), before the approval. The user is matched by user id and comes first.
+  - One: "Reviewer: **you**" or "Reviewer: Bob". Two: "Reviewers: **you**, Bob". More:
+    "Reviewers: **you** and 2", or "Reviewers: 3" without the user. All named on hover; nothing
+    when none is assigned.
+  - The line is one joined string today (`detail_line`): the bold needs styled text, still cut
+    with an ellipsis in a narrow window.
+
+  Off keeps today's rows. Update docs/features.md, README.md and docs/ux-decisions.md "Rows".
+- **Add a switch to list the merge requests you review first.** "List merge requests I review
+  first" (`gitlab_my_reviews_first`), off by default, same group and rules as "Show reviewers"
+  but independent of it. In To review, projects holding one the user is a reviewer of come first,
+  and those merge requests come first in their project; then today's order (state, then longest
+  waiting). Both the project order (`project_urgency`) and the row order (`by_state`) in
+  `merge_requests.rs`, unit-tested. Mine doesn't change; the list follows the switch at once.
+  Update docs/features.md, README.md and docs/ux-decisions.md "Rows".
+- **Add a switch to be notified only of the merge requests you review.** "Only notify me of merge
+  requests I review" (`gitlab_notify_my_reviews_only`), off by default, same group, independent of
+  the two above. On: toasts and reminders about others' merge requests come only for those the
+  user is a reviewer of; the user's own notify as today. One with no reviewer assigned doesn't
+  notify (the setting's description says so). The lists and green dots don't change.
+  - Alerts left out are still recorded as seen, so turning the switch off doesn't release old
+    toasts.
+  - Made a reviewer of a known merge request later: "You were asked to review", once, only with
+    the switch on. Save whether the user was a reviewer in `merge_requests.json` with the switch
+    off too (an entry without it is recorded silently).
+  - A reminder left out is skipped entirely: no toast, no alarm clock, nothing in the news count,
+    and not recorded as given. Clocks already showing follow the switch at once, as with the
+    Reminders switch.
+
+  Off keeps today's rule that every subscriber is a reviewer. Update docs/features.md, README.md
+  and docs/ux-decisions.md "Alerts".
 
 ### General
 
