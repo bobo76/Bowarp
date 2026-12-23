@@ -245,6 +245,11 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
 - **Explorer dimming follows in-place `.gitignore` edits** (watcher lets `Modify(Data)` through
   for `.gitignore` only). `.git/info/exclude`, global excludes and tracking changes still need
   a collapse/expand. [UX agent]
+- **Deleting from the explorer closes the viewers of what is gone**, in every tab and without
+  "Save changes?": saving would bring the file back. Lost edits get one warning toast per file.
+  The keyboard moves to the terminal only when the viewer in sight closed, and stays with an
+  open dialog, a tab, group or file name being typed, or the "Search tabs..." field. A file
+  deleted elsewhere stays shown, as it may be about to be replaced. [pipeline]
 
 ## File viewer search
 

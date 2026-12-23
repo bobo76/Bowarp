@@ -288,6 +288,13 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   files change, or the tab's folder changes; a commit, checkout or stash made while nothing
   in the open folders is written shows once something is, or the tab is selected again. A file
   changed only in a folder that is not expanded colors its folders, not itself, until shown.
+- Deleting from the file explorer closes the viewers of the files that went. When deleting a
+  folder for good fails halfway, none closes, even those of the files already deleted. A viewer
+  that names the file through another link than the explorer's folder or its real path stays
+  open. A save made while the deletion runs can create the file again. When another dialog is
+  open at that moment and the file had the keyboard, click the terminal once that dialog is
+  closed (the viewer's own questions give the keyboard back themselves). An open command
+  palette closes when the shown file goes, and the keyboard moves to the terminal.
 - File explorer dimming of git-ignored entries: git is asked again for a folder only when it is
   read again (expanded, or its entries change), and for every open folder when a `.gitignore`
   in one of them changes; a change to `.git/info/exclude` or the global excludes file, or a

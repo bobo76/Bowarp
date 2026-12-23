@@ -103,7 +103,8 @@ directly to model APIs.
   session's current folder and refreshes when files change. The tree's width is resizable.
   Entries git ignores are dimmed, without changing the order.
 - Act on files and folders from the tree: create, rename, delete, open a shell or an agent
-  session or `cd` there (or to the parent folder), and copy paths.
+  session or `cd` there (or to the parent folder), and copy paths. Deleting closes the
+  viewers showing what was deleted.
 - View and edit a clicked file beside the terminal: Markdown rendered or as source, JSON
   laid out and colored with foldable blocks, Gherkin feature files as a page of cards (one per
   Background and Scenario, with tags, steps, tables and doc strings, in any of Gherkin's
