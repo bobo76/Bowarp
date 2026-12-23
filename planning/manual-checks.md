@@ -94,6 +94,16 @@ not what was already tested. Remove an entry once checked; a failed check become
   comment of yours clears the dot, and a push after your comment toasts again. Restart: nothing
   re-toasts; the first start after updating toasts none of the approvals already there.
 
+- Merge request pipeline toasts (Windows and Linux against a real GitLab with CI and a `read_api`
+  token; tests used canned answers, nothing drove GitLab): with the page closed, push a commit
+  that fails CI to one of your merge requests (then to a Draft): within one check of its end a
+  toast reads "group/project !N · Pipeline failed", with the green dot and the count; a passing,
+  running or canceled one toasts nothing. Retry it and let it fail again: nothing; push again and
+  fail: a new toast. A comment by a second account in the same check: one toast, "Name commented ·
+  Pipeline failed", readable at the toast's width. Opening it, Mark as read or a comment of yours
+  clears the dot. Restart: nothing re-toasts; the first start after updating toasts none of the
+  pipelines already failed. Merge requests without a pipeline show no error or banner.
+
 - Merge request count (Windows and Linux against a real GitLab with a second account; tests
   used canned answers and an injected count): restart with projects subscribed: no chip. The
   other account opens a merge request: after one check the title bar button shows a green check

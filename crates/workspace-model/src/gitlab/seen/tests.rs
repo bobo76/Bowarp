@@ -63,9 +63,16 @@ fn activity(notes: &[(u64, i64)]) -> Activity {
     }
 }
 
-/// A poll for Ada of project `APP` listing `requests`, with the activities read.
+/// A poll for Ada of project `APP` listing `requests`, with the activities read; hers have no
+/// pipeline (the others' is never read).
 fn polled(requests: Vec<MergeRequest>, reviews: Vec<(Key, Activity)>) -> Polled {
+    let pipelines = requests
+        .iter()
+        .filter(|request| request.author_id == ADA)
+        .map(|request| ((request.project_id, request.iid), Ok(None)))
+        .collect();
     Polled {
+        pipelines,
         user_id: ADA,
         projects: vec![(project(APP), Ok(requests))],
         reviews: reviews
@@ -230,6 +237,7 @@ fn closed_merge_requests_and_unsubscribed_projects_go_and_failed_lists_stay() {
             (project(LIB), Ok(vec![request(LIB, 5, BOB, false)])),
         ],
         reviews: Vec::new(),
+        pipelines: Vec::new(),
     };
     assert!(
         check(&mut state, &lib).is_empty(),
@@ -1168,7 +1176,7 @@ fn a_file_without_the_review_or_with_an_unknown_one_records_it_silently() {
     let entries = [
         r#"{"alerted":200,"read":200}"#,
         r#"{"alerted":200,"read":200,"approvers":"x","open_threads":{},"rechecked":[1],
-            "unseen_news":"y"}"#,
+            "unseen_news":"y","failed_pipeline":-1}"#,
     ];
     for entry in entries {
         let text =
@@ -1206,4 +1214,130 @@ fn the_review_is_kept_in_the_file() {
         "{text}"
     );
     assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
+}
+
+/// A poll of Ada's merge request !1, its activity read (none: that read failed), its pipeline
+/// being `id`, failed or not.
+fn pipeline_poll(activity: Option<Activity>, id: u64, failed: bool) -> Polled {
+    let down = || Failure::Failed("down".to_owned());
+    Polled {
+        reviews: vec![((APP, 1), activity.ok_or_else(down))],
+        pipelines: vec![((APP, 1), Ok(Some(Pipeline { id, failed })))],
+        ..polled(vec![request(APP, 1, ADA, false)], Vec::new())
+    }
+}
+
+#[test]
+fn a_failed_pipeline_alerts_once_per_pipeline_with_a_dot() {
+    let quiet = Activity::default;
+    let poll = |id, failed| pipeline_poll(Some(quiet()), id, failed);
+    let mut state = known_one(ADA, quiet());
+    assert!(check(&mut state, &poll(31, false)).is_empty(), "running");
+    assert!(!dot(&state, ADA, &quiet()));
+    let failed = [AlertKind::PipelineFailed];
+    assert_eq!(check(&mut state, &poll(31, true)), failed);
+    assert!(dot(&state, ADA, &quiet()));
+    assert!(check(&mut state, &poll(31, true)).is_empty(), "once");
+    assert!(dot(&state, ADA, &quiet()), "until seen");
+    assert!(state.mark_read(URL, (APP, 1), 200));
+    assert!(!dot(&state, ADA, &quiet()));
+    check(&mut state, &poll(31, false));
+    assert!(check(&mut state, &poll(31, true)).is_empty(), "retried");
+    assert!(!dot(&state, ADA, &quiet()));
+    assert_eq!(check(&mut state, &poll(32, true)), failed, "a new one");
+    assert!(check(&mut state, &poll(31, true)).is_empty(), "back to it");
+    assert!(check(&mut state, &poll(32, true)).is_empty());
+}
+
+#[test]
+fn a_draft_of_the_users_alerts_its_failed_pipeline() {
+    let draft = || vec![request(APP, 1, ADA, true)];
+    let mut state = known(draft(), Vec::new());
+    let poll = Polled {
+        projects: vec![(project(APP), Ok(draft()))],
+        ..pipeline_poll(Some(Activity::default()), 31, true)
+    };
+    assert_eq!(check(&mut state, &poll), [AlertKind::PipelineFailed]);
+}
+
+#[test]
+fn a_failed_pipeline_is_silent_at_first_sight_but_not_on_a_new_merge_request() {
+    let poll = pipeline_poll(Some(Activity::default()), 31, true);
+    let mut state = SeenState::default();
+    assert!(check(&mut state, &poll).is_empty(), "the project's first");
+    assert!(check(&mut state, &poll).is_empty());
+    assert!(!dot(&state, ADA, &Activity::default()));
+    let mut state = known(Vec::new(), Vec::new());
+    assert_eq!(check(&mut state, &poll), [AlertKind::PipelineFailed]);
+}
+
+#[test]
+fn a_pipeline_not_read_leaves_the_last_one_as_it_was() {
+    let failed = pipeline_poll(Some(Activity::default()), 31, true);
+    let mut state = known_one(ADA, Activity::default());
+    check(&mut state, &failed);
+    let before = state.clone();
+    let mut unread = failed.clone();
+    unread.pipelines[0].1 = Err(Failure::Failed("down".to_owned()));
+    assert!(check(&mut state, &unread).is_empty());
+    assert_eq!(state, before);
+    // Not read at the project's first check: the next one still only records.
+    let mut state = SeenState::default();
+    check(&mut state, &unread);
+    assert_eq!(state.seen(URL, (APP, 1)).unwrap().failed_pipeline, None);
+    assert!(check(&mut state, &failed).is_empty());
+}
+
+#[test]
+fn a_failed_pipeline_joins_the_other_news_last_and_beats_a_reminder() {
+    let mut state = known_one(ADA, Activity::default());
+    let news = approved(activity(&[(BOB, 300)]), &[CAROL]);
+    let alerts = state.check(
+        URL,
+        &pipeline_poll(Some(news.clone()), 31, true),
+        &[APP],
+        &Reminding::default(),
+    );
+    let texts: Vec<String> = alerts.iter().map(Alert::text).collect();
+    assert_eq!(
+        texts,
+        ["group/p10 !1 · User 2 commented · Approved by User 3 · Pipeline failed"]
+    );
+    let poll = pipeline_poll(Some(news), 32, true);
+    let news = remind(&mut state, &poll, &reminding(200 + DAY, &[(APP, 1)]));
+    assert_eq!(news, [AlertKind::PipelineFailed]);
+}
+
+#[test]
+fn only_a_newer_note_of_the_user_clears_the_failed_pipelines_dot() {
+    // The note at 190 came since the last read; the merge request was updated at 200.
+    let old = || activity(&[(ADA, 190)]);
+    for read in [Some(old()), None] {
+        let mut state = known(Vec::new(), Vec::new());
+        check(&mut state, &poll_one(ADA, Activity::default()));
+        let alerted = check(&mut state, &pipeline_poll(read, 31, true));
+        assert_eq!(alerted, [AlertKind::PipelineFailed]);
+        check(&mut state, &pipeline_poll(Some(old()), 31, true));
+        assert!(dot(&state, ADA, &old()), "an old note keeps it");
+        let newer = activity(&[(ADA, 190), (ADA, 201)]);
+        check(&mut state, &pipeline_poll(Some(newer.clone()), 31, true));
+        assert!(!dot(&state, ADA, &newer));
+    }
+}
+
+#[test]
+fn the_failed_pipeline_is_kept_in_the_file_and_one_without_it_records_silently() {
+    let poll = |id| pipeline_poll(Some(Activity::default()), id, true);
+    let mut state = known_one(ADA, Activity::default());
+    check(&mut state, &poll(31));
+    let text = serde_json::to_string(&state).unwrap();
+    assert!(text.contains(r#""failed_pipeline":31"#), "{text}");
+    assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
+    for older in ["", r#""failed_pipeline":"x","#] {
+        let text = text.replace(r#""failed_pipeline":31,"#, older);
+        let mut state: SeenState = serde_json::from_str(&text).unwrap();
+        assert_eq!(state.seen(URL, (APP, 1)).unwrap().failed_pipeline, None);
+        assert!(check(&mut state, &poll(32)).is_empty());
+        assert_eq!(check(&mut state, &poll(33)), [AlertKind::PipelineFailed]);
+    }
 }

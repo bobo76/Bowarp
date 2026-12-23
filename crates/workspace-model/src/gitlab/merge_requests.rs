@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::approvals::Approval;
 use super::connection::{self, Headers, HttpOutcome, TestResult};
+use super::pipelines::Pipeline;
 use super::projects::Project;
 use super::reminders::{Reminder, Reminders};
 use super::review_state::{Activity, Key, NoteTimes, ReviewState, ReviewStates};
@@ -275,9 +276,9 @@ pub fn wants_page(next: Option<u32>, pages: u32) -> Option<u32> {
     next.filter(|_| pages < MAX_PAGES)
 }
 
-/// What one poll gave: the user, each subscribed project's list and the activity read of the
-/// merge requests that changed, or a failure of the poll as a whole (the token, the user, the
-/// network).
+/// What one poll gave: the user, each subscribed project's list, the activity read of the
+/// merge requests that changed and the pipelines of the user's own, or a failure of the poll as
+/// a whole (the token, the user, the network).
 pub type PollOutcome = Result<Polled, Failure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,6 +287,39 @@ pub struct Polled {
     pub projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>,
     /// The discussions, versions and approvals read, by merge request ([`Board::stale_reviews`]).
     pub reviews: Vec<(Key, Result<Activity, Failure>)>,
+    /// The pipeline of each of the user's own merge requests ([`own_requests`]).
+    pub pipelines: Vec<(Key, Result<Option<Pipeline>, Failure>)>,
+}
+
+/// Whether one of `answers` (lists or merge requests read) hit a 429: nothing more is asked.
+pub fn rate_limited<K, T>(answers: &[(K, Result<T, Failure>)]) -> bool {
+    answers
+        .iter()
+        .any(|(_, answer)| matches!(answer, Err(Failure::RateLimited(_))))
+}
+
+/// The merge requests of a poll's lists `projects` to read more of: none when a list hit a 429.
+fn readable(
+    projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
+) -> impl Iterator<Item = &MergeRequest> {
+    let limited = rate_limited(projects);
+    projects
+        .iter()
+        .filter(move |_| !limited)
+        .filter_map(|(_, list)| list.as_ref().ok())
+        .flatten()
+}
+
+/// The merge requests of a poll's lists that `user_id` wrote, Drafts included: their pipelines
+/// are read at every poll, as one ending may not change `updated_at`.
+pub fn own_requests(
+    user_id: u64,
+    projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
+) -> Vec<Key> {
+    readable(projects)
+        .filter(|request| request.author_id == user_id)
+        .map(|request| (request.project_id, request.iid))
+        .collect()
 }
 
 /// The lists as the last polls left them.
@@ -296,7 +330,7 @@ pub struct Board {
     lists: BTreeMap<u64, Vec<MergeRequest>>,
     /// The projects whose last list failed: (path, error).
     project_errors: Vec<(String, String)>,
-    /// The last poll's failure, as a whole or a 429 on a project or a merge request.
+    /// The last poll's failure, as a whole or a 429 on a project, a merge request or a pipeline.
     failure: Option<Failure>,
     reviews: ReviewStates,
 }
@@ -329,6 +363,18 @@ impl Board {
             }
         }
         self.apply_reviews(polled.user_id, polled.reviews);
+        self.apply_pipelines(polled.pipelines);
+    }
+
+    /// The board shows no pipeline: only a 429 on one counts, it delays the next poll.
+    fn apply_pipelines(&mut self, read: Vec<(Key, Result<Option<Pipeline>, Failure>)>) {
+        let limited = read
+            .into_iter()
+            .filter_map(|(_, pipeline)| pipeline.err())
+            .find(|failure| matches!(failure, Failure::RateLimited(_)));
+        if let Some(limited) = limited {
+            self.failure.get_or_insert(limited);
+        }
     }
 
     /// Take the activities read: a 429 delays the next poll; merge requests no longer listed
@@ -349,16 +395,7 @@ impl Board {
         user_id: u64,
         projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
     ) -> Vec<Key> {
-        let lists = projects.iter().map(|(_, list)| list);
-        if lists
-            .clone()
-            .any(|list| matches!(list, Err(Failure::RateLimited(_))))
-        {
-            return Vec::new();
-        }
-        lists
-            .filter_map(|list| list.as_ref().ok())
-            .flatten()
+        readable(projects)
             .filter(|request| self.reviews.needs_reading(request, user_id))
             .map(|request| (request.project_id, request.iid))
             .collect()

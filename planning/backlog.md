@@ -13,21 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Show a toast when the pipeline of one of your merge requests fails** ("Pipeline failed"),
-  Drafts included, also when the user's own push started it; none for one that passes, runs or is
-  canceled. Same rules as the other alerts otherwise. It sets the green dot and the count,
-  through the unseen mark "To re-check" uses (`Seen::unseen_news`, `seen.rs`).
-  - The open merge requests list doesn't give the pipeline: read `head_pipeline` (id and status)
-    from the single merge request; check the `read_api` scope is enough. A pipeline ending may
-    not change the merge request's update time, so read it at every check, for the user's own
-    only (one more request each). A failed read leaves the review state and the last pipeline
-    as they were.
-  - Once per pipeline: save the last alerted id. One retried keeps its id, so failing again
-    stays silent (docs/known-limitations.md when built).
-  - With a comment or another alert in the same check, one toast says both ("<name> commented ·
-    Pipeline failed"), so the failure is never recorded without being shown.
-
-  Update docs/features.md and docs/ux-decisions.md ("Alerts", "Request budget").
 - **Show who the reviewers are on each merge request, with "you" in bold.** "Show reviewers"
   (`gitlab_show_reviewers`) in Settings → Merge Requests, off by default (a plain `bool`, so the
   lenient default fits), disabled with the Merge Requests page switch off. The assigned reviewers

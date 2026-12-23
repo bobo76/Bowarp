@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests: an in-app notification, with the green dot, when the pipeline of one of your
+  merge requests fails, once per pipeline.
+
 - Merge Requests: an in-app notification also when someone approves one of yours, when someone
   else resolves its last open thread, and when one you commented on needs a re-check (its author
   pushed or replied since), which also shows the green dot. Several news about one merge request

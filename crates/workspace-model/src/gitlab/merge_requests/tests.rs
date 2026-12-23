@@ -47,6 +47,7 @@ fn polled(projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>) -> PollO
         user_id: ADA,
         projects,
         reviews: Vec::new(),
+        pipelines: Vec::new(),
     })
 }
 
@@ -354,6 +355,7 @@ fn sections_sort_by_state_then_longest_waiting_with_unread_ones_last() {
             reviewed((3, 4), Vec::new()),
             reviewed((3, 5), vec![note(BOB, 5)]),
         ],
+        pipelines: Vec::new(),
     });
     board.apply(outcome);
     let sections = board.sections();
@@ -401,6 +403,7 @@ fn sections_group_by_project_ordered_by_most_urgent_then_path() {
             reviewed((3, 1), Vec::new()),
             reviewed((4, 1), vec![note(ADA, 5)]),
         ],
+        pipelines: Vec::new(),
     });
     board.apply(outcome);
     let sections = board.sections();
@@ -466,6 +469,7 @@ fn only_changed_merge_requests_are_read_and_none_after_a_429() {
         user_id: ADA,
         projects: lists(list()),
         reviews: vec![reviewed((3, 1), Vec::new())],
+        pipelines: Vec::new(),
     }));
     assert_eq!(board.stale_reviews(ADA, &lists(list())), vec![(3, 2)]);
     let mut changed = list();
@@ -496,6 +500,7 @@ fn a_429_on_a_merge_request_delays_the_next_poll_and_closed_ones_lose_their_stat
             reviewed((3, 1), Vec::new()),
             ((3, 9), Err(Failure::RateLimited(wait))),
         ],
+        pipelines: Vec::new(),
     }));
     assert_eq!(board.next_delay(Duration::from_secs(300)), Some(wait));
     assert_eq!(
@@ -562,4 +567,44 @@ fn the_check_interval_is_clamped_and_defaults_to_five_minutes() {
     assert_eq!(CheckInterval::new(2.0).duration(), Duration::from_secs(120));
     let read: CheckInterval = serde_json::from_str("15").unwrap();
     assert_eq!(read.minutes(), 15);
+}
+
+#[test]
+fn only_the_users_own_pipelines_are_read_and_none_after_a_429() {
+    let mut lists = vec![(
+        project(3, "group/p3"),
+        Ok(vec![
+            request(3, 1, ADA, false, 10),
+            request(3, 2, ADA, true, 10),
+            request(3, 3, BOB, false, 10),
+        ]),
+    )];
+    assert_eq!(own_requests(ADA, &lists), [(3, 1), (3, 2)]);
+    let limited = Failure::RateLimited(Duration::from_secs(9));
+    lists.push((project(4, "group/p4"), Err(limited)));
+    assert!(own_requests(ADA, &lists).is_empty());
+}
+
+#[test]
+fn a_failed_pipeline_read_shows_nothing_and_a_429_delays_the_next_poll() {
+    let interval = Duration::from_secs(300);
+    let wait = Duration::from_secs(900);
+    let read = |failure| {
+        let list = vec![request(3, 1, ADA, false, 10)];
+        let mut board = Board::default();
+        board.apply(Ok(Polled {
+            user_id: ADA,
+            projects: vec![(project(3, "group/p3"), Ok(list))],
+            reviews: vec![reviewed((3, 1), Vec::new())],
+            pipelines: vec![((3, 1), Err(failure))],
+        }));
+        board
+    };
+    let board = read(Failure::Failed("down".to_owned()));
+    assert!(board.banner(None).is_empty());
+    assert_eq!(board.next_delay(interval), Some(interval));
+    let state = board.sections().mine[0].review;
+    assert_eq!(state, ReviewState::WaitingForReview);
+    let board = read(Failure::RateLimited(wait));
+    assert_eq!(board.next_delay(interval), Some(wait));
 }

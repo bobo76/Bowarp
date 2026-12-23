@@ -815,33 +815,34 @@ not installed the menu item is disabled and A shows a warning. The app knows no 
 prompt is yours.
 
 The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
-thread, from the app's start, whether the page shows or not; never while the switch is off, no
-URL or token is set, or no project is subscribed. Refresh restarts the
-interval, and when GitLab answers "too many requests" the next check waits as long as it asks.
-A merge request's comments, pushes (for its state) and approvals are read again only once it was
-updated since the last check; your own merge requests are read at every check.
-The stored token is read once per run: at the app's start while the switch is on and a project
-is subscribed (on Linux a locked keyring asks to unlock then), else the first time the page or
-the Merge Requests settings page shows.
+thread, from the app's start, whether the page shows or not; never while the switch is off, no URL
+or token is set, or no project is subscribed. Refresh restarts the interval, and when GitLab answers
+"too many requests" the next check waits as long as it asks. A merge request's comments, pushes (for
+its state) and approvals are read again only once it was updated since the last check; your own
+merge requests are read at every check, with their pipeline. The stored token is read once per run:
+at the app's start while the switch is on and a project is subscribed (on Linux a locked keyring
+asks to unlock then), else the first time the page or the Merge Requests settings page shows.
 
-Checks alert you with a toast (title: the merge request's title; text: its project and !iid
-and what happened): someone else opened a merge request, not a Draft ("Opened by Name"), or
-moved one out of Draft ("Ready for review, out of Draft"); someone commented or replied on one
-of yours, Drafts included ("Name commented", or "N new comments" since you last opened it),
-approved one ("Approved by Name", or "Approved by 2") or resolved its last open thread ("No open
-threads"); or the author of someone else's pushed, or answered in a thread you wrote in, after
-your last comment ("To re-check", once until you comment again). Your own actions never alert, nor
-do comments and approvals on others' merge requests, or an approval withdrawn. One toast per merge
-request (a newer alert replaces it), saying all that happened since the last check ("Approved by
-Name · No open threads"; a comment's leaves out "No open threads"); more than three in one check
-make one "N merge requests have news" toast. Clicking a toast shows the page with that merge request
-selected (the page alone once it left the list); it doesn't count as opening it. No toast appears
-while the page shows (those alerts are not shown later) or with In-app notifications off, and none
-asks the system for attention. What was alerted and read, and who approved, is kept in
-`merge_requests.json` in the config folder, re-read before each check, so another instance mostly
-doesn't repeat an alert; a project seen for the first time (first start, newly subscribed, another
-GitLab URL) is recorded without alerts, and what changed while the app was closed or offline alerts
-at the next check. Writing a comment yourself marks everything before it read.
+Checks alert you with a toast (title: the merge request's title; text: its project and !iid and what
+happened): someone else opened a merge request, not a Draft ("Opened by Name"), or moved one out of
+Draft ("Ready for review, out of Draft"); someone commented or replied on one of yours, Drafts
+included ("Name commented", or "N new comments" since you last opened it), approved one ("Approved
+by Name", or "Approved by 2") or resolved its last open thread ("No open threads"); the pipeline of
+one of yours failed ("Pipeline failed", once per pipeline, also one your own push started); or the
+author of someone else's pushed, or answered in a thread you wrote in, after your last comment ("To
+re-check", once until you comment again). Your own actions never alert otherwise, nor do comments
+and approvals on others' merge requests, or an approval withdrawn. One toast per merge request (a
+newer alert replaces it), saying all that happened since the last check ("Approved by Name · No open
+threads", "Name commented · Pipeline failed"; a comment's leaves out "No open threads"); more than
+three in one check make one "N merge requests have news" toast. Clicking a toast shows the page with
+that merge request selected (the page alone once it left the list); it doesn't count as opening it.
+No toast appears while the page shows (those alerts are not shown later) or with In-app
+notifications off, and none asks the system for attention. What was alerted and read, who approved
+and the last failed pipeline are kept in `merge_requests.json` in the config folder, re-read before
+each check, so another instance mostly doesn't repeat an alert; a project seen for the first time
+(first start, newly subscribed, another GitLab URL) is recorded without alerts, and what changed
+while the app was closed or offline alerts at the next check. Writing a comment yourself marks
+everything before it read.
 
 Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge Requests):
 someone else's that nobody reviewed since it was opened or marked ready ("Reminder: no review yet,
@@ -875,12 +876,12 @@ The Merge Requests row (while it is open) and the title bar button show how many
 requests have something new or a reminder due you haven't seen, as a green check and a number (the
 button's tooltip says it in words): someone else's merge request you haven't opened since it
 appeared, one with a comment or reply by someone else since you last opened it, yours and others'
-alike, one that went "To re-check" since then, or one with an alarm clock. It counts each merge
-request once, whatever the number of comments, and isn't hidden by In-app notifications nor added to
-the window title. Opening a merge request (click, Enter or Open in browser), Mark as read or writing
-a comment on it takes it out of the count, as does snoozing or stopping a reminder-only one; just
-showing the page doesn't. Nothing new counts at a project's first sight (its reminders do), and no
-chip shows at zero.
+alike, one that went "To re-check" or one of yours whose pipeline failed since then, or one with an
+alarm clock. It counts each merge request once, whatever the number of comments, and isn't hidden by
+In-app notifications nor added to the window title. Opening a merge request (click, Enter or Open in
+browser), Mark as read or writing a comment on it takes it out of the count, as does snoozing or
+stopping a reminder-only one; just showing the page doesn't. Nothing new counts at a project's first
+sight (its reminders do), and no chip shows at zero.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a
