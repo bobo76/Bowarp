@@ -131,7 +131,7 @@ fn the_sections_name_the_reviewers_for_the_user_in_both_lists() {
         request(3, 3, BOB, false, 20),
     ];
     board.apply(polled(vec![(project(3, "group/p3"), Ok(list))]));
-    let sections = board.sections();
+    let sections = board.sections(ReviewOrder::ByState);
     let text = |request: &MergeRequest| {
         let words = request.reviewer_words.as_deref();
         words.map(|words| words.text.clone())
@@ -256,7 +256,7 @@ fn sections_split_mine_from_others_and_hide_others_drafts() {
         request(3, 4, ADA, false, 20),
     ];
     assert!(board.apply(polled(vec![(project(3, "group/p3"), Ok(list))])));
-    let sections = board.sections();
+    let sections = board.sections(ReviewOrder::ByState);
     let iids = |list: &[MergeRequest]| list.iter().map(|r| r.iid).collect::<Vec<_>>();
     assert_eq!(
         iids(&sections.mine),
@@ -275,7 +275,7 @@ fn nothing_is_listed_before_a_good_poll() {
     assert!(!board.listed());
     assert!(!board.apply(Err(Failure::Failed("offline".to_owned()))));
     assert!(!board.listed());
-    assert!(board.sections().is_empty());
+    assert!(board.sections(ReviewOrder::ByState).is_empty());
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn a_failed_poll_keeps_the_lists_under_a_banner() {
         Ok(vec![request(3, 1, BOB, false, 1)]),
     )]));
     board.apply(Err(Failure::Failed("Unreachable: refused".to_owned())));
-    assert_eq!(board.sections().to_review.len(), 1);
+    assert_eq!(board.sections(ReviewOrder::ByState).to_review.len(), 1);
     assert_eq!(
         board.banner(Some("09:41")),
         vec!["Couldn't refresh: Unreachable: refused. Last updated 09:41.".to_owned()]
@@ -319,7 +319,11 @@ fn a_failing_project_is_named_while_the_others_list() {
         (project(4, "group/p4"), Ok(Vec::new())),
     ];
     assert!(board.apply(polled(second)));
-    assert_eq!(board.sections().to_review.len(), 1, "p3's last list stays");
+    assert_eq!(
+        board.sections(ReviewOrder::ByState).to_review.len(),
+        1,
+        "p3's last list stays"
+    );
     assert_eq!(
         board.banner(None),
         vec!["Couldn't list group/p3: not found, or no access".to_owned()]
@@ -361,7 +365,11 @@ fn unsubscribed_projects_leave_the_lists() {
     ];
     board.apply(polled(lists));
     board.retain_projects(&[4]);
-    let left: Vec<u64> = board.sections().requests().map(|r| r.project_id).collect();
+    let left: Vec<u64> = board
+        .sections(ReviewOrder::ByState)
+        .requests()
+        .map(|r| r.project_id)
+        .collect();
     assert_eq!(left, vec![4]);
 }
 
@@ -409,7 +417,7 @@ fn sections_sort_by_state_then_longest_waiting_with_unread_ones_last() {
         pipelines: Vec::new(),
     });
     board.apply(outcome);
-    let sections = board.sections();
+    let sections = board.sections(ReviewOrder::ByState);
     let order = |list: &[MergeRequest]| list.iter().map(|r| (r.iid, r.review)).collect::<Vec<_>>();
     assert_eq!(
         order(&sections.mine),
@@ -457,7 +465,7 @@ fn sections_group_by_project_ordered_by_most_urgent_then_path() {
         pipelines: Vec::new(),
     });
     board.apply(outcome);
-    let sections = board.sections();
+    let sections = board.sections(ReviewOrder::ByState);
     let order: Vec<(u64, u64)> = sections.requests().map(|r| (r.project_id, r.iid)).collect();
     assert_eq!(
         order,
@@ -475,6 +483,121 @@ fn sections_group_by_project_ordered_by_most_urgent_then_path() {
     );
 }
 
+/// The (project, !iid) of `requests`, in order.
+fn keys(requests: &[MergeRequest]) -> Vec<Key> {
+    requests.iter().map(|r| (r.project_id, r.iid)).collect()
+}
+
+/// `request` with Ada among its reviewers.
+fn for_ada(request: MergeRequest) -> MergeRequest {
+    let ada = Reviewer {
+        id: ADA,
+        name: "Ada".to_owned(),
+    };
+    MergeRequest {
+        reviewers: vec![ada],
+        ..request
+    }
+}
+
+#[test]
+fn my_reviews_come_first_in_their_project_then_by_state_and_longest_waiting() {
+    let mut board = Board::default();
+    let list = vec![
+        request(3, 1, BOB, false, 10),
+        for_ada(request(3, 2, BOB, false, 40)),
+        for_ada(request(3, 3, BOB, false, 30)),
+        for_ada(request(3, 4, BOB, false, 50)),
+        request(3, 5, BOB, false, 5),
+    ];
+    let outcome = Ok(Polled {
+        user_id: ADA,
+        projects: vec![(project(3, "group/p3"), Ok(list))],
+        reviews: vec![
+            reviewed((3, 1), Vec::new()),
+            reviewed((3, 4), vec![note(ADA, 5)]),
+        ],
+        pipelines: Vec::new(),
+    });
+    board.apply(outcome);
+    let by_state = board.sections(ReviewOrder::ByState).to_review;
+    assert_eq!(keys(&by_state), [(3, 1), (3, 4), (3, 5), (3, 3), (3, 2)]);
+    let mine_first = board.sections(ReviewOrder::MyReviewsFirst).to_review;
+    assert_eq!(keys(&mine_first), [(3, 4), (3, 3), (3, 2), (3, 1), (3, 5)]);
+}
+
+#[test]
+fn projects_holding_my_reviews_come_first_by_their_most_urgent_merge_request() {
+    let mut board = Board::default();
+    let lists = vec![
+        (
+            project(3, "group/p3"),
+            Ok(vec![request(3, 1, BOB, false, 10)]),
+        ),
+        (
+            project(4, "group/p4"),
+            Ok(vec![for_ada(request(4, 1, BOB, false, 20))]),
+        ),
+        (
+            project(5, "group/p5"),
+            Ok(vec![
+                request(5, 1, BOB, false, 30),
+                for_ada(request(5, 2, BOB, false, 40)),
+            ]),
+        ),
+    ];
+    let outcome = Ok(Polled {
+        user_id: ADA,
+        projects: lists,
+        reviews: vec![
+            reviewed((3, 1), Vec::new()),
+            reviewed((4, 1), vec![note(ADA, 5)]),
+            reviewed((5, 1), Vec::new()),
+        ],
+        pipelines: Vec::new(),
+    });
+    board.apply(outcome);
+    let by_state = board.sections(ReviewOrder::ByState).to_review;
+    assert_eq!(keys(&by_state), [(3, 1), (5, 1), (5, 2), (4, 1)]);
+    let mine_first = board.sections(ReviewOrder::MyReviewsFirst).to_review;
+    assert_eq!(
+        keys(&mine_first),
+        [(5, 2), (5, 1), (4, 1), (3, 1)],
+        "p5 comes before p4 for its !1 waiting for review, though Ada reviews its unread !2"
+    );
+}
+
+#[test]
+fn my_reviews_first_leaves_mine_and_a_hidden_draft_alone() {
+    let mut board = Board::default();
+    let lists = vec![
+        (
+            project(3, "group/p3"),
+            Ok(vec![
+                request(3, 1, ADA, false, 10),
+                for_ada(request(3, 2, ADA, false, 20)),
+                request(3, 3, BOB, false, 30),
+            ]),
+        ),
+        (
+            project(4, "group/p4"),
+            Ok(vec![
+                for_ada(request(4, 1, ADA, false, 40)),
+                request(4, 2, BOB, false, 50),
+                for_ada(request(4, 3, BOB, true, 60)),
+            ]),
+        ),
+    ];
+    board.apply(polled(lists));
+    let sections = board.sections(ReviewOrder::MyReviewsFirst);
+    assert_eq!(keys(&sections.mine), [(3, 1), (3, 2), (4, 1)]);
+    assert_eq!(
+        keys(&sections.to_review),
+        [(3, 3), (4, 2)],
+        "a hidden Draft Ada reviews doesn't bring its project first"
+    );
+}
+
 #[test]
 fn projects_of_equal_urgency_sort_by_path() {
     let mut board = Board::default();
@@ -487,7 +610,11 @@ fn projects_of_equal_urgency_sort_by_path() {
         (project(4, "group/b"), Ok(vec![b])),
     ];
     board.apply(polled(lists));
-    let order: Vec<u64> = board.sections().requests().map(|r| r.project_id).collect();
+    let order: Vec<u64> = board
+        .sections(ReviewOrder::ByState)
+        .requests()
+        .map(|r| r.project_id)
+        .collect();
     assert_eq!(
         order,
         vec![4, 3],
@@ -555,7 +682,7 @@ fn a_429_on_a_merge_request_delays_the_next_poll_and_closed_ones_lose_their_stat
     }));
     assert_eq!(board.next_delay(Duration::from_secs(300)), Some(wait));
     assert_eq!(
-        board.sections().to_review[0].review,
+        board.sections(ReviewOrder::ByState).to_review[0].review,
         ReviewState::WaitingForReview
     );
     board.apply(polled(vec![(project(3, "group/p3"), Ok(Vec::new()))]));
@@ -564,7 +691,7 @@ fn a_429_on_a_merge_request_delays_the_next_poll_and_closed_ones_lose_their_stat
         Ok(vec![request(3, 1, BOB, false, 10)]),
     )]));
     assert_eq!(
-        board.sections().to_review[0].review,
+        board.sections(ReviewOrder::ByState).to_review[0].review,
         ReviewState::Unknown,
         "closed then listed again: read anew"
     );
@@ -654,7 +781,7 @@ fn a_failed_pipeline_read_shows_nothing_and_a_429_delays_the_next_poll() {
     let board = read(Failure::Failed("down".to_owned()));
     assert!(board.banner(None).is_empty());
     assert_eq!(board.next_delay(interval), Some(interval));
-    let state = board.sections().mine[0].review;
+    let state = board.sections(ReviewOrder::ByState).mine[0].review;
     assert_eq!(state, ReviewState::WaitingForReview);
     let board = read(Failure::RateLimited(wait));
     assert_eq!(board.next_delay(interval), Some(wait));

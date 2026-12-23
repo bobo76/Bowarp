@@ -21,7 +21,7 @@ use crate::diff_colors::DiffColors;
 use crate::file_tree::WslStart;
 use crate::git::DiffHighlight;
 use crate::gitlab::agent_prompt::PromptSlot;
-use crate::gitlab::merge_requests::CheckInterval;
+use crate::gitlab::merge_requests::{CheckInterval, ReviewOrder};
 use crate::gitlab::projects::Subscriptions;
 use crate::gitlab::reminders::{ReminderDelays, ReminderHours};
 use crate::keymap::KeybindingOverlay;
@@ -178,6 +178,10 @@ pub struct Settings {
     /// are (Settings → Merge Requests, Reviewers; off by default).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_show_reviewers: bool,
+    /// "List merge requests I review first": To review's order ([`Settings::review_order`];
+    /// Settings → Merge Requests, Reviewers; off by default).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_my_reviews_first: bool,
     /// Reminders about stuck merge requests (Settings → Merge Requests, Reminders).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_reminders: FeatureSwitch<true>,
@@ -398,6 +402,14 @@ impl Settings {
                 self.extra.insert(key.into(), Value::String(value));
             }
         }
+    }
+
+    /// The order of the Merge Requests page's To review.
+    pub fn review_order(&self) -> ReviewOrder {
+        if self.gitlab_my_reviews_first {
+            return ReviewOrder::MyReviewsFirst;
+        }
+        ReviewOrder::ByState
     }
 
     /// The reminder delays; none while reminders or the Merge Requests page are off.

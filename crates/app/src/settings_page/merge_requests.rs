@@ -137,12 +137,12 @@ fn prompt_row(slot: PromptSlot) -> SettingItem {
     .keywords(PROMPT_KEYWORDS)
 }
 
-/// "Show reviewers" (disabled while the page's switch is off).
+/// "Show reviewers" and the order of To review (disabled while the page's switch is off).
 fn reviewers_group() -> SettingGroup {
     SettingGroup::new()
         .title("Reviewers")
         .description("The reviewers assigned to each merge request on GitLab.")
-        .item(show_reviewers_row())
+        .items([show_reviewers_row(), my_reviews_first_row()])
 }
 
 fn show_reviewers_row() -> SettingItem {
@@ -152,6 +152,20 @@ fn show_reviewers_row() -> SettingItem {
         SettingsField::new(
             |settings| settings.gitlab_show_reviewers,
             |settings, value| settings.gitlab_show_reviewers = value,
+        ),
+        subscriptions_editable,
+    )
+    .keywords(REVIEWER_KEYWORDS)
+}
+
+fn my_reviews_first_row() -> SettingItem {
+    gated_switch_row(
+        "List merge requests I review first",
+        "In To review, put the projects with a merge request you are a reviewer of first, and \
+         those merge requests first in their project.",
+        SettingsField::new(
+            |settings| settings.gitlab_my_reviews_first,
+            |settings, value| settings.gitlab_my_reviews_first = value,
         ),
         subscriptions_editable,
     )

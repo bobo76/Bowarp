@@ -471,13 +471,17 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   a Draft label: muted plain text, no icon [pipeline]) then "To review" (everyone else's open
   merge requests in subscribed projects: all subscribers are reviewers). Others' Drafts are
   hidden, with a muted count line at the end of To review; no toggle in v1. [UX agent]
-- **Rows**: title (one line, ellipsis) with the state label right-aligned (icon plus text,
-  never color alone; no border, background or padding, which read as a button); a muted
-  second line with !iid, the author (To review only), who approved it (see States) and a coarse
-  age ("3 d") recomputed when the page renders, no timer. In each section the rows are
-  grouped under a header per project with an open merge request (its path and count), the
-  projects sorted by their most urgent merge request, then by path; within a project, sorted
-  by state, what waits on the user first, then longest waiting first. Keyboard order follows
+- **Rows**: title (one line, ellipsis) with the state label right-aligned (icon plus text, never
+  color alone; no border, background or padding, which read as a button); a muted second line with
+  !iid, the author (To review only), who approved it (see States) and a coarse age ("3 d")
+  recomputed when the page renders, no timer. In each section the rows are grouped under a header
+  per project with an open merge request (its path and count), the projects sorted by their most
+  urgent merge request, then by path; within a project, sorted by state, what waits on the user
+  first, then longest waiting first. With "List merge requests I review first" on, To review puts
+  the projects holding one the user is a reviewer of before the others, and those merge requests
+  first in their project, then the same order; Mine doesn't change. [user] A project holding one
+  ranks among those by its most urgent merge request, reviewed by the user or not; the list follows
+  the switch at once and the selection stays on its merge request. [pipeline] Keyboard order follows
   the drawn order and headers are not selectable. Click or Enter opens it in the browser;
   right-click offers Open in browser and Copy link. [UX agent] With "Show reviewers" on, the second
   line says who the assigned reviewers are, after the author (after the !iid in Mine) and before the
@@ -617,9 +621,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Reminders switch too (value kept), like the subscription rows; either switch off disables the
   sliders. [pipeline] Off: no reminder toasts, clocks or counts. Sliders, like Check every,
   over a preset dropdown. [UX agent]
-- **"Show reviewers"**: a "Reviewers" group between the subscriptions and Reminders in Settings →
-  Merge Requests, with one switch, off by default, disabled with the page switch off (value kept).
-  [user] [pipeline: the group and its place]
+- **"Show reviewers" and "List merge requests I review first"**: a "Reviewers" group between the
+  subscriptions and Reminders in Settings → Merge Requests, with these two independent switches, off
+  by default, disabled with the page switch off (values kept). [user] [pipeline: the group and its
+  place]
 - **Snooze and Stop reminding live on the row, not the toast**: the right-click menu adds a
   "Snooze" submenu (1 hour, 4 hours, 1 day, 1 week) and "Stop reminding" on a row whose current
   state was reminded at least once, and the page keys S (the same presets as a menu at the

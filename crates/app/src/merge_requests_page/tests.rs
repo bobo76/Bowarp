@@ -1113,6 +1113,29 @@ fn the_rows_show_the_reviewers_only_with_the_switch_on(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn my_reviews_first_keeps_the_selection_and_the_keys_follow_the_new_order(cx: &mut TestAppContext) {
+    let server = Server::default();
+    let requests = [
+        merge_request(1, 2),
+        merge_request(2, 2),
+        reviewed_request(3, 2, &[(1, "Ada")]),
+    ];
+    lists(&server, &requests);
+    let mut h = open(cx, server);
+    h.press("down");
+    assert_eq!(h.selected(), Some((3, 1)));
+    h.cx.update(|_, cx| {
+        settings_file::update(cx, |settings| settings.gitlab_my_reviews_first = true);
+    });
+    h.cx.run_until_parked();
+    assert_eq!(h.selected(), Some((3, 1)), "the same merge request");
+    h.press("up");
+    assert_eq!(h.selected(), Some((3, 3)), "the user's review is now above");
+    h.press("down down");
+    assert_eq!(h.selected(), Some((3, 2)));
+}
+
+#[gpui::test]
 #[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
 fn the_reviewers_give_way_before_the_author_and_the_age(cx: &mut TestAppContext) {
     let server = Server::default();

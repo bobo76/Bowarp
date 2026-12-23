@@ -31,6 +31,13 @@ not what was already tested. Remove an entry once checked; a failed check become
   and a selected row; hovering names everyone, you first; a narrow page cuts the names with an
   ellipsis before the author. The Reviewers group's look, disabled with the page switch off.
 
+- List merge requests I review first (a real GitLab with a second account; gpui tests checked the
+  order, the selection and that nothing is polled, with canned answers): with the switch on in
+  Settings → Merge Requests → Reviewers, To review starts with the projects holding a merge
+  request you are a reviewer of, headers and counts right, those first in their project; Mine
+  keeps its order; off, the order is back at once. The row's look and its long title in a narrow
+  window, disabled with the page switch off.
+
 - Merge request project folders (a real GitLab with a prompt set; Xvfb drove the settings rows:
   the suggestion with Use, the folder checks, the no-portal toast; gpui tests drove the run with
   stand-in sessions): with a desktop portal (GNOME, KDE) and on Windows/macOS, Browse… opens the

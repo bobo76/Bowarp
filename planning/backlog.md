@@ -13,18 +13,12 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Add a switch to list the merge requests you review first.** "List merge requests I review
-  first" (`gitlab_my_reviews_first`), off by default, same group and rules as "Show reviewers"
-  but independent of it. In To review, projects holding one the user is a reviewer of come first,
-  and those merge requests come first in their project; then today's order (state, then longest
-  waiting). Both the project order (`project_urgency`) and the row order (`by_state`) in
-  `merge_requests.rs`, unit-tested. Mine doesn't change; the list follows the switch at once.
-  Update docs/features.md, README.md and docs/ux-decisions.md "Rows".
 - **Add a switch to be notified only of the merge requests you review.** "Only notify me of merge
-  requests I review" (`gitlab_notify_my_reviews_only`), off by default, same group, independent of
-  the two above. On: toasts and reminders about others' merge requests come only for those the
-  user is a reviewer of; the user's own notify as today. One with no reviewer assigned doesn't
-  notify (the setting's description says so). The lists and green dots don't change.
+  requests I review" (`gitlab_notify_my_reviews_only`), off by default, same group as "Show
+  reviewers" and "List merge requests I review first", independent of both. On: toasts and reminders
+  about others' merge requests come only for those the user is a reviewer of; the user's own notify
+  as today. One with no reviewer assigned doesn't notify (the setting's description says so). The
+  lists and green dots don't change.
   - Alerts left out are still recorded as seen, so turning the switch off doesn't release old
     toasts.
   - Made a reviewer of a known merge request later: "You were asked to review", once, only with

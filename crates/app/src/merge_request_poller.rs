@@ -31,7 +31,8 @@ use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::approvals::{self, Approver};
 use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::merge_requests::{
-    self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, Sections,
+    self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, ReviewOrder,
+    Sections,
 };
 use workspace_model::gitlab::pipelines::{self, Pipeline};
 use workspace_model::gitlab::projects::Project;
@@ -83,6 +84,8 @@ pub struct MergeRequestPoller {
     /// The URL the board's lists come from.
     board_url: Arc<str>,
     board: Board,
+    /// "List merge requests I review first", as last followed: the order of [`Self::sections`].
+    review_order: ReviewOrder,
     sections: Arc<Sections>,
     /// The local time (`HH:MM`) of the last good poll.
     updated: Option<SharedString>,
@@ -381,6 +384,7 @@ fn read_token_if_wanted(cx: &mut App) {
 fn sync(cx: &mut App) {
     read_token_if_wanted(cx);
     follow_reminders_switch(cx);
+    follow_review_order(cx);
     let wanted = wanted(cx);
     let current = cx
         .try_global::<MergeRequestPoller>()
@@ -410,6 +414,20 @@ fn follow_reminders_switch(cx: &mut App) {
     }
 }
 
+/// "List merge requests I review first" turned: the lists follow at once, without a poll.
+fn follow_review_order(cx: &mut App) {
+    let order = settings_file::settings(cx).review_order();
+    let current = cx
+        .try_global::<MergeRequestPoller>()
+        .map(|poller| poller.review_order)
+        .unwrap_or_default();
+    if order != current {
+        let poller = poller_mut(cx);
+        poller.review_order = order;
+        poller.list_sections();
+    }
+}
+
 /// Stop polling; the lists stay, unless they are another URL's than the one set.
 fn stop(cx: &mut App) {
     let url: Arc<str> = settings_file::settings(cx).gitlab_url.as_str().into();
@@ -430,6 +448,11 @@ impl MergeRequestPoller {
     /// Whether a poll the page waits for runs (its result has not come).
     fn awaits_poll(&self) -> bool {
         matches!(self.busy, Busy::Polling { .. })
+    }
+
+    /// Split and sort the board's lists again.
+    fn list_sections(&mut self) {
+        self.sections = Arc::new(self.board.sections(self.review_order));
     }
 
     /// A poll's alerts, if any, for the workspace's observer.
@@ -551,7 +574,7 @@ fn restart((target, interval): (Target, Duration), cx: &mut App) {
     poller.forget_other_url(target.url.clone());
     let ids: Vec<u64> = target.projects.iter().map(|project| project.id).collect();
     poller.board.retain_projects(&ids);
-    poller.sections = Arc::new(poller.board.sections());
+    poller.list_sections();
     poller.find_new();
     poller.busy = if poller.board.listed() {
         Busy::Idle
@@ -613,7 +636,7 @@ fn finish_poll(
         poller.updated = Some(time);
         poller.time_zone = Some(zone);
     }
-    poller.sections = Arc::new(poller.board.sections());
+    poller.list_sections();
     poller.take_seen(seen.snapshot);
     let (_, interval) = poller.polling.as_ref()?;
     poller.board.next_delay(*interval)
