@@ -1,20 +1,28 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::Root;
-use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AppContext, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Rgba,
+    StatefulInteractiveElement, TestAppContext, VisualTestContext, size,
+};
 use workspace_model::gitlab::approvals::approvals_path;
 use workspace_model::gitlab::connection::{self, Headers, HttpOutcome};
 use workspace_model::gitlab::merge_requests::{MergeRequest, Sections};
 use workspace_model::gitlab::projects::Project;
 use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::review_state::ReviewState;
+use workspace_model::{UiTheme, contrast_ratio};
 
 use super::*;
 use crate::gitlab_connection::{Fetch, GitLabFetch};
 use crate::gitlab_token::CredentialStore;
 use crate::gitlab_token::tests::MemoryStore;
+use crate::sidebar;
 use workspace_model::gitlab::agent_prompt::AgentRun;
 
 const URL: &str = "https://gitlab.example.com";
@@ -79,6 +87,26 @@ struct Harness {
     cx: VisualTestContext,
     page: Entity<MergeRequestsPage>,
     server: Server,
+    /// The clicks that nothing in the page stopped.
+    bubbled_clicks: Rc<Cell<usize>>,
+}
+
+/// The page in an element that counts the clicks reaching it: a row's click does, a click its
+/// button stops before the row doesn't.
+struct ClickCounter {
+    page: Entity<MergeRequestsPage>,
+    clicks: Rc<Cell<usize>>,
+}
+
+impl Render for ClickCounter {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clicks = self.clicks.clone();
+        div()
+            .id("click-counter")
+            .size_full()
+            .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+            .child(self.page.clone())
+    }
 }
 
 /// The page shown and focused, connected with project 3 subscribed, GitLab answering through
@@ -102,10 +130,13 @@ fn open(cx: &mut TestAppContext, server: Server) -> Harness {
         cx.set_global(GitLabFetch(server.fetch()));
     });
     let page = std::cell::OnceCell::new();
+    let bubbled_clicks = Rc::new(Cell::new(0));
+    let clicks = bubbled_clicks.clone();
     let window = cx.add_window(|window, cx| {
         let view = cx.new(MergeRequestsPage::new);
         page.set(view.clone()).ok();
-        Root::new(view, window, cx)
+        let counter = cx.new(|_| ClickCounter { page: view, clicks });
+        Root::new(counter, window, cx)
     });
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     let page = page.into_inner().unwrap();
@@ -117,7 +148,12 @@ fn open(cx: &mut TestAppContext, server: Server) -> Harness {
         window.focus(&focus, cx);
     });
     cx.run_until_parked();
-    Harness { cx, page, server }
+    Harness {
+        cx,
+        page,
+        server,
+        bubbled_clicks,
+    }
 }
 
 impl Harness {
@@ -135,6 +171,23 @@ impl Harness {
     fn drawn(&mut self, selector: &'static str) -> bool {
         self.cx.update(|window, cx| window.draw(cx).clear(cx));
         self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
+        assert!(self.drawn(selector), "{selector}");
+        self.cx.debug_bounds(selector).unwrap()
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let at = self.bounds(selector).center();
+        self.cx.simulate_click(at, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    /// The keyboard on nothing, as if it were outside the page.
+    fn blur(&mut self) {
+        self.cx.update(|window, cx| window.blur(cx));
+        assert!(!page_focused(self));
     }
 }
 
@@ -256,6 +309,148 @@ fn a_click_selects_and_opens_and_a_right_click_selects(cx: &mut TestAppContext) 
     h.cx.simulate_mouse_down(first, gpui_kit::MouseButton::Right, Modifiers::none());
     h.cx.run_until_parked();
     assert_eq!(h.selected(), Some((3, 1)));
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_open_button_opens_once_and_marks_read_like_the_row(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_new(cx, "open-button");
+    assert_eq!(new_count(&mut h), 1);
+    h.blur();
+    h.click("merge-request-open-1");
+    let second = format!("{URL}/g/a/-/merge_requests/2");
+    assert_eq!(h.cx.opened_url(), Some(second));
+    assert_eq!(h.bubbled_clicks.get(), 0, "the row didn't get the click");
+    assert_eq!((new_count(&mut h), h.selected()), (0, Some((3, 2))));
+    assert!(page_focused(&mut h));
+    h.press("up");
+    assert_eq!(h.selected(), Some((3, 1)), "the arrows still work");
+
+    h.click("merge-request-title-0");
+    let first = format!("{URL}/g/a/-/merge_requests/1");
+    assert_eq!(h.cx.opened_url(), Some(first));
+    assert_eq!(h.bubbled_clicks.get(), 1, "one click on the row");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn a_right_click_on_the_open_button_opens_the_rows_menu(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2), merge_request(2, 2)]);
+    let mut h = open(cx, server);
+    h.blur();
+    let button = h.bounds("merge-request-open-1").center();
+    h.cx.simulate_mouse_down(button, MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(button, MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert_eq!((h.selected(), h.cx.opened_url()), (Some((3, 2)), None));
+    // Open in browser.
+    h.press("down enter");
+    let second = format!("{URL}/g/a/-/merge_requests/2");
+    assert_eq!(h.cx.opened_url(), Some(second));
+    assert!(
+        page_focused(&mut h),
+        "the menu gives the keyboard to the page"
+    );
+}
+
+/// The opaque `color` as 0xRRGGBB.
+fn hex_of(color: Hsla) -> u32 {
+    u32::from(Rgba::from(color)) >> 8
+}
+
+#[gpui::test]
+fn the_open_buttons_hover_and_press_show_on_every_row_in_every_theme(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        settings_file::init_in_memory(cx);
+    });
+    for ui_theme in [UiTheme::Light, UiTheme::Sepia, UiTheme::Dark] {
+        cx.update(|cx| settings_file::update(cx, |settings| settings.ui_theme = ui_theme));
+        cx.update(|cx| {
+            let (hover, pressed) = list::open_button_tints(cx);
+            let theme = cx.theme();
+            let rows = [
+                ("plain", theme.background),
+                ("hovered", sidebar::hover_background(cx)),
+                ("selected", theme.sidebar_accent),
+            ];
+            for (name, row) in rows {
+                let hovered = hex_of(row.blend(hover));
+                let ratio = contrast_ratio(hex_of(row), hovered);
+                assert!(ratio >= 1.1, "hover, {ui_theme:?} {name} row: {ratio}");
+                let ratio = contrast_ratio(hovered, hex_of(row.blend(pressed)));
+                assert!(ratio >= 1.05, "press, {ui_theme:?} {name} row: {ratio}");
+            }
+        });
+    }
+}
+
+/// How many elements Tab stops on.
+fn tab_stops(h: &mut Harness) -> usize {
+    let mut stops = Vec::new();
+    for _ in 0..12 {
+        h.press("tab");
+        let focused = h.cx.update(|window, cx| window.focused(cx)).unwrap();
+        if !stops.contains(&focused) {
+            stops.push(focused);
+        }
+    }
+    stops.len()
+}
+
+#[gpui::test]
+fn tab_does_not_stop_on_the_rows(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[]);
+    let mut h = open(cx, server.clone());
+    let without_rows = tab_stops(&mut h);
+    assert!(without_rows > 1, "the header's buttons");
+    lists(&server, &[merge_request(1, 1), merge_request(2, 2)]);
+    h.cx.update(|_, cx| merge_request_poller::refresh(cx));
+    h.cx.run_until_parked();
+    end_busy(&mut h);
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    assert_eq!(view.sections.len(), 2);
+    assert_eq!(tab_stops(&mut h), without_rows);
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_open_button_sits_between_the_mark_and_the_title(cx: &mut TestAppContext) {
+    let (mut h, dir) = open_with_reminder(cx, "open-button-place");
+    let long_title = format!("\"title\":\"{}\"", "long ".repeat(60));
+    let new = merge_request(2, 2).replace("\"title\":\"MR 2\"", &long_title);
+    let server = h.server.clone();
+    lists(&server, &[merge_request(1, 2), new]);
+    h.press("r");
+    h.cx.simulate_resize(size(px(420.), px(600.)));
+
+    let row = h.bounds("merge-request-1");
+    let button = h.bounds("merge-request-open-1");
+    let title = h.bounds("merge-request-title-1");
+    let detail = h.bounds("merge-request-detail-1");
+    assert_eq!(button.left(), row.left() + px(16.));
+    assert_eq!(button.size, size(px(20.), px(20.)));
+    assert_eq!(title.left(), button.right() + px(8.));
+    assert_eq!(detail.left(), title.left());
+    assert!(button.bottom() <= detail.top());
+    assert!(
+        title.size.height >= button.size.height,
+        "the row isn't taller"
+    );
+    let state = h.bounds("merge-request-state-1");
+    assert!(title.right() < state.left() && state.right() <= row.right());
+
+    let dot = h.bounds("merge-request-new-1");
+    assert_eq!(dot.center().x, row.left() + px(8.));
+    assert_eq!(dot.center().y, title.center().y);
+    let clock = h.bounds("merge-request-reminder-0");
+    let first_title = h.bounds("merge-request-title-0");
+    assert_eq!(clock.center().x, row.left() + px(8.));
+    assert_eq!(clock.center().y, first_title.center().y);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[gpui::test]

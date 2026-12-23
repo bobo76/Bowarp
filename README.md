@@ -771,11 +771,12 @@ thread), "No open threads". In To review: "Waiting for review" (nobody but the a
 didn't). "State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
-first, then the longest waiting (least recently updated). A click or Enter opens it in the browser
-and marks it read for the alerts; right-click offers Open in browser (the same), Copy link,
-**Run <prompt>** when an agent prompt is set for its state (see below), and on a merge request
-already reminded of (see the reminders below) **Snooze** and **Stop reminding**.
-A merge request with something new (see the count below) has a green dot at the left of its title,
+first, then the longest waiting (least recently updated). A click on the row or on the **Open in
+browser** button before its title, or Enter, opens it in the browser and marks it read for the
+alerts; right-click offers Open in browser (the same), Copy link, **Run <prompt>** when an agent
+prompt is set for its state (see below), and on a merge request already reminded of (see the
+reminders below) **Snooze** and **Stop reminding**.
+A merge request with something new (see the count below) has a green dot at the left of its button,
 like a tab Ready for review, and its project header one after its count; opening it or **Mark as
 read** (right-click, shown only then; it doesn't open the browser) clears it. Up/Down, Home/End and
 PageUp/PageDown move through both sections; **M** marks the selected one read; **S** and **X**

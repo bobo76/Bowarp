@@ -1,6 +1,7 @@
 //! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under
 //! the banner of a failed refresh. In each section the merge requests are grouped under a muted
-//! header per project (its path and count), not selectable. Each row reads the merge request's
+//! header per project (its path and count), not selectable. Each row starts with an "Open in
+//! browser" button, which does what a click on the row does, then reads the merge request's
 //! title (a Draft label in Mine) and its review state's label at the right, over its !iid, author
 //! (To review only), who approved it ("Approved by you and 2", named on hover) and the age
 //! since its last update, recomputed on each render. A merge
@@ -10,16 +11,19 @@
 //! A snoozed or stopped row says so at the end of its second line, muted.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 use jiff::tz::TimeZone;
 use workspace_model::gitlab::approvals::Approval;
@@ -36,9 +40,9 @@ const MINE: &str = "Mine";
 const TO_REVIEW: &str = "To review";
 const NO_MINE: &str = "No open merge request of yours";
 const NOTHING_TO_REVIEW: &str = "Nothing to review";
-/// The new dot's left edge from the title's: centered in the row's 16 px left padding.
+/// The new dot's left edge from the title line's: centered in the row's 16 px left padding.
 const NEW_DOT_INSET: f32 = -11.5;
-/// The reminder clock's size, and its left edge from the title's, centered like the dot.
+/// The reminder clock's size, and its left edge from the title line's, centered like the dot.
 const REMINDER_SIZE: f32 = 12.;
 const REMINDER_INSET: f32 = -14.;
 
@@ -284,6 +288,12 @@ impl MergeRequestsPage {
         let url: SharedString = request.web_url.clone().into();
         let menu_url = url.clone();
         let updated = request.updated;
+        let open_row = Rc::new(cx.listener(move |page, _: &ClickEvent, window, cx| {
+            window.focus(&page.focus, cx);
+            page.select(key, cx);
+            super::open_request(&url, key, updated, cx);
+        }));
+        let open_button = open_button(index, open_row.clone(), cx);
         let theme = cx.theme();
         let selected_background = window_background::panel_background(theme.sidebar_accent, cx);
         let hovered = sidebar::hover_background(cx);
@@ -299,15 +309,15 @@ impl MergeRequestsPage {
             .when(!selected, |row| row.hover(|style| style.bg(hovered)))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |page, _, _, cx| page.select(key, cx)),
+                cx.listener(move |page, _, window, cx| {
+                    // A press on the row's button doesn't focus the page by itself.
+                    window.focus(&page.focus, cx);
+                    page.select(key, cx);
+                }),
             )
-            .on_click(cx.listener(move |page, _, window, cx| {
-                window.focus(&page.focus, cx);
-                page.select(key, cx);
-                super::open_request(&url, key, updated, cx);
-            }))
+            .on_click(move |event, window, cx| open_row(event, window, cx))
             .child(
-                title_line(index, request, section, cx)
+                title_line(index, request, section, open_button, cx)
                     .children(mark.map(|mark| row_mark(index, mark, cx))),
             )
             .child(
@@ -376,7 +386,7 @@ fn row_mark(index: usize, mark: Mark, cx: &App) -> Div {
         .child(mark_element(mark, cx))
 }
 
-/// The mark's left edge from the title's, so both center in the 16 px padding.
+/// The mark's left edge from the title line's, so both center in the 16 px padding.
 fn mark_inset(mark: Mark) -> f32 {
     match mark {
         Mark::New => NEW_DOT_INSET,
@@ -396,8 +406,49 @@ fn mark_element(mark: Mark, cx: &App) -> AnyElement {
     }
 }
 
-/// The title, cut with an ellipsis, then in Mine a Draft's label, and the review state's label.
-fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) -> Div {
+/// The "Open in browser" button's hover and pressed backgrounds: tints of the text color, over
+/// whatever the row draws. Ghost's hover background is the hovered row's own color.
+pub(super) fn open_button_tints(cx: &App) -> (Hsla, Hsla) {
+    let foreground = cx.theme().foreground;
+    (foreground.opacity(0.1), foreground.opacity(0.2))
+}
+
+/// The row's "Open in browser" button (`merge-request-open-<index>`): `open_row` runs once, the
+/// click doesn't go on to the row. Not a Tab stop, or Tab would stop on every row.
+fn open_button(
+    index: usize,
+    open_row: Rc<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+    cx: &App,
+) -> Button {
+    let (hover, pressed) = open_button_tints(cx);
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(cx.theme().secondary_foreground)
+        .hover(hover)
+        .active(pressed);
+    Button::new(("merge-request-open", index))
+        .debug_selector(move || format!("merge-request-open-{index}"))
+        .icon(IconName::ExternalLink)
+        .custom(style)
+        .xsmall()
+        .cursor_pointer()
+        .tab_stop(false)
+        .tooltip("Open in browser")
+        .accessibility_label("Open in browser")
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            open_row(event, window, cx);
+        })
+}
+
+/// The "Open in browser" button, the title, cut with an ellipsis, then in Mine a Draft's label,
+/// and the review state's label.
+fn title_line(
+    index: usize,
+    request: &MergeRequest,
+    section: Section,
+    open_button: Button,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let draft_label = (request.draft && section == Section::Mine).then(|| {
         div()
@@ -412,8 +463,10 @@ fn title_line(index: usize, request: &MergeRequest, section: Section, cx: &App) 
         .items_center()
         .gap_2()
         .min_w_0()
+        .child(open_button)
         .child(
             div()
+                .debug_selector(move || format!("merge-request-title-{index}"))
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -470,7 +523,8 @@ fn hold_words(index: usize, text: String) -> Div {
 }
 
 /// The !iid and the author (To review only), who approved it with their names as its tooltip,
-/// then the age since the last update with the created and updated dates as its tooltip.
+/// then the age since the last update with the created and updated dates as its tooltip. It
+/// starts under the title, not under the button.
 fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64, cx: &App) -> Div {
     let mut parts = vec![format!("!{}", request.iid)];
     if section == Section::ToReview {
@@ -480,9 +534,17 @@ fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64,
     div()
         .flex()
         .min_w_0()
+        // The title line's button (`size_5`) and gap (`gap_2`).
+        .pl_7()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(div().min_w_0().truncate().child(parts.join(" · ")))
+        .child(
+            div()
+                .debug_selector(move || format!("merge-request-detail-{index}"))
+                .min_w_0()
+                .truncate()
+                .child(parts.join(" · ")),
+        )
         .children(
             request
                 .approval

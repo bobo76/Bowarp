@@ -125,7 +125,7 @@ not what was already tested. Remove an entry once checked; a failed check become
 
 - Merge request dots (Windows and Linux against a real GitLab with a second account; tests used
   canned answers and gpui draw checks, nothing drove the page): the other account opens a merge
-  request: after one check its row has a green dot left of its title, centered in the padding
+  request: after one check its row has a green dot left of its button, centered in the padding
   and on the title line, the title not shifted, and its project header a dot after its count
   (section headers none); the dot reads selected, hovered and unselected, in Light, Sepia and
   Dark. Right-click: Open in browser, Copy link, Mark as read; Mark as read clears both dots and
@@ -146,6 +146,15 @@ not what was already tested. Remove an entry once checked; a failed check become
   you lose access to is named in the banner while the others list. Set Check every to 1 minute
   and watch a new merge request appear within a minute; with the page closed (row closed),
   checks go on (a proxy log or GitLab's access log shows them); the switch off stops them.
+
+- Merge requests "Open in browser" button (Windows and Linux; tests used canned answers and gpui
+  draw checks, nothing drove the page): every row of Mine and To review has the external-link
+  icon button before its title, level with it, readable in Light, Sepia and Dark, also on a
+  hovered and a selected row; hovering it shows a hand pointer, the tooltip "Open in browser"
+  and its own background, visible on a selected row too (all three themes, also with a
+  translucent window); pressing it a stronger one. The green dot and the alarm clock, left
+  of it, don't touch it, also while it is hovered. A click opens one browser tab, not two. In a
+  narrow window a long title still ends in an ellipsis.
 
 - Merge requests Retry (Windows and Linux; tests used canned answers, nothing drove the page):
   with the network or VPN off, click Retry in the banner, then R, then Refresh: each time both

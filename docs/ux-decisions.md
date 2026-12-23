@@ -479,8 +479,14 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   projects sorted by their most urgent merge request, then by path; within a project, sorted
   by state, what waits on the user first, then longest waiting first. Keyboard order follows
   the drawn order and headers are not selectable. Click or Enter opens it in the browser;
-  right-click offers Open in browser and Copy link. [UX agent] The project header is a muted
-  sub-header (path, then count) quieter than the section header: not selectable, clickable or
+  right-click offers Open in browser and Copy link. [UX agent] An "Open in browser" button
+  (icon only, always shown, its tooltip without a key: Enter opens the selected row, not the
+  hovered one) comes before the title and does what a click on the row does; not a Tab stop, or
+  Tab would stop on every row. It is extra small so the row isn't taller, transparent at rest,
+  and hover and press tint it with the text color, since Ghost's hover background is the
+  hovered row's own color (rejected: outline, a border on every row). The second line starts
+  under the title, not under the button. [pipeline] The project header is a
+  muted sub-header (path, then count) quieter than the section header: not selectable, clickable or
   collapsible. [pipeline] A merge request with something new (the Count's rule) has a green
   dot, the sidebar's status dot in the Ready-for-review color, centered in the row's left
   padding on the title line (the text doesn't move); its project header shows the same dot

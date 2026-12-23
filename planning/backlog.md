@@ -13,15 +13,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 The Merge Requests page (docs/features.md "Merge Requests Page"), one PR per step, in order:
 
-- **Give each merge request row an "Open in browser" button** at its left, before the title, in
-  Mine and To review: a real `gpui-component` button, icon only (hover and pressed looks, pointer
-  cursor), always shown, its tooltip "Open in browser" without a key (Enter opens the selected
-  row, not the hovered one), in `merge_requests_page/list.rs`. It does what opening the row does
-  today (browser, marks it read), once: its click must not also reach the row. Not a Tab stop
-  (`tab_stop(false)`), or Tab would stop on every row. The green dot and the alarm clock keep
-  their spot in the left padding, before the button, and the title still ends in an ellipsis in a
-  narrow window. Clicking elsewhere on the row and Enter keep opening it, as today. Update
-  docs/ux-decisions.md "Rows" and README.md when built.
 - **Show a toast when a merge request's review moves on**, not only when one is opened, leaves
   Draft or gets a comment on yours (today's alerts). When a check finds that someone else:
   - approved yours: "Approved by <name>" ("Approved by 2" for several new ones);
