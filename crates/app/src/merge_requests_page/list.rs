@@ -1,14 +1,15 @@
-//! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under
-//! the banner of a failed refresh. In each section the merge requests are grouped under a muted
-//! header per project (its path and count), not selectable. Each row starts with an "Open in
-//! browser" button, which does what a click on the row does, then reads the merge request's
-//! title (a Draft label in Mine) and its review state's label at the right, over its !iid, author
-//! (To review only), who approved it ("Approved by you and 2", named on hover) and the age
-//! since its last update, recomputed on each render. A merge
-//! request with something new has a green dot in the row's left padding, and its project header
-//! one after its count, until it is opened or marked read; one with a reminder not seen has an
-//! alarm clock there instead (the dot wins), on its header too when no row there has a dot.
-//! A snoozed or stopped row says so at the end of its second line, muted.
+//! The page's lists: "Mine" then "To review", each with its count, in one keyboard list, under the
+//! banner of a failed refresh. In each section the merge requests are grouped under a muted header
+//! per project (its path and count), not selectable. Each row starts with an "Open in browser"
+//! button, which does what a click on the row does, then reads the merge request's title (a Draft
+//! label in Mine) and its review state's label at the right, over its !iid, author (To review
+//! only), its reviewers when "Show reviewers" is on ("Reviewers: you and 2", "you" in bold, named
+//! on hover), who approved it ("Approved by you and 2", named on hover) and the age since its last
+//! update, recomputed on each render. A merge request with something new has a green dot in the
+//! row's left padding, and its project header one after its count, until it is opened or marked
+//! read; one with a reminder not seen has an alarm clock there instead (the dot wins), on its
+//! header too when no row there has a dot. A snoozed or stopped row says so at the end of its
+//! second line, muted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -21,20 +22,21 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledText, Window, div, px,
 };
 use jiff::tz::TimeZone;
 use workspace_model::gitlab::approvals::Approval;
 use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
 use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
+use workspace_model::gitlab::reviewers::ReviewerWords;
 
 use super::{MergeRequestsPage, agent_run, reminder_menu};
 use crate::assets::{ALARM_CLOCK_ICON, CLOCK_ICON, MESSAGE_ICON, QUESTION_ICON, USERS_ICON};
 use crate::merge_request_poller::{self, PollView};
-use crate::{sidebar, window_background};
+use crate::{settings_file, sidebar, window_background};
 
 const MINE: &str = "Mine";
 const TO_REVIEW: &str = "To review";
@@ -103,6 +105,8 @@ struct RowContext {
     holds: Arc<BTreeMap<Key, ReminderHold>>,
     /// The time zone a snooze's end shows in.
     zone: Option<TimeZone>,
+    /// "Show reviewers": the rows say who the assigned reviewers are.
+    show_reviewers: bool,
 }
 
 /// The mark in a row's left padding or after a project header's count.
@@ -164,6 +168,7 @@ impl MergeRequestsPage {
             reminder_keys: view.reminder_keys.clone(),
             holds: view.reminder_holds.clone(),
             zone: view.time_zone.clone(),
+            show_reviewers: settings_file::settings(cx).gitlab_show_reviewers,
         };
         let mut list = div()
             .id("merge-requests-list")
@@ -321,7 +326,7 @@ impl MergeRequestsPage {
                     .children(mark.map(|mark| row_mark(index, mark, cx))),
             )
             .child(
-                detail_line(index, request, section, rows.now, cx)
+                detail_line(index, request, section, rows, cx)
                     .children(hold_text.map(|text| hold_words(index, text))),
             )
             .when(snooze_menu.is_some(), |row| row.relative())
@@ -522,14 +527,21 @@ fn hold_words(index: usize, text: String) -> Div {
         .child(format!(" · {text}"))
 }
 
-/// The !iid and the author (To review only), who approved it with their names as its tooltip,
-/// then the age since the last update with the created and updated dates as its tooltip. It
-/// starts under the title, not under the button.
-fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64, cx: &App) -> Div {
-    let mut parts = vec![format!("!{}", request.iid)];
-    if section == Section::ToReview {
-        parts.push(request.author.clone());
-    }
+/// The !iid and the author (To review only), the reviewers when shown, who approved it with
+/// their names as its tooltip, then the age since the last update with the created and updated
+/// dates as its tooltip. It starts under the title, not under the button.
+fn detail_line(
+    index: usize,
+    request: &MergeRequest,
+    section: Section,
+    rows: &RowContext,
+    cx: &App,
+) -> Div {
+    let reviewers = request
+        .reviewer_words
+        .as_ref()
+        .filter(|_| rows.show_reviewers);
+    let identity = identity_words(index, request, section);
     let dates = merge_requests::dates_tooltip(request);
     div()
         .flex()
@@ -538,13 +550,10 @@ fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64,
         .pl_7()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(
-            div()
-                .debug_selector(move || format!("merge-request-detail-{index}"))
-                .min_w_0()
-                .truncate()
-                .child(parts.join(" · ")),
-        )
+        .child(match reviewers {
+            Some(reviewers) => with_reviewers(index, identity, reviewers),
+            None => identity,
+        })
         .children(
             request
                 .approval
@@ -556,9 +565,57 @@ fn detail_line(index: usize, request: &MergeRequest, section: Section, now: i64,
                 .id(("merge-request-age", index))
                 .debug_selector(move || format!("merge-request-age-{index}"))
                 .flex_none()
-                .child(format!(" · {}", merge_requests::updated_age(request, now)))
+                .child(format!(
+                    " · {}",
+                    merge_requests::updated_age(request, rows.now)
+                ))
                 .tooltip(move |window, cx| Tooltip::new(dates.clone()).build(window, cx)),
         )
+}
+
+/// The !iid and the author (To review only), cut with an ellipsis.
+fn identity_words(index: usize, request: &MergeRequest, section: Section) -> Div {
+    let mut parts = vec![format!("!{}", request.iid)];
+    if section == Section::ToReview {
+        parts.push(request.author.clone());
+    }
+    div()
+        .debug_selector(move || format!("merge-request-detail-{index}"))
+        .min_w_0()
+        .truncate()
+        .child(parts.join(" · "))
+}
+
+/// `identity` then the reviewers, which give way first in a narrow window: `identity` is cut
+/// only once they have no room left.
+fn with_reviewers(index: usize, identity: Div, reviewers: &ReviewerWords) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .child(identity.flex_none().max_w_full())
+        .child(reviewers_part(index, reviewers))
+}
+
+/// Who the reviewers are (`merge-request-reviewers-<index>`), "you" in bold, all named in its
+/// tooltip.
+fn reviewers_part(index: usize, reviewers: &ReviewerWords) -> Stateful<Div> {
+    const SEPARATOR: &str = " · ";
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        ..HighlightStyle::default()
+    };
+    let you = reviewers.you.clone();
+    let you = you.map(|you| SEPARATOR.len() + you.start..SEPARATOR.len() + you.end);
+    let text = StyledText::new(format!("{SEPARATOR}{}", reviewers.text))
+        .with_highlights(you.map(|you| (you, bold)));
+    let names = reviewers.tooltip.clone();
+    div()
+        .id(("merge-request-reviewers", index))
+        .debug_selector(move || format!("merge-request-reviewers-{index}"))
+        .min_w_0()
+        .truncate()
+        .child(text)
+        .tooltip(move |window, cx| Tooltip::new(names.clone()).build(window, cx))
 }
 
 /// Who approved the merge request (`merge-request-approval-<index>`), named in its tooltip.

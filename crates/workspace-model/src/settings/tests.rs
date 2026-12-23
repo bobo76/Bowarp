@@ -1187,6 +1187,23 @@ fn reminder_settings_round_trip_and_fall_back_when_mistyped() {
 }
 
 #[test]
+fn showing_reviewers_defaults_off_round_trips_and_falls_back_when_mistyped() {
+    for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
+        assert!(!settings.gitlab_show_reviewers);
+    }
+    let on = Settings {
+        gitlab_show_reviewers: true,
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_show_reviewers"], Value::Bool(true));
+    assert_eq!(Settings::from_json(&json).unwrap(), on);
+    let wrong = r#"{"gitlab_show_reviewers": "yes"}"#;
+    assert!(!Settings::from_json(wrong).unwrap().gitlab_show_reviewers);
+}
+
+#[test]
 fn checking_out_the_branch_defaults_off_round_trips_and_falls_back_when_mistyped() {
     for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
         assert!(!settings.gitlab_checkout_branch);

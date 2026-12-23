@@ -2,8 +2,8 @@
 //! instance URL (`gitlab_url` in `settings.json`) and the personal access token, kept per URL
 //! in the OS credential store (`gitlab_token`) and never shown back, and the Connection row
 //! testing them (`gitlab_connection`), then the URL's subscribed projects with "Add projects…"
-//! opening the project picker (`project_picker`), then the Reminders group, then the Agent
-//! prompts group (`merge_requests_page`'s `agent_run`).
+//! opening the project picker (`project_picker`), then the Reviewers group, the Reminders group
+//! and the Agent prompts group (`merge_requests_page`'s `agent_run`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -34,6 +34,7 @@ mod folder_field;
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
+const REVIEWER_KEYWORDS: [&str; 5] = ["gitlab", "merge", "reviewer", "review", "assigned"];
 const REMINDER_KEYWORDS: [&str; 6] = ["gitlab", "merge", "remind", "stuck", "review", "hours"];
 const PROMPT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "agent", "prompt", "claude", "copilot"];
 const CHECKOUT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "branch", "checkout", "fetch", "switch"];
@@ -64,6 +65,7 @@ pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
             .description("The GitLab server whose merge requests the app follows, and your access.")
             .items([url_row(), token_row(cx), connection_row()]),
         subscriptions_group(cx),
+        reviewers_group(),
         reminders_group(),
         agent_prompts_group(),
     ]
@@ -133,6 +135,27 @@ fn prompt_row(slot: PromptSlot) -> SettingItem {
         subscriptions_editable,
     )
     .keywords(PROMPT_KEYWORDS)
+}
+
+/// "Show reviewers" (disabled while the page's switch is off).
+fn reviewers_group() -> SettingGroup {
+    SettingGroup::new()
+        .title("Reviewers")
+        .description("The reviewers assigned to each merge request on GitLab.")
+        .item(show_reviewers_row())
+}
+
+fn show_reviewers_row() -> SettingItem {
+    gated_switch_row(
+        "Show reviewers",
+        "Say on each merge request's row who its reviewers are, with you first and in bold.",
+        SettingsField::new(
+            |settings| settings.gitlab_show_reviewers,
+            |settings, value| settings.gitlab_show_reviewers = value,
+        ),
+        subscriptions_editable,
+    )
+    .keywords(REVIEWER_KEYWORDS)
 }
 
 /// The Reminders switch (disabled while the page's switch is off), then its two delays

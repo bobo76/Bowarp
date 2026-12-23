@@ -5,6 +5,10 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Merge Requests page: "Show reviewers" (Settings → Merge Requests → Reviewers, off by default)
+  says who reviews each merge request ("Reviewers: you and 2"), with "you" in bold and all their
+  names on hover.
+
 - Merge Requests: an in-app notification, with the green dot, when the pipeline of one of your
   merge requests fails, once per pipeline.
 

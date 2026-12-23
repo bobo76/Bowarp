@@ -174,6 +174,10 @@ pub struct Settings {
     /// Minutes between checks for open merge requests (1-60, 5 by default).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_check_minutes: CheckInterval,
+    /// "Show reviewers": whether the Merge Requests page's rows say who the assigned reviewers
+    /// are (Settings → Merge Requests, Reviewers; off by default).
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_show_reviewers: bool,
     /// Reminders about stuck merge requests (Settings → Merge Requests, Reminders).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_reminders: FeatureSwitch<true>,

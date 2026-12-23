@@ -18,12 +18,14 @@ fn request(author_id: u64, draft: bool) -> MergeRequest {
         from_fork: false,
         author_id,
         author: "Someone".to_owned(),
+        reviewers: Vec::new(),
         draft,
         created: 100,
         updated_at: String::new(),
         updated: 0,
         review: ReviewState::Unknown,
         approval: None,
+        reviewer_words: None,
     }
 }
 

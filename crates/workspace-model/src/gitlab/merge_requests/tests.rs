@@ -33,12 +33,14 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool, updated: i64)
         from_fork: false,
         author_id,
         author: "Someone".to_owned(),
+        reviewers: Vec::new(),
         draft,
         created: updated,
         updated_at: updated.to_string(),
         updated,
         review: ReviewState::Unknown,
         approval: None,
+        reviewer_words: None,
     }
 }
 
@@ -89,6 +91,55 @@ fn a_merge_request_without_a_source_branch_still_reads() {
         URL,
     );
     assert_eq!(read.unwrap().merge_requests[0].source_branch, "");
+}
+
+#[test]
+fn the_reviewers_read_and_a_list_without_them_still_reads() {
+    let draft = r#""draft":false"#;
+    let read = |reviewers: &str| {
+        let page = PAGE.replace(draft, &format!("{reviewers}{draft}"));
+        let answered = answer(200, &page, Headers::default());
+        let page = list_answer(answered, &project(3, "a/b"), URL).unwrap();
+        page.merge_requests.into_iter().next().unwrap()
+    };
+    let assigned = read(
+        r#""reviewers":[{"id":3,"username":"carol","name":"Carol"},
+                        {"id":1,"username":"ada","name":"Ada"}],"#,
+    );
+    let names: Vec<&str> = assigned.reviewers.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Carol", "Ada"]);
+    assert!(assigned.is_reviewer(ADA) && !assigned.is_reviewer(BOB));
+    for none in ["", r#""reviewers":null,"#, r#""reviewers":[],"#] {
+        assert!(read(none).reviewers.is_empty(), "{none}");
+    }
+}
+
+#[test]
+fn the_sections_name_the_reviewers_for_the_user_in_both_lists() {
+    let ada = Reviewer {
+        id: ADA,
+        name: "Ada".to_owned(),
+    };
+    let reviewed = |iid, author_id| MergeRequest {
+        reviewers: vec![ada.clone()],
+        ..request(3, iid, author_id, false, 10)
+    };
+    let mut board = Board::default();
+    let list = vec![
+        reviewed(1, ADA),
+        reviewed(2, BOB),
+        request(3, 3, BOB, false, 20),
+    ];
+    board.apply(polled(vec![(project(3, "group/p3"), Ok(list))]));
+    let sections = board.sections();
+    let text = |request: &MergeRequest| {
+        let words = request.reviewer_words.as_deref();
+        words.map(|words| words.text.clone())
+    };
+    let you = Some("Reviewer: you".to_owned());
+    assert_eq!(text(&sections.mine[0]), you);
+    assert_eq!(text(&sections.to_review[0]), you);
+    assert_eq!(text(&sections.to_review[1]), None, "nobody assigned");
 }
 
 #[test]
