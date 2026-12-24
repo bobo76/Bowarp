@@ -43,7 +43,7 @@ fn assert_pages(h: &mut PanesHarness, shown: (bool, bool, bool, bool), rows: (bo
     }
 }
 
-fn open(h: &mut PanesHarness) {
+pub(super) fn open(h: &mut PanesHarness) {
     let workspace = h.workspace.clone();
     h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_merge_requests(window, cx)));
     h.cx.run_until_parked();
@@ -431,7 +431,7 @@ fn the_new_count_shows_on_the_row_and_the_button_but_not_at_zero(
     }
 }
 
-fn alert(iid: u64) -> Alert {
+pub(super) fn alert(iid: u64) -> Alert {
     Alert {
         key: (3, iid),
         title: format!("MR {iid}"),
@@ -440,16 +440,22 @@ fn alert(iid: u64) -> Alert {
     }
 }
 
-fn raise(h: &mut PanesHarness, alerts: Vec<Alert>) {
+pub(super) fn raise(h: &mut PanesHarness, alerts: Vec<Alert>) {
     h.cx.update(|_, cx| merge_request_poller::inject_alerts(alerts, cx));
     h.cx.run_until_parked();
 }
 
-fn toasts(h: &mut PanesHarness) -> usize {
+pub(super) fn toasts(h: &mut PanesHarness) -> usize {
     h.cx.update(|window, cx| window.notifications(cx).len())
 }
 
-fn clear_toasts(h: &mut PanesHarness) {
+/// Make the window active; the harness's starts inactive.
+pub(super) fn activate(h: &mut PanesHarness) {
+    h.cx.update(|window, _| window.activate_window());
+    h.cx.run_until_parked();
+}
+
+pub(super) fn clear_toasts(h: &mut PanesHarness) {
     h.cx.update(|window, cx| window.clear_notifications(cx));
     h.cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
@@ -469,7 +475,7 @@ fn alerts_toast_one_per_merge_request_or_one_summary(cx: &mut gpui_kit::TestAppC
 }
 
 #[gpui::test]
-fn no_alert_toasts_while_the_page_shows_or_notifications_are_off(
+fn no_alert_toasts_while_the_page_shows_in_the_active_window_or_notifications_are_off(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let mut h = PanesHarness::new("mr-alert-gating", cx);
@@ -488,8 +494,12 @@ fn no_alert_toasts_while_the_page_shows_or_notifications_are_off(
     h.cx.run_until_parked();
     assert_eq!(toasts(&mut h), 0, "held back for good");
     open(&mut h);
+    activate(&mut h);
     raise(&mut h, vec![alert(2)]);
     assert_eq!(toasts(&mut h), 0, "the page shows");
+    h.cx.deactivate_window();
+    assert_eq!(toasts(&mut h), 0, "held back for good");
+    activate(&mut h);
     let workspace = h.workspace.clone();
     h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.activate(0, window, cx)));
     raise(&mut h, vec![alert(3)]);

@@ -85,6 +85,10 @@ omitted unless they affect how the app is used.
   failed pipeline and ready to merge (Settings → Merge Requests → Agent prompts, empty by default).
   When several apply, the row's menu offers each and A runs the first.
 
+- Merge Requests: an alert or reminder that comes while the page is open but the app is in the
+  background is no longer lost. Toasts raised in the background stay until shortly after you come
+  back to the window.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

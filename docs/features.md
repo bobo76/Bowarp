@@ -184,6 +184,8 @@ directly to model APIs.
   - its author started but threads are still unresolved: the reviewers who commented, counted from
     the author's first push or reply after the reviewer's last comment, or first push after their
     approval.
+- Show these alerts and reminders as in-app toasts, none while the page shows in the active window;
+  one raised while the window is inactive stays until shortly after it is active again.
 - Let the user set the delay before the first reminder and between reminders, or turn reminders
   off.
 - Keep the GitLab URL, subscriptions, reminder delays and polling interval in the settings
