@@ -16,8 +16,6 @@ A (the review loop), B (merging), C (reacting to alerts).
 
 #### A. Review loop
 
-- **Show how many of your threads are resolved** on a To review row ("To re-check · 3 of 5
-  resolved"), counting the resolvable threads the user wrote in.
 - **Keep reminding when the author pushes often.** Each push restarts "Remind after" and drops the
   snooze or stop, as `threads_open` (`gitlab/reminders.rs`) starts at the author's last move:
   start at their first move after the user's last note instead.

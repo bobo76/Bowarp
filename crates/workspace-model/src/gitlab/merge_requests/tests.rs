@@ -40,6 +40,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool, updated: i64)
         updated,
         review: ReviewState::Unknown,
         approval: None,
+        resolved_threads: None,
         reviewer_words: None,
     }
 }

@@ -771,6 +771,8 @@ thread), "No open threads". In To review: "Waiting for review" (nobody but the a
 "To re-check" (since your last comment, the author pushed or answered in a thread you wrote in, or
 all the threads you wrote in were resolved, by anyone, or answered by the author), "Waiting on
 author" (you commented, nothing since), "Reviewed by others" (others commented, you didn't).
+"To re-check" and "Waiting on author" are followed by how many of the threads you wrote in are
+resolved ("To re-check · 3 of 5 resolved"), when you wrote in one that can be resolved.
 "State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you

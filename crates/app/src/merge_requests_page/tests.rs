@@ -263,6 +263,7 @@ fn row(project_id: u64, iid: u64) -> MergeRequest {
         updated: 0,
         review: ReviewState::Unknown,
         approval: None,
+        resolved_threads: None,
         reviewer_words: None,
     }
 }
@@ -1073,6 +1074,47 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
     assert!(h.drawn("merge-request-approval-0"), "Mine's row");
     assert!(!h.drawn("merge-request-approval-1"), "nobody approved");
     assert!(h.drawn("merge-request-age-0"), "the age still follows");
+}
+
+/// Reply for merge request `iid` with one thread the user (Ada) wrote in at noon on December 5,
+/// and a push at `pushed`.
+fn reply_with_thread(server: &Server, iid: u64, pushed: &str) {
+    use workspace_model::gitlab::review_state;
+
+    let key = (3, iid);
+    let thread = r#"[{"notes":[{"author":{"id":1,"name":"Ada"},"system":false,"resolvable":true,
+        "created_at":"2026-12-05T12:00:00Z","resolved":false}]}]"#;
+    let push = format!(r#"[{{"created_at":"{pushed}"}}]"#);
+    server.reply(&review_state::discussions_path(key, 1), ok(thread.into()));
+    server.reply(&review_state::versions_path(key, 1), ok(push));
+    server.reply(&approvals_path(key), ok("{}".into()));
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_resolved_threads_follow_the_state_and_only_the_title_is_cut(cx: &mut TestAppContext) {
+    let server = Server::default();
+    // Mine is row 0, To re-check row 1, Waiting on author row 2, one never read row 3.
+    reply_with_thread(&server, 1, "2026-12-01T10:00:00Z");
+    reply_with_thread(&server, 2, "2026-12-06T10:00:00Z");
+    reply_with_thread(&server, 3, "2026-12-01T10:00:00Z");
+    let requests = [(1, 1), (2, 2), (3, 2), (4, 2)].map(|(iid, author)| merge_request(iid, author));
+    lists(&server, &requests);
+    let mut h = open(cx, server);
+    assert!(!h.drawn("merge-request-resolved-0"), "Mine");
+    assert!(!h.drawn("merge-request-resolved-3"), "state unknown");
+    assert!(h.drawn("merge-request-resolved-2"), "Waiting on author");
+    h.cx.simulate_resize(size(px(1200.), px(600.)));
+    let label = h.bounds("merge-request-state-1");
+    let count = h.bounds("merge-request-resolved-1");
+    assert_eq!(label.right(), count.left(), "right after the label");
+    let title = h.bounds("merge-request-title-1").size.width;
+    h.cx.simulate_resize(size(px(320.), px(600.)));
+    assert!(h.bounds("merge-request-title-1").size.width < title);
+    assert_eq!(h.bounds("merge-request-state-1").size, label.size);
+    let narrow = h.bounds("merge-request-resolved-1");
+    assert_eq!(narrow.size, count.size);
+    assert!(narrow.right() <= h.bounds("merge-request-1").right());
 }
 
 /// Merge request `iid` of `author` as GitLab lists it with `reviewers` (id, name).

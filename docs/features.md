@@ -158,9 +158,10 @@ directly to model APIs.
 - List the open merge requests of the subscribed projects in two groups: the user's own, and the
   others' to review, each grouped by project (optionally, one switch off by default, the ones the
   user is a reviewer of first), with its state (waiting for review, N threads to address, to
-  re-check) and who approved it, optionally (one switch, off by default) who its assigned reviewers
-  are, a dot on the ones with something new since the user last opened them (cleared by opening, or
-  by "Mark as read"), and a link to open it in the browser.
+  re-check), on the others' how many of the resolvable threads the user wrote in are resolved, and
+  who approved it, optionally (one switch, off by default) who its assigned reviewers are, a dot
+  on the ones with something new since the user last opened them (cleared by opening, or by "Mark
+  as read"), and a link to open it in the browser.
 - Alert the user when someone else opens a merge request in a subscribed project, or moves one out
   of Draft, when someone comments on, approves or resolves the last open thread of one of the user's
   merge requests, when the pipeline of one of those fails, and when someone else's needs a re-check

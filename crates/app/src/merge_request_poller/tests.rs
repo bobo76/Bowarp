@@ -950,6 +950,26 @@ fn the_users_thread_resolved_alerts_though_the_update_time_stayed(cx: &mut TestA
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui::test]
+fn a_poll_where_only_the_count_of_resolved_threads_changed_lists_it(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    let one = |thread: &str| thread[1..thread.len() - 1].to_owned();
+    let (open, resolved) = (one(ADA_THREAD), one(ADA_THREAD_RESOLVED));
+    let shown_count = |cx: &mut TestAppContext| {
+        let request = shown(cx).sections.to_review[0].clone();
+        let count = request.resolved_threads.map(|threads| threads.text());
+        (request.review, count.unwrap_or_default())
+    };
+    reply_review(&server, 1, &format!("[{open},{open}]"));
+    start_polling(cx);
+    let waiting = ReviewState::WaitingOnAuthor;
+    assert_eq!(shown_count(cx), (waiting, "0 of 2 resolved".to_owned()));
+    reply_review(&server, 1, &format!("[{open},{resolved}]"));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(shown_count(cx), (waiting, "1 of 2 resolved".to_owned()));
+}
+
 /// Bob's thread, resolved by Bob, on a merge request Carol approved.
 const RESOLVED_THREAD: &str = r#"[{"notes":[{"author":{"id":2},
     "created_at":"2026-12-05T10:00:00Z","system":false,"resolvable":true,"resolved":true,

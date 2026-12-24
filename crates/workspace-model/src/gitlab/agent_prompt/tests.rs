@@ -19,6 +19,7 @@ fn request() -> MergeRequest {
         updated: 0,
         review: ReviewState::WaitingForReview,
         approval: None,
+        resolved_threads: None,
         reviewer_words: None,
     }
 }

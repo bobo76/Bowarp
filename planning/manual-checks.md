@@ -241,6 +241,15 @@ not what was already tested. Remove an entry once checked; a failed check become
   requests (proxy or GitLab access log; yours are read every check). Each section lists the
   states that wait on you first. A long title still ends in an ellipsis before the label.
 
+- Merge request resolved threads (a real GitLab with a second account; tests used canned answers
+  and checked the words, where they draw and that a narrow page cuts only the title, not their
+  look or tooltip): after you start two threads on someone else's merge request, its row reads
+  "Waiting on author · 0 of 2 resolved"; one resolved, "1 of 2 resolved" within a check; after a
+  push, "To re-check" in color with the count still muted, also on a hovered and a selected row,
+  in light and dark themes; the label and the count sit on one line, evenly spaced; hovering the
+  count shows "Threads you wrote in: 1 of 2 resolved". Your own merge requests, and those where
+  you only left comments that can't be resolved, show no count.
+
 - GitLab project subscriptions (Windows and Linux against a real GitLab; tests used canned
   answers and a local fake HTTP server, Xvfb drove only the picker opening from Settings, typing
   in it, its unavailable-store error, Esc, and the × of a subscription): with a stored token,
