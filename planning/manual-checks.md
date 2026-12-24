@@ -73,6 +73,17 @@ not what was already tested. Remove an entry once checked; a failed check become
   error. The switch row's hover, focus and disabled look (the page's switch off) in light and
   dark themes.
 
+- Merge request worktrees (a real GitLab over ssh and https, Windows included, with Claude Code and
+  Copilot CLI; gpui tests drove it against a local bare origin): with "Run in a separate worktree"
+  on and a project folder with uncommitted changes, A on a merge request to review, then on one from
+  a fork, shows "Preparing the worktree of !<iid>…", then the agent's tab in
+  `<folder>-worktrees/mr-<iid>` next to the project's tabs, the folder untouched; note whether the
+  agent asks to trust the new folder. After a push by the author, A again brings the worktree to it.
+  On one of your own, the agent can commit and push. In Settings → Merge Requests → Agent prompts,
+  turning the switch on disables "Check out the merge request's branch first" at once, its
+  description ending "Not used while Run in a separate worktree is on."; both rows' hover, focus and
+  disabled looks in light and dark themes.
+
 - Merge request agent prompts (a real GitLab, Claude Code and Copilot CLI; tests checked the
   launch arguments with a stand-in session, nothing ran a real agent): set To review's "Waiting
   for review" to `/gitlab-mr-review !{iid}`; right-click a merge request waiting for your review

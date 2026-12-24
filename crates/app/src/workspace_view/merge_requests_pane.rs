@@ -59,8 +59,9 @@ pub(super) struct MergeRequestsPane {
     new_count: usize,
     /// [`merge_request_poller::counts_a_reminder`] as last drawn (the tooltip's words).
     counts_reminder: bool,
-    /// The working trees (their top folders) a run checks its branch out in, or asks about it:
-    /// each held by its [`checkout`], so it is free however that ends.
+    /// The working trees (their top folders) a run checks its branch out in, makes or updates, or
+    /// asks about it: each held by its [`checkout`] or [`worktree_run`], so it is free however that
+    /// ends.
     checkouts: HashMap<PathBuf, Weak<()>>,
     /// The alerts' toasts and system notifications raised while the window was inactive.
     background_toasts: BackgroundToasts,
@@ -329,7 +330,8 @@ impl WorkspaceView {
     /// selected tab, in its folder, on its host when remote) and select it, the page hiding
     /// behind its row. The prompt is the first start's argument only (`open_tab_once`). A
     /// folder set for the merge request's project changes the folder and place (`folder_run`),
-    /// and its branch may be checked out there first (`checkout`).
+    /// and its branch may be checked out there first (`checkout`), or the tab open in a worktree of
+    /// its own (`worktree_run`).
     pub(super) fn run_agent(
         &mut self,
         run: &AgentRun,
@@ -337,11 +339,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         if let Some(folder) = project_folder(run.project_id, cx) {
-            let branch = match settings_file::settings(cx).gitlab_checkout_branch {
-                true => Branch::CheckOutFirst,
-                false => Branch::AsIs,
-            };
-            return self.run_agent_in(run, folder, branch, window, cx);
+            return self.run_agent_in(run, folder, Branch::from_settings(cx), window, cx);
         }
         let spec = match self.agent_spec(run.agent, cx) {
             Ok(spec) => spec,
@@ -412,6 +410,7 @@ mod background_toasts;
 mod checkout;
 mod folder_run;
 mod toast_run;
+mod worktree_run;
 use self::background_toasts::BackgroundToasts;
 use self::folder_run::{Branch, project_folder};
 #[cfg(test)]

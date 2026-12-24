@@ -11,6 +11,7 @@ mod runner;
 mod selection;
 mod status;
 mod word_diff;
+mod worktree;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -38,6 +39,10 @@ pub use self::status::{
     Change, DiffSide, FileStatus, Head, MAX_STATUS_FILES, RepoStatus, StatusRow, read_status,
 };
 pub use self::word_diff::{ChangedText, DiffHighlight};
+pub use self::worktree::{
+    MergeRequestWorktree, Preparation, Readiness, WorktreeSource, main_working_tree,
+    worktrees_folder,
+};
 use crate::file_tree::DirEntry;
 
 /// Length of the abbreviated commit id shown for a detached HEAD.

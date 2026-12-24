@@ -11,6 +11,7 @@ use std::path::Path;
 use super::merge_requests::MergeRequest;
 use super::merge_status::MergeJob;
 use super::review_state::ReviewState;
+use crate::git::WorktreeSource;
 use crate::{AgentId, git};
 
 #[cfg(test)]
@@ -246,13 +247,16 @@ fn starts_through_cmd(program: &str) -> bool {
 }
 
 /// What a run on a merge request starts: the agent, the filled-in prompt and the merge
-/// request's project (its subscription may set the folder to run in), with its source branch,
-/// checked out first when the user asks for it.
+/// request's project (its subscription may set the folder to run in), with what is checked out
+/// first when the user asks for it: its source branch in that folder, or a worktree of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRun {
     pub agent: AgentId,
     pub prompt: String,
     pub project_id: u64,
+    pub iid: u64,
+    /// The merge request is the user's own.
+    pub mine: bool,
     /// The merge request's source branch (empty when GitLab didn't send it).
     pub branch: String,
     /// The branch is in a fork, not on the project's `origin`.
@@ -280,6 +284,18 @@ impl AgentRun {
         let branch = &self.branch;
         (!git::is_branch_name(branch))
             .then(|| format!("\"{branch}\" is not a branch name git accepts."))
+    }
+
+    /// What its worktree checks out: the user's own branch, which its agent commits to, else the
+    /// merge request's head; an error when GitLab sent no branch git takes for the former.
+    pub fn worktree_source(&self) -> Result<WorktreeSource, String> {
+        if !self.mine || self.from_fork {
+            return Ok(WorktreeSource::Head);
+        }
+        match self.checkout_refusal() {
+            Some(reason) => Err(reason),
+            None => Ok(WorktreeSource::Branch(self.branch.clone())),
+        }
     }
 }
 
@@ -321,10 +337,11 @@ impl Offer {
     }
 }
 
-/// The run of `template` on `request` with `agent`, found at `program` (none: not
-/// installed) on a Windows machine or not (`windows`).
+/// The run of `template` on `request`, listed in Mine (`mine`) or To review, with `agent`, found at
+/// `program` (none: not installed) on a Windows machine or not (`windows`).
 pub fn offer(
     template: &str,
+    mine: bool,
     request: &MergeRequest,
     agent: AgentId,
     program: Option<&str>,
@@ -340,6 +357,8 @@ pub fn offer(
                 agent,
                 prompt,
                 project_id: request.project_id,
+                iid: request.iid,
+                mine,
                 branch: request.source_branch.clone(),
                 from_fork: request.from_fork,
             }),

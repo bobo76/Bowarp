@@ -15,10 +15,6 @@ On the Merge Requests page, to shorten the wait between the steps of a review.
 
 #### C. Reacting to alerts
 
-- **Add a setting to run the agent in a separate git worktree**, so uncommitted work in the
-  project's folder doesn't block a review. An alternative to "Check out the merge request's branch
-  first", off by default. One worktree per merge request, beside the project's folder, reused by a
-  second run; until the next item is built they are removed by hand.
 - **Remove a merge request's worktree once it is merged or closed**, by itself, only one the app
   made, that no tab is in and that holds nothing uncommitted or unpushed; else keep it and say why
   once.

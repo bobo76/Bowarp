@@ -2,7 +2,8 @@
 //! the project folder entries): the folder and the tabs' repositories are found off the UI
 //! thread, then the agent's tab opens in that folder on this machine, next to the tabs of
 //! that repository; a folder that is gone opens nothing and says so. With "Check out the merge
-//! request's branch first" on, the branch is checked out there first (`checkout`).
+//! request's branch first" on, the branch is checked out there first (`checkout`); with "Run in a
+//! separate worktree", the tab opens in the merge request's own worktree instead (`worktree_run`).
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,9 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, AppContext, Context, Window};
 use workspace_model::gitlab::agent_prompt::AgentRun;
-use workspace_model::gitlab::project_folder::{TabRepo, repo_tops, tab_to_follow};
+use workspace_model::gitlab::project_folder::{
+    TabRepo, count_worktrees_as, repo_tops, tab_to_follow,
+};
 use workspace_model::{GroupId, TabId, git};
 
 use super::super::{NewTabPlace, WorkspaceView};
@@ -24,11 +27,30 @@ pub(super) fn project_folder(project_id: u64, cx: &App) -> Option<PathBuf> {
     Some(PathBuf::from(folder))
 }
 
-/// Whether a run checks its merge request's branch out before its tab opens.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// How a run in a project's folder gets its merge request's branch.
 pub(super) enum Branch {
-    CheckOutFirst,
+    /// It doesn't: the tab opens on what is checked out.
     AsIs,
+    /// It is checked out in the project's folder before the tab opens.
+    CheckOutFirst,
+    /// It gets a worktree of its own before the tab opens in it.
+    WorktreeFirst,
+    /// It is ready in this folder, where the tab opens, placed as one in the project's folder.
+    ReadyIn(PathBuf),
+}
+
+impl Branch {
+    /// As the Agent prompts settings say.
+    pub(super) fn from_settings(cx: &App) -> Self {
+        let settings = settings_file::settings(cx);
+        if settings.gitlab_run_in_worktree {
+            return Self::WorktreeFirst;
+        }
+        match settings.gitlab_checkout_branch {
+            true => Self::CheckOutFirst,
+            false => Self::AsIs,
+        }
+    }
 }
 
 /// A local tab, in sidebar order: its id, its group and its folder.
@@ -39,7 +61,8 @@ enum FoundFolder {
     Missing,
     /// In no repository: the tab goes below the selected one.
     Outside,
-    /// In the repository at `top`; `tabs` are the local tabs with theirs.
+    /// In the repository at `top`; `tabs` are the local tabs with theirs, those in the worktrees
+    /// of its merge requests counted as in it.
     InRepo {
         top: PathBuf,
         tabs: Vec<TabRepo<TabId, GroupId>>,
@@ -54,9 +77,13 @@ fn find_folder(folder: &Path, tabs: Vec<TabFolder>) -> FoundFolder {
     let Some(repo) = git::locate(folder) else {
         return FoundFolder::Outside;
     };
+    let mut tabs = tab_repos(tabs);
+    if let Some(worktrees) = git::worktrees_folder(&git::main_working_tree(&repo.root)) {
+        count_worktrees_as(&mut tabs, &worktrees, &repo.root);
+    }
     FoundFolder::InRepo {
         top: repo.root,
-        tabs: tab_repos(tabs),
+        tabs,
     }
 }
 
@@ -75,8 +102,8 @@ fn tab_repos(tabs: Vec<TabFolder>) -> Vec<TabRepo<TabId, GroupId>> {
 }
 
 impl WorkspaceView {
-    /// Run `run` in `folder`, once it and the tabs' repositories are known, its branch checked
-    /// out first as `branch` says.
+    /// Run `run` in its project's `folder`, once it and the tabs' repositories are known, its
+    /// branch or worktree got first as `branch` says.
     pub(super) fn run_agent_in(
         &mut self,
         run: &AgentRun,
@@ -120,8 +147,8 @@ impl WorkspaceView {
     }
 
     /// Open `run`'s tab in `folder` as `found` places it, or say the folder is missing; with
-    /// [`Branch::CheckOutFirst`], check its branch out first (a folder outside any repository
-    /// can't).
+    /// [`Branch::CheckOutFirst`] or [`Branch::WorktreeFirst`], do that first (a folder outside any
+    /// repository can't).
     fn open_run_in(
         &mut self,
         run: &AgentRun,
@@ -131,20 +158,27 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let place = match found {
-            FoundFolder::Missing => {
+        let place = match (found, &branch) {
+            (FoundFolder::Missing, _) => {
                 let toast = missing_folder_toast(run.project_id, &folder, cx);
                 return window.push_notification(toast, cx);
             }
-            FoundFolder::Outside if branch == Branch::CheckOutFirst => {
+            (FoundFolder::Outside, Branch::CheckOutFirst | Branch::WorktreeFirst) => {
                 let toast = not_a_repository_toast(&folder);
                 return window.push_notification(toast, cx);
             }
-            FoundFolder::InRepo { top, .. } if branch == Branch::CheckOutFirst => {
+            (FoundFolder::InRepo { top, .. }, Branch::CheckOutFirst) => {
                 return self.check_out_then_run(run, folder, top, window, cx);
             }
-            FoundFolder::Outside => self.below_selected(),
-            FoundFolder::InRepo { top, tabs } => self.place_in_repo(&top, &tabs),
+            (FoundFolder::InRepo { .. }, Branch::WorktreeFirst) => {
+                return self.get_worktree_then_run(run, folder, window, cx);
+            }
+            (FoundFolder::Outside, _) => self.below_selected(),
+            (FoundFolder::InRepo { top, tabs }, _) => self.place_in_repo(&top, &tabs),
+        };
+        let folder = match branch {
+            Branch::ReadyIn(ready) => ready,
+            _ => folder,
         };
         let spec = match self.local_agent_spec_in(run.agent, Some(folder), cx) {
             Ok(spec) => spec,
@@ -162,7 +196,7 @@ impl WorkspaceView {
     }
 }
 
-/// The error for a checkout in `folder`, which is in no git repository.
+/// The error for a checkout or a worktree of `folder`, which is in no git repository.
 fn not_a_repository_toast(folder: &Path) -> Notification {
     Notification::error(format!(
         "{} is not a git repository: the merge request's branch can't be checked out there.",

@@ -15,7 +15,7 @@ use crate::shortcuts::{self, MERGE_REQUESTS_PAGE_KEYS};
 use crate::terminal_view::test_sessions::{DetachedSessions, LastDetachedLaunch};
 use crate::{gitlab_token, merge_request_poller, settings_file, tabs_file};
 
-const URL: &str = "https://gitlab.example.com";
+pub(super) const URL: &str = "https://gitlab.example.com";
 
 /// Which of (Merge Requests, Git, Settings) shows, whether the selected tab shows, and which of
 /// their rows are drawn. `debug_bounds` needs debug assertions: a release run skips the rows.
@@ -622,11 +622,13 @@ pub(super) fn claude_at(program: &str) -> crate::launcher::Launcher {
     }
 }
 
-fn review_run() -> AgentRun {
+pub(super) fn review_run() -> AgentRun {
     AgentRun {
         agent: workspace_model::agents::CLAUDE,
         prompt: "/gitlab-mr-review !7".to_owned(),
         project_id: 1,
+        iid: 7,
+        mine: false,
         branch: "fix-login".to_owned(),
         from_fork: false,
     }
@@ -727,7 +729,7 @@ fn shell_in(folder: &std::path::Path) -> term_core::LaunchSpec {
 }
 
 /// Project 1 (`group/app`) subscribed on `URL` with `folder` set, tabs detached.
-fn subscribe_with_folder(h: &mut PanesHarness, folder: &std::path::Path) {
+pub(super) fn subscribe_with_folder(h: &mut PanesHarness, folder: &std::path::Path) {
     h.cx.update(|_, cx| {
         cx.set_global(DetachedSessions);
         settings_file::update(cx, |settings| {
@@ -858,7 +860,7 @@ fn a_run_with_a_folder_outside_any_repository_opens_there_below_the_selected_tab
 }
 
 /// Run `git <args>` in `dir` with a test identity and no hooks; false when it fails.
-fn git_in(dir: &std::path::Path, args: &[&str]) -> bool {
+pub(super) fn git_in(dir: &std::path::Path, args: &[&str]) -> bool {
     std::process::Command::new("git")
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
         .args([
@@ -875,7 +877,7 @@ fn git_in(dir: &std::path::Path, args: &[&str]) -> bool {
 
 /// A clone at `folder/repo` of a bare "origin" holding `main` and `fix-login` (one commit
 /// ahead, adding `fix.txt`), `main` checked out; `None` without git.
-fn clone_with_review_branch(folder: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(super) fn clone_with_review_branch(folder: &std::path::Path) -> Option<std::path::PathBuf> {
     let (work, repo) = (folder.join("work"), folder.join("repo"));
     std::fs::create_dir_all(&work).unwrap();
     let commit = |name: &str| {
@@ -891,18 +893,18 @@ fn clone_with_review_branch(folder: &std::path::Path) -> Option<std::path::PathB
     made.then_some(repo)
 }
 
-fn current_branch(repo: &std::path::Path) -> Option<String> {
+pub(super) fn current_branch(repo: &std::path::Path) -> Option<String> {
     git::read_status(repo).ok()?.branch
 }
 
-fn set_checkout(h: &mut PanesHarness, on: bool) {
+pub(super) fn set_checkout(h: &mut PanesHarness, on: bool) {
     h.cx.update(|_, cx| {
         settings_file::update(cx, |settings| settings.gitlab_checkout_branch = on);
     });
 }
 
 /// Run `run` from the page and let it finish: (tabs, toasts).
-fn run_and_count(h: &mut PanesHarness, run: &AgentRun) -> (usize, usize) {
+pub(super) fn run_and_count(h: &mut PanesHarness, run: &AgentRun) -> (usize, usize) {
     let workspace = h.workspace.clone();
     h.cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_agent(run, window, cx)));
     h.cx.run_until_parked();

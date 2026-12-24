@@ -468,6 +468,48 @@ fn a_file_from_before_the_count_reads_as_opened() {
     assert!(!seen.unopened && seen.reminded == 0 && !seen.reminder_unseen);
 }
 
+#[test]
+fn a_worktree_stays_recorded_once_its_merge_request_closed_or_its_project_is_unsubscribed() {
+    let dir = temp_dir("worktrees");
+    let file = SeenFile::new(dir.join("merge_requests.json"));
+    let record = |iid: u64, path: &str| WorktreeRecord {
+        project_id: APP,
+        iid,
+        main: "/dev/app".into(),
+        path: path.into(),
+    };
+    let first = record(1, "/dev/app-worktrees/mr-1");
+    assert!(file.record_worktree(URL, first.clone()).result);
+    assert!(!file.record_worktree(URL, first.clone()).result, "once");
+    let listed = polled(vec![request(APP, 1, BOB, false)], Vec::new());
+    file.check(URL, &listed, &Reminding::default());
+    file.check(URL, &polled(Vec::new(), Vec::new()), &Reminding::default());
+    file.forget_projects(URL, &[APP]);
+    let state = file.load().unwrap();
+    assert!(state.seen(URL, (APP, 1)).is_none(), "closed");
+    assert_eq!(state.worktrees(URL), std::slice::from_ref(&first));
+    assert!(state.worktrees("https://other.example.com").is_empty());
+
+    // Another one, then one made again at the first's path.
+    let second = record(2, "/dev/app-worktrees/mr-2");
+    let again = record(3, "/dev/app-worktrees/mr-1");
+    file.record_worktree(URL, second.clone());
+    file.record_worktree(URL, again.clone());
+    assert_eq!(file.load().unwrap().worktrees(URL), [second, again]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_malformed_worktree_record_doesnt_lose_the_others() {
+    let good = r#"{"project_id": 10, "iid": 2, "main": "/dev/app", "path": "/dev/mr-2"}"#;
+    let text = format!(
+        r#"{{"instances": {{"{URL}": {{"worktrees": [{{"iid": "one"}}, {good}, null]}}}}}}"#
+    );
+    let state: SeenState = serde_json::from_str(&text).unwrap();
+    let iids: Vec<_> = state.worktrees(URL).iter().map(|known| known.iid).collect();
+    assert_eq!(iids, [2]);
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("agentws-seen-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

@@ -211,6 +211,12 @@ directly to model APIs.
   merge request's branch is fetched and checked out there first, like the Git page's branch
   picker switch: refused with the reason while the working tree has changes, never stashing or
   discarding, and the tab opens only once the branch is checked out.
+- Optionally (another switch, off by default, used instead of the checkout), run it in a git
+  worktree of its own beside the project's folder, whose uncommitted work then blocks nothing: the
+  merge request's head without a branch (forks included), or the user's own branch, opened where it
+  is already checked out if it is. One worktree per merge request, reused and brought up to date by
+  a second run; refused with the reason while it holds uncommitted changes or unpushed commits,
+  never forcing, stashing or discarding.
 - Show the alerts and reminders as in-app notifications and, optionally (off by default), as system
   notifications while the window is inactive, and as a count on the page's sidebar row; checking
   GitLab runs off the UI thread, every few minutes, and never while the page is switched off or no

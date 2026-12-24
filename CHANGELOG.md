@@ -96,6 +96,10 @@ omitted unless they affect how the app is used.
 - Merge Requests: an alert's or reminder's toast has a "Run" button when an agent prompt is set for
   that merge request: it starts the agent as A does on the row, without opening the page.
 
+- Merge Requests: an agent can run in a git worktree of its own for each merge request, beside the
+  project's folder, so uncommitted work there doesn't block it (Settings → Merge Requests → Run in a
+  separate worktree, off by default).
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

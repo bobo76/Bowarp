@@ -199,6 +199,7 @@ fn a_cmd_script_on_windows_refuses_cmd_characters_naming_them() {
 fn an_offer_names_the_filled_prompt_and_what_stops_it() {
     let ready = offer(
         "/review !{iid}",
+        false,
         &request(),
         CLAUDE,
         Some("/bin/claude"),
@@ -209,12 +210,14 @@ fn an_offer_names_the_filled_prompt_and_what_stops_it() {
         agent: CLAUDE,
         prompt: "/review !112".to_owned(),
         project_id: 3,
+        iid: 112,
+        mine: false,
         branch: "fix-login".to_owned(),
         from_fork: false,
     };
     assert!(!ready.agent_missing());
     assert_eq!(ready.run, Ok(run));
-    let missing = offer("/review !{iid}", &request(), COPILOT, None, false);
+    let missing = offer("/review !{iid}", false, &request(), COPILOT, None, false);
     assert_eq!(missing.label, "Run /review !112 (Copilot CLI not found)");
     assert!(missing.agent_missing());
     assert_eq!(missing.run, Err(RunProblem::NotFound(COPILOT)));
@@ -223,11 +226,25 @@ fn an_offer_names_the_filled_prompt_and_what_stops_it() {
             .text()
             .starts_with("Copilot CLI not found")
     );
-    let refused = offer("-x {iid}", &request(), CLAUDE, Some("/bin/claude"), false);
+    let refused = offer(
+        "-x {iid}",
+        false,
+        &request(),
+        CLAUDE,
+        Some("/bin/claude"),
+        false,
+    );
     assert_eq!(refused.label, "Run -x {iid}");
     assert!(!refused.agent_missing(), "it says why when run");
     assert_eq!(refused.run, Err(RunProblem::Refused(Refusal::Option)));
-    let cmd = offer("a & b", &request(), COPILOT, Some(r"C:\copilot.cmd"), true);
+    let cmd = offer(
+        "a & b",
+        false,
+        &request(),
+        COPILOT,
+        Some(r"C:\copilot.cmd"),
+        true,
+    );
     assert!(matches!(
         cmd.run,
         Err(RunProblem::Refused(Refusal::CmdCharacters(_)))
@@ -249,6 +266,8 @@ fn a_forks_run_or_one_without_a_branch_is_never_checked_out() {
         agent: CLAUDE,
         prompt: "/review".to_owned(),
         project_id: 3,
+        iid: 112,
+        mine: true,
         branch: branch.to_owned(),
         from_fork,
     };
@@ -268,10 +287,43 @@ fn a_forks_run_or_one_without_a_branch_is_never_checked_out() {
     assert!(bad.contains("not a branch name git accepts"), "{bad}");
     let mut request = request();
     request.from_fork = true;
-    let offered = offer("/review", &request, CLAUDE, Some("/bin/claude"), false);
+    let offered = offer(
+        "/review",
+        true,
+        &request,
+        CLAUDE,
+        Some("/bin/claude"),
+        false,
+    );
     let offered = offered.run.unwrap();
     assert_eq!(
-        (offered.branch.as_str(), offered.from_fork),
-        ("fix-login", true)
+        (offered.branch.as_str(), offered.from_fork, offered.mine),
+        ("fix-login", true, true)
     );
+}
+
+#[test]
+fn a_worktree_gets_the_users_own_branch_and_the_head_of_any_other_merge_request() {
+    let run = |mine: bool, branch: &str, from_fork: bool| AgentRun {
+        agent: CLAUDE,
+        prompt: "/review".to_owned(),
+        project_id: 3,
+        iid: 112,
+        mine,
+        branch: branch.to_owned(),
+        from_fork,
+    };
+    let own = run(true, "fix-login", false).worktree_source();
+    assert_eq!(own, Ok(WorktreeSource::Branch("fix-login".to_owned())));
+    for other in [
+        run(false, "fix-login", false),
+        run(false, "", false),
+        run(true, "fix-login", true),
+        run(false, "-f", true),
+    ] {
+        assert_eq!(other.worktree_source(), Ok(WorktreeSource::Head));
+    }
+    let option = run(true, "-f", false).worktree_source().unwrap_err();
+    assert!(option.contains("not a branch name git accepts"), "{option}");
+    assert!(run(true, "", false).worktree_source().is_err());
 }

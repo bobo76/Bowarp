@@ -48,7 +48,9 @@ use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
 use workspace_model::gitlab::reviewers::NotifyScope;
-use workspace_model::gitlab::seen::{Alert, Changed, Reminding, SeenFile, SeenState, Snapshot};
+use workspace_model::gitlab::seen::{
+    Alert, Changed, Reminding, SeenFile, SeenState, Snapshot, WorktreeRecord,
+};
 
 use crate::gitlab_connection::{self, Fetch};
 use crate::gitlab_token::{self, GitLabTokens};
@@ -326,6 +328,14 @@ fn change_subscription(url: &str, id: u64, cx: &mut App, change: impl FnOnce(&mu
 /// The local time in seconds since 1970.
 fn now() -> i64 {
     jiff::Timestamp::now().as_second()
+}
+
+/// Record in `merge_requests.json` the worktree the app made for a merge request of the GitLab at
+/// `url`.
+pub fn record_worktree(url: &str, record: WorktreeRecord, cx: &mut App) {
+    change_seen_on(url.into(), cx, move |seen, url| {
+        seen.record_worktree(url, record)
+    });
 }
 
 /// Change `merge_requests.json` off the UI thread for this instance's URL; the state it

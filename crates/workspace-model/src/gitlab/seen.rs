@@ -11,7 +11,8 @@
 //! something new ("Count", the rows' dot). The same check gives the reminders due (the reminder
 //! entries): when each merge request was last reminded (the local clock) and whether the user saw
 //! it since ([`SeenState::reminder_unseen`], the rows' clock), and a snooze or stop of its
-//! reminders ([`SeenState::choose_reminders`], `super::reminder_hold`).
+//! reminders ([`SeenState::choose_reminders`], `super::reminder_hold`). The file also keeps which
+//! git worktrees the app made for merge requests ([`WorktreeRecord`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -43,11 +44,36 @@ pub struct SeenState {
     instances: BTreeMap<String, Instance>,
 }
 
-/// One instance's subscribed projects, by id: each one's open merge requests by !iid.
+/// One instance's subscribed projects, by id: each one's open merge requests by !iid; and the
+/// worktrees made for its merge requests, apart: a closed merge request, or one of a project
+/// unsubscribed from, still has its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Instance {
     #[serde(default)]
     projects: BTreeMap<u64, Requests>,
+    #[serde(default, deserialize_with = "readable_records")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worktrees: Vec<WorktreeRecord>,
+}
+
+/// The worktree records that can be read: a malformed one doesn't lose the others.
+fn readable_records<'de, D>(deserializer: D) -> Result<Vec<WorktreeRecord>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let records: Vec<serde_json::Value> = crate::settings::lenient(deserializer)?;
+    let readable = |record| serde_json::from_value(record).ok();
+    Ok(records.into_iter().filter_map(readable).collect())
+}
+
+/// A git worktree the app made to run an agent on a merge request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeRecord {
+    pub project_id: u64,
+    pub iid: u64,
+    /// The main working tree of its repository.
+    pub main: PathBuf,
+    pub path: PathBuf,
 }
 
 type Requests = BTreeMap<u64, Seen>;
@@ -329,6 +355,24 @@ impl SeenState {
         let before = instance.projects.len();
         instance.projects.retain(|id, _| !projects.contains(id));
         instance.projects.len() != before
+    }
+
+    /// The app made the worktree in `record` for a merge request of instance `url`; one recorded at
+    /// the same path before is gone. Whether anything changed.
+    pub fn record_worktree(&mut self, url: &str, record: WorktreeRecord) -> bool {
+        let instance = self.instances.entry(url.to_owned()).or_default();
+        if instance.worktrees.contains(&record) {
+            return false;
+        }
+        instance.worktrees.retain(|known| known.path != record.path);
+        instance.worktrees.push(record);
+        true
+    }
+
+    /// The worktrees made for merge requests of instance `url`.
+    pub fn worktrees(&self, url: &str) -> &[WorktreeRecord] {
+        let instance = self.instances.get(url);
+        instance.map_or(&[], |instance| &instance.worktrees)
     }
 
     /// The user opened merge request `key` of instance `url`, last updated at `time`:
@@ -912,6 +956,11 @@ impl SeenFile {
     /// [`SeenState::forget_projects`] on the file.
     pub fn forget_projects(&self, url: &str, projects: &[u64]) -> Changed<bool> {
         self.change(|state| state.forget_projects(url, projects))
+    }
+
+    /// [`SeenState::record_worktree`] on the file.
+    pub fn record_worktree(&self, url: &str, record: WorktreeRecord) -> Changed<bool> {
+        self.change(|state| state.record_worktree(url, record))
     }
 
     /// [`SeenState::mark_read`] on the file.

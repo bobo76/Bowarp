@@ -87,9 +87,9 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Take the working tree at `top` for one checkout; `None` while another has it: both would
-    /// succeed, and the first run's agent work on the second's branch.
-    fn claim_working_tree(&mut self, top: &Path) -> Option<Arc<()>> {
+    /// Take the working tree at `top` (made or not) for one run; `None` while another has it: both
+    /// would succeed, and the first run's agent work on the second's branch.
+    pub(super) fn claim_working_tree(&mut self, top: &Path) -> Option<Arc<()>> {
         let checkouts = &mut self.merge_requests.checkouts;
         checkouts.retain(|_, claim| claim.strong_count() > 0);
         if checkouts.contains_key(top) {
