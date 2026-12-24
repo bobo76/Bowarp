@@ -8,6 +8,7 @@ pub mod connection;
 pub mod ignored_users;
 mod last_review;
 pub mod merge_requests;
+pub mod merge_status;
 pub mod page;
 pub mod pipelines;
 pub mod project_folder;

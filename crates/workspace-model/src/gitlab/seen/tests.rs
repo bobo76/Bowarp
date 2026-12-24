@@ -1,6 +1,8 @@
 use super::*;
 use crate::gitlab::approvals::ApprovalNote;
 use crate::gitlab::merge_requests::Failure;
+use crate::gitlab::merge_status::MergeStatus;
+use crate::gitlab::pipelines::Pipeline;
 use crate::gitlab::projects::Project;
 use std::sync::Arc;
 
@@ -46,6 +48,7 @@ fn request(project_id: u64, iid: u64, author_id: u64, draft: bool) -> MergeReque
         approval: None,
         resolved_threads: None,
         reviewer_words: None,
+        merge: None,
     }
 }
 
@@ -69,16 +72,24 @@ fn activity(notes: &[(u64, i64)]) -> Activity {
     }
 }
 
+/// The merge checks of a merge request without a pipeline, on GitLab before 15.6.
+fn no_pipeline() -> MergeChecks {
+    MergeChecks {
+        pipeline: None,
+        status: MergeStatus::new(None, false, None),
+    }
+}
+
 /// A poll for Ada of project `APP` listing `requests`, with the activities read; hers have no
 /// pipeline (the others' is never read).
 fn polled(requests: Vec<MergeRequest>, reviews: Vec<(Key, Activity)>) -> Polled {
-    let pipelines = requests
+    let checks = requests
         .iter()
         .filter(|request| request.author_id == ADA)
-        .map(|request| ((request.project_id, request.iid), Ok(None)))
+        .map(|request| ((request.project_id, request.iid), Ok(no_pipeline())))
         .collect();
     Polled {
-        pipelines,
+        checks,
         user_id: ADA,
         projects: vec![(project(APP), Ok(requests))],
         reviews: reviews
@@ -238,7 +249,7 @@ fn closed_merge_requests_go_and_failed_or_unpolled_lists_stay_until_unsubscribed
             (project(LIB), Ok(vec![request(LIB, 5, BOB, false)])),
         ],
         reviews: Vec::new(),
-        pipelines: Vec::new(),
+        checks: Vec::new(),
     };
     assert!(
         check(&mut state, &lib).is_empty(),
@@ -1362,7 +1373,8 @@ fn a_file_without_the_review_or_with_an_unknown_one_records_it_silently() {
     let entries = [
         r#"{"alerted":200,"read":200}"#,
         r#"{"alerted":200,"read":200,"approvers":"x","open_threads":{},"rechecked":[1],
-            "dealt_with":{},"unseen_news":"y","failed_pipeline":-1,"reviewer":"z"}"#,
+            "dealt_with":{},"unseen_news":"y","failed_pipeline":-1,"ready_to_merge":7,
+            "reviewer":"z"}"#,
     ];
     for entry in entries {
         let text =
@@ -1406,9 +1418,18 @@ fn the_review_is_kept_in_the_file() {
 /// being `id`, failed or not.
 fn pipeline_poll(activity: Option<Activity>, id: u64, failed: bool) -> Polled {
     let down = || Failure::Failed("down".to_owned());
+    let stage = if failed {
+        PipelineStage::Failed
+    } else {
+        PipelineStage::Running
+    };
+    let checks = MergeChecks {
+        pipeline: Some(Pipeline { id, stage }),
+        ..no_pipeline()
+    };
     Polled {
         reviews: vec![((APP, 1), activity.ok_or_else(down))],
-        pipelines: vec![((APP, 1), Ok(Some(Pipeline { id, failed })))],
+        checks: vec![((APP, 1), Ok(checks))],
         ..polled(vec![request(APP, 1, ADA, false)], Vec::new())
     }
 }
@@ -1464,7 +1485,7 @@ fn a_pipeline_not_read_leaves_the_last_one_as_it_was() {
     check(&mut state, &failed);
     let before = state.clone();
     let mut unread = failed.clone();
-    unread.pipelines[0].1 = Err(Failure::Failed("down".to_owned()));
+    unread.checks[0].1 = Err(Failure::Failed("down".to_owned()));
     assert!(check(&mut state, &unread).is_empty());
     assert_eq!(state, before);
     // Not read at the project's first check: the next one still only records.
@@ -1525,6 +1546,130 @@ fn the_failed_pipeline_is_kept_in_the_file_and_one_without_it_records_silently()
         assert!(check(&mut state, &poll(32)).is_empty());
         assert_eq!(check(&mut state, &poll(33)), [AlertKind::PipelineFailed]);
     }
+}
+
+/// A poll of Ada's merge request !1, GitLab answering `status` (none: that read failed).
+fn merge_poll(status: Option<&str>) -> Polled {
+    let checks = status.map(|status| MergeChecks {
+        pipeline: None,
+        status: MergeStatus::new(Some(status), false, None),
+    });
+    let checks = checks.ok_or_else(|| Failure::Failed("down".to_owned()));
+    Polled {
+        checks: vec![((APP, 1), checks)],
+        ..poll_one(ADA, Activity::default())
+    }
+}
+
+/// What each of `statuses`, polled in turn, alerts.
+fn merge_alerts(state: &mut SeenState, statuses: &[Option<&str>]) -> Vec<usize> {
+    let alerted = |status: &Option<&str>| {
+        let news = check(state, &merge_poll(*status));
+        assert!(news.iter().all(|kind| *kind == AlertKind::ReadyToMerge));
+        news.len()
+    };
+    statuses.iter().map(alerted).collect()
+}
+
+#[test]
+fn becoming_ready_to_merge_alerts_once_each_time() {
+    let (ready, blocked) = (Some("mergeable"), Some("not_approved"));
+    let (unchecked, unread) = (Some("unchecked"), None);
+    for (statuses, alerts) in [
+        (vec![blocked, ready, ready], vec![0, 1, 0]),
+        (vec![blocked, ready, unchecked, ready], vec![0, 1, 0, 0]),
+        (vec![blocked, ready, unread, ready], vec![0, 1, 0, 0]),
+        (vec![blocked, unchecked, ready], vec![0, 0, 1]),
+        (vec![blocked, ready, blocked, ready], vec![0, 1, 0, 1]),
+        (vec![ready, blocked, ready], vec![0, 0, 1]),
+        (vec![unchecked, unread, ready, ready], vec![0, 0, 0, 0]),
+    ] {
+        // Known with nothing recorded, seen for the first time, then just appeared.
+        let states = [
+            known_one(ADA, Activity::default()),
+            SeenState::default(),
+            known(Vec::new(), Vec::new()),
+        ];
+        for mut state in states {
+            assert_eq!(merge_alerts(&mut state, &statuses), alerts, "{statuses:?}");
+        }
+    }
+}
+
+#[test]
+fn a_push_whose_pipeline_passes_alerts_again_even_if_gitlab_was_still_computing() {
+    let mut state = known_one(ADA, Activity::default());
+    merge_alerts(&mut state, &[Some("not_approved"), Some("mergeable")]);
+    let unchecked = |conflicts, stage| {
+        let status = MergeStatus::new(Some("unchecked"), conflicts, stage);
+        let pipeline = None;
+        Polled {
+            checks: vec![((APP, 1), Ok(MergeChecks { pipeline, status }))],
+            ..merge_poll(None)
+        }
+    };
+    let passed = Some(PipelineStage::Passed);
+    for (poll, alerts) in [
+        (unchecked(false, Some(PipelineStage::Running)), 1),
+        (unchecked(true, None), 1),
+        (unchecked(false, passed), 0),
+    ] {
+        assert!(check(&mut state, &poll).is_empty());
+        assert_eq!(merge_alerts(&mut state, &[Some("mergeable")]), [alerts]);
+    }
+}
+
+#[test]
+fn ready_to_merge_sets_the_dot_until_read() {
+    let mut state = known_one(ADA, Activity::default());
+    merge_alerts(&mut state, &[Some("mergeable")]);
+    assert!(!dot(&state, ADA, &Activity::default()), "only recorded");
+    merge_alerts(&mut state, &[Some("conflict")]);
+    assert!(!dot(&state, ADA, &Activity::default()));
+    merge_alerts(&mut state, &[Some("mergeable"), Some("mergeable")]);
+    assert!(dot(&state, ADA, &Activity::default()));
+    assert!(state.mark_read(URL, (APP, 1), 200));
+    assert!(!dot(&state, ADA, &Activity::default()));
+    merge_alerts(&mut state, &[Some("mergeable")]);
+    assert!(!dot(&state, ADA, &Activity::default()));
+}
+
+#[test]
+fn a_draft_ready_otherwise_alerts_once_out_of_draft() {
+    let mut state = known(vec![request(APP, 1, ADA, true)], Vec::new());
+    let draft = Polled {
+        projects: vec![(project(APP), Ok(vec![request(APP, 1, ADA, true)]))],
+        ..merge_poll(Some("mergeable"))
+    };
+    assert!(check(&mut state, &draft).is_empty());
+    assert_eq!(merge_alerts(&mut state, &[Some("mergeable")]), [1]);
+}
+
+#[test]
+fn ready_to_merge_comes_last_and_beats_a_reminder() {
+    let mut state = known_one(ADA, Activity::default());
+    merge_alerts(&mut state, &[Some("not_approved")]);
+    let poll = Polled {
+        checks: merge_poll(Some("mergeable")).checks,
+        ..poll_one(ADA, approved(activity(&[(CAROL, 300)]), &[BOB]))
+    };
+    let due = reminding(200 + DAY, &[(APP, 1)]);
+    let alerts = state.check(URL, &poll, &due);
+    let texts: Vec<String> = alerts.iter().map(Alert::text).collect();
+    assert_eq!(
+        texts,
+        ["group/p10 !1 · User 3 commented · Approved by User 2 · Ready to merge"]
+    );
+}
+
+#[test]
+fn whether_it_was_ready_is_kept_in_the_file() {
+    let mut state = known_one(ADA, Activity::default());
+    merge_alerts(&mut state, &[Some("not_approved")]);
+    let text = serde_json::to_string(&state).unwrap();
+    assert!(text.contains(r#""ready_to_merge":false"#), "{text}");
+    let mut state: SeenState = serde_json::from_str(&text).unwrap();
+    assert_eq!(merge_alerts(&mut state, &[Some("mergeable")]), [1]);
 }
 
 /// Merge request !`iid` by Bob, reviewed by `reviewers`.

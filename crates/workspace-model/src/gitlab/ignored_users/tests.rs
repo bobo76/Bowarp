@@ -69,6 +69,7 @@ fn request(author_id: u64) -> MergeRequest {
         approval: None,
         resolved_threads: None,
         reviewer_words: None,
+        merge: None,
     }
 }
 
@@ -83,7 +84,7 @@ fn polled(author_id: u64, activity: Activity) -> Polled {
         user_id: ADA,
         projects: vec![(project, Ok(vec![request(author_id)]))],
         reviews: vec![(KEY, Ok(activity))],
-        pipelines: Vec::new(),
+        checks: Vec::new(),
     }
 }
 
@@ -315,6 +316,6 @@ fn usernames_are_read_from_gitlabs_answers() {
     assert_eq!(read.threads[0].notes[0].username, "sonarqube");
     assert_eq!(read.approval_notes[0].username, "sonarqube");
     let body = r#"{"approved_by":[{"user":{"id":4,"name":"Sonar","username":"sonarqube"}}]}"#;
-    let approvers = approvals::approvals_answer(answer(body), URL).unwrap();
-    assert_eq!(approvers[0].username, "sonarqube");
+    let read = approvals::approvals_answer(answer(body), URL).unwrap();
+    assert_eq!(read.approvers[0].username, "sonarqube");
 }

@@ -767,15 +767,15 @@ age since the last update ("updated 3 d"; hover it for the created and updated d
 you" isn't repeated there when the review state says it and nobody else approved.
 States in Mine: "N threads to address" (open threads where you didn't write last),
 "Waiting for review" (nobody else commented or approved yet), "Waiting on reviewers" (you answered
-in every open thread), "No open threads". In To review: "Waiting for review" (nobody but the author
-commented or approved yet, or you are one of its reviewers on GitLab and didn't, whoever else did),
-"To re-check" (since your last comment, the author pushed or answered in a thread you wrote in, or
-all the threads you wrote in were resolved, by anyone, or answered by the
-author; when you approved since that comment, only a push counts), "Waiting on author" (you
-commented, nothing since), "Reviewed by others" (others commented or approved, you didn't and
-aren't one of its reviewers), "Approved by you" (your approval stands and nothing calls you back).
-Withdrawing your approval counts as never having given it; one that a push removed leaves
-"To re-check".
+in every open thread), "No open threads". They are followed by what blocks the merge, or "Ready to
+merge" (see below). In To review: "Waiting for review" (nobody but the author commented or approved
+yet, or you are one of its reviewers on GitLab and didn't, whoever else did), "To re-check" (since
+your last comment, the author pushed or answered in a thread you wrote in, or all the threads you
+wrote in were resolved, by anyone, or answered by the author; when you approved since that comment,
+only a push counts), "Waiting on author" (you commented, nothing since), "Reviewed by others"
+(others commented or approved, you didn't and aren't one of its reviewers), "Approved by you" (your
+approval stands and nothing calls you back). Withdrawing your approval counts as never having given
+it; one that a push removed leaves "To re-check".
 "To re-check" and "Waiting on author" are followed by how many of the threads you wrote in are
 resolved ("To re-check · 3 of 5 resolved"), when you wrote in one that can be resolved; so is
 "Approved by you" while one of them is open.
@@ -784,11 +784,20 @@ alert, dot or reminder. A thread one of them started is left out too, unless som
 and the merge request's author wrote in it: it then counts as that person's. Their approval still
 shows and alerts, but isn't a review; their pushes, the threads they resolve and their own merge
 requests count as anyone's.
+In Mine the state is followed by one thing that blocks the merge, what to fix first ("Waiting for
+review · Conflicts"): "Conflicts", "Rebase needed", "Pipeline failed", "Pipeline running", "Pipeline
+must pass" (none passed), "Changes requested", "2 approvals missing", "Threads to resolve" (unless
+the state says that threads are open), "Blocked by another merge request" or "Merge blocked"
+(another reason); else by "Ready to merge", never on a Draft nor while the pipeline runs or after it
+failed. Hover it for every known reason. It is in color when you can act on it, muted when it waits
+on others. While GitLab works it out again (after each merge into the target branch), the last one
+stays, but one about the pipeline goes once the pipeline has moved on.
 "State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
-first, then the longest waiting (least recently updated). With **List merge requests I review
-first** on, To review puts the projects with a merge request you are a reviewer of before the
+first (in Mine the threads to address, then what blocks the merge that you can act on and those
+ready to merge), then the longest waiting (least recently updated). With **List merge requests I
+review first** on, To review puts the projects with a merge request you are a reviewer of before the
 others, and those merge requests first in their project. A click on the row or on the **Open in
 browser** button before its title, or Enter, opens it in the browser and marks it read for the
 alerts; right-click offers Open in browser (the same), Copy link, **Run <prompt>** when an agent
@@ -839,10 +848,9 @@ or token is set, or no project is subscribed. Refresh restarts the interval, and
 its state) and approvals are read again only once it was updated since the last check, or once you
 became or stopped being one of its reviewers, or **Ignore comments from** changed; those where a
 thread you wrote in is open are read at every check, and so are your own merge requests, with their
-pipeline. The stored token is read once per run: at the app's start while the switch is on and a
-project is subscribed (on Linux a locked keyring asks to unlock then), else the first time the page
-or the Merge Requests settings page
-shows.
+pipeline and whether they can be merged. The stored token is read once per run: at the app's start
+while the switch is on and a project is subscribed (on Linux a locked keyring asks to unlock then),
+else the first time the page or the Merge Requests settings page shows.
 
 Checks alert you with a toast (title: the merge request's title; text: its project and !iid and what
 happened): someone else opened a merge request, not a Draft ("Opened by Name"), or moved one out of
@@ -850,8 +858,9 @@ Draft ("Ready for review, out of Draft"); someone commented or replied on one of
 included ("Name commented", or "N new comments" since you last opened it; not the users of **Ignore
 comments from**), approved one ("Approved by Name", or "Approved by 2") or resolved its last open
 thread ("No open threads"); the pipeline of one of yours failed ("Pipeline failed", once per
-pipeline, also one your own push started); or the author of someone else's pushed, or answered in a
-thread you wrote in, after your last comment, or
+pipeline, also one your own push started); one of yours became ready to merge ("Ready to merge",
+each time it does, whoever made it so, you included; not one already ready when first seen); or the
+author of someone else's pushed, or answered in a thread you wrote in, after your last comment, or
 pushed after your approval ("To re-check", once until you comment or approve again); or all the
 threads you wrote in on someone else's are resolved, by anyone, or answered by the author ("All your
 threads are dealt with", or "Your thread is dealt with", also once until you comment or approve
@@ -859,17 +868,17 @@ again, and not when you resolved the last one yourself). When one check finds bo
 is said, and a later push stays silent. Your own actions never alert otherwise, nor do comments and
 approvals on others' merge requests, or an approval withdrawn.
 One toast per merge request (a newer alert replaces it), saying all that happened since the last
-check ("Approved by Name · No open
-threads", "Name commented · Pipeline failed"; a comment's leaves out "No open threads"); more than
-three in one check make one "N merge requests have news" toast. Clicking a toast shows the page with
-that merge request selected (the page alone once it left the list); it doesn't count as opening it.
-No toast appears while the page shows (those alerts are not shown later) or with In-app
-notifications off, and none asks the system for attention. What was alerted and read, who approved
-and the last failed pipeline are kept in `merge_requests.json` in the config folder, re-read before
+check ("Approved by Name · No open threads", "Name commented · Pipeline failed", "Approved by Name ·
+Ready to merge"; a comment's leaves out "No open threads"); more than three in one check make one "N
+merge requests have news" toast. Clicking a toast shows the page with that merge request selected
+(the page alone once it left the list); it doesn't count as opening it. No toast appears while the
+page shows (those alerts are not shown later) or with In-app notifications off, and none asks the
+system for attention. What was alerted and read, who approved, the last failed pipeline and whether
+yours were ready to merge are kept in `merge_requests.json` in the config folder, re-read before
 each check, so another instance mostly doesn't repeat an alert; a project seen for the first time
 (first start, newly subscribed, another GitLab URL) is recorded without alerts, and what changed
-while the app was closed or offline alerts at the next check. Writing a comment or
-approving marks everything before it read.
+while the app was closed or offline alerts at the next check. Writing a comment or approving marks
+everything before it read.
 
 With **Only notify me of merge requests I review** on (Settings → Merge Requests, Reviewers),
 others' merge requests alert and remind only when you are one of their reviewers on GitLab, so one
@@ -914,8 +923,8 @@ requests have something new or a reminder due you haven't seen, as a green check
 button's tooltip says it in words): someone else's merge request you haven't opened since it
 appeared, one with a comment or reply by someone else since you last opened it, yours and others'
 alike, one that went "To re-check" or where all the threads you wrote in were dealt with since then,
-one of yours whose pipeline failed since then, or one with an alarm clock. It counts each merge
-request once, whatever the number of comments, and isn't hidden by
+one of yours whose pipeline failed or that became ready to merge since then, or one with an alarm
+clock. It counts each merge request once, whatever the number of comments, and isn't hidden by
 In-app notifications nor added to the window title. Opening a merge request (click, Enter or Open in
 browser), Mark as read, writing a comment on it or approving it takes it out of the count, as does
 snoozing or stopping a reminder-only one; just showing the page doesn't. Nothing new counts at a

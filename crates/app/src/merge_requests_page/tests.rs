@@ -265,6 +265,7 @@ fn row(project_id: u64, iid: u64) -> MergeRequest {
         approval: None,
         resolved_threads: None,
         reviewer_words: None,
+        merge: None,
     }
 }
 
@@ -1086,6 +1087,56 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
     assert!(!h.drawn("merge-request-approval-2"), "the state says it");
     assert!(h.drawn("merge-request-approval-3"), "Carol approved too");
     assert!(h.drawn("merge-request-age-0"), "the age still follows");
+}
+
+/// Merge request `iid` answers GitLab's `status` on its merge.
+fn reply_merge_status(server: &Server, iid: u64, status: &str) {
+    use workspace_model::gitlab::pipelines::checks_path;
+
+    let body = format!(r#"{{"detailed_merge_status":"{status}"}}"#);
+    server.reply(&checks_path((3, iid)), ok(body));
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn what_blocks_the_merge_follows_the_state_in_mine_and_only_the_title_is_cut(
+    cx: &mut TestAppContext,
+) {
+    let server = Server::default();
+    // By rank then age: 2 ready and 3 blocked by conflicts are the user's turn, 1 waits on others,
+    // 4 says nothing; 5 is someone else's, its status never asked.
+    reply_merge_status(&server, 1, "merge_request_blocked");
+    reply_merge_status(&server, 2, "mergeable");
+    reply_merge_status(&server, 3, "conflict");
+    reply_merge_status(&server, 5, "mergeable");
+    let requests =
+        [(1, 1), (2, 1), (3, 1), (4, 1), (5, 2)].map(|(iid, author)| merge_request(iid, author));
+    lists(&server, &requests);
+    let mut h = open(cx, server);
+    let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
+    let order: Vec<u64> = view.sections.mine.iter().map(|r| r.iid).collect();
+    assert_eq!(order, [2, 3, 1, 4]);
+    for row in [
+        "merge-request-merge-0",
+        "merge-request-merge-1",
+        "merge-request-merge-2",
+    ] {
+        assert!(h.drawn(row), "{row}");
+    }
+    assert!(!h.drawn("merge-request-merge-3"), "nothing to say");
+    assert!(!h.drawn("merge-request-merge-4"), "To review");
+    h.cx.simulate_resize(size(px(1200.), px(600.)));
+    let state = h.bounds("merge-request-state-2");
+    let merge = h.bounds("merge-request-merge-2");
+    assert_eq!(state.right(), merge.left(), "right after the label");
+    let title = h.bounds("merge-request-title-2").size.width;
+    h.cx.simulate_resize(size(px(420.), px(600.)));
+    assert!(h.bounds("merge-request-title-2").size.width < title);
+    assert_eq!(
+        h.bounds("merge-request-merge-2").size,
+        merge.size,
+        "never cut"
+    );
 }
 
 /// Reply for merge request `iid` with one thread the user (Ada) wrote in at noon on December 5,

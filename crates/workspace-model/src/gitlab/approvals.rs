@@ -1,7 +1,8 @@
 //! Who approved a merge request, as its row on the Merge Requests page says it: read from
 //! `GET /projects/:id/merge_requests/:iid/approvals` (`approved_by`, one answer, not paged)
 //! with its discussions and versions (`review_state`), so only when its `updated_at` changed:
-//! an approval adds a system note, and a note touches the merge request.
+//! an approval adds a system note, and a note touches the merge request. With them comes how many
+//! approvals are still missing, for what blocks the merge (`merge_status`).
 
 use serde::Deserialize;
 
@@ -20,6 +21,14 @@ pub(super) const YOU: &str = "you";
 /// GitLab's system notes when someone approves a merge request, or withdraws their approval.
 const APPROVED: &str = "approved this merge request";
 const UNAPPROVED: &str = "unapproved this merge request";
+
+/// What a merge request's approvals answer says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Approvals {
+    pub approvers: Vec<Approver>,
+    /// How many are still missing; none when GitLab doesn't say (Community Edition).
+    pub left: Option<u64>,
+}
 
 /// Someone who approved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -70,6 +79,8 @@ pub struct Approval {
 struct ApprovalsJson {
     #[serde(default)]
     approved_by: Vec<ApprovedByJson>,
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    approvals_left: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -110,21 +121,24 @@ pub fn approvals_path((project_id, iid): Key) -> String {
     format!("/api/v4/projects/{project_id}/merge_requests/{iid}/approvals")
 }
 
-/// Who approved a merge request, or why it couldn't be read. A 403 or 404 reads as nobody (an
+/// A merge request's approvals, or why they couldn't be read. A 403 or 404 reads as nobody (an
 /// instance or project without approvals), so its review state is still read.
-pub fn approvals_answer(outcome: HttpOutcome, url: &str) -> Result<Vec<Approver>, Failure> {
+pub fn approvals_answer(outcome: HttpOutcome, url: &str) -> Result<Approvals, Failure> {
     if let HttpOutcome::Answer {
         status: FORBIDDEN | NOT_FOUND,
         ..
     } = outcome
     {
-        return Ok(Vec::new());
+        return Ok(Approvals::default());
     }
     let (body, _) = merge_requests::ok_answer(outcome, url)?;
     let json: ApprovalsJson =
         serde_json::from_str(&body).map_err(|_| merge_requests::not_gitlab(url))?;
     let approvers = json.approved_by.into_iter();
-    Ok(approvers.map(ApprovedByJson::into_approver).collect())
+    Ok(Approvals {
+        approvers: approvers.map(ApprovedByJson::into_approver).collect(),
+        left: json.approvals_left,
+    })
 }
 
 /// What a row says of `approvers` for `user_id`: "Approved by you", "Approved by 2" or

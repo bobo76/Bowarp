@@ -240,6 +240,8 @@ pub struct Activity {
     pub marked_ready: Option<i64>,
     /// Who approved it, as it stands.
     pub approvers: Vec<Approver>,
+    /// How many approvals are still missing; none when GitLab doesn't say.
+    pub approvals_left: Option<u64>,
     /// The system notes about approvals given and withdrawn.
     pub approval_notes: Vec<ApprovalNote>,
     /// What was left out of it.
@@ -267,6 +269,7 @@ impl Activity {
             pushes,
             marked_ready,
             approvers: Vec::new(),
+            approvals_left: None,
             approval_notes,
             ignored: Ignored::default(),
         }
@@ -565,6 +568,9 @@ struct Entry {
     /// Its approval words as last read (none until read, when nobody approved, or when its state
     /// says it: [`approvals::shown_in`]).
     approval: Option<Arc<Approval>>,
+    /// How many approvals were missing when last read (none until read, or when GitLab doesn't
+    /// say).
+    approvals_left: Option<u64>,
     /// How many of the user's threads were resolved when last read (none until read, or when
     /// they wrote in none).
     resolved_threads: Option<ResolvedThreads>,
@@ -637,6 +643,11 @@ impl ReviewStates {
         self.entries.get(&key)?.approval.clone()
     }
 
+    /// How many approvals merge request `key` misses, as last read; a failed read keeps it.
+    pub(super) fn approvals_left(&self, key: Key) -> Option<u64> {
+        self.entries.get(&key)?.approvals_left
+    }
+
     /// How many of the user's threads on merge request `key` are resolved, as last read, when
     /// its row says it; a failed read keeps it.
     pub fn resolved_threads(&self, key: Key) -> Option<ResolvedThreads> {
@@ -682,6 +693,7 @@ impl ReviewStates {
             notes: Some(NoteTimes::of(activity, user_id)),
             reminder: reminders::reminder(request, activity, user_id).map(Arc::new),
             approval: approval.map(Arc::new),
+            approvals_left: activity.approvals_left,
             resolved_threads: ResolvedThreads::of(activity, user_id),
         };
         self.entries

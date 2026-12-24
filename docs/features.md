@@ -158,16 +158,19 @@ directly to model APIs.
 - List the open merge requests of the subscribed projects in two groups: the user's own, and the
   others' to review, each grouped by project (optionally, one switch off by default, the ones the
   user is a reviewer of first), with its state (waiting for review, N threads to address, to
-  re-check, approved by the user), on the others' how many of the resolvable threads the user wrote
-  in are resolved, and who approved it, optionally (one switch, off by default) who its assigned
-  reviewers are, a dot on the ones with something new since the user last opened them (cleared by
-  opening, or by "Mark as read"), and a link to open it in the browser.
+  re-check, approved by the user), on the user's own what blocks the merge, what to fix first
+  (conflicts, rebase, pipeline, approvals, threads...), or that it is ready to merge, on the others'
+  how many of the resolvable threads the user wrote in are resolved, and who approved it, optionally
+  (one switch, off by default) who its assigned reviewers are, a dot on the ones with something new
+  since the user last opened them (cleared by opening, or by "Mark as read"), and a link to open it
+  in the browser.
 - Alert the user when someone else opens a merge request in a subscribed project, or moves one out
   of Draft, when someone comments on, approves or resolves the last open thread of one of the user's
-  merge requests, when the pipeline of one of those fails, and when someone else's needs a re-check
-  (its author pushed or replied after the user's last comment, or pushed after their approval), once
-  more when all the threads the user wrote in are resolved, by anyone, or answered by its author.
-  With only the assigned reviewers notified, also when the user is made a reviewer of a known one.
+  merge requests, when the pipeline of one of those fails, each time one of those becomes ready to
+  merge, and when someone else's needs a re-check (its author pushed or replied after the user's
+  last comment, or pushed after their approval), once more when all the threads the user wrote in
+  are resolved, by anyone, or answered by its author. With only the assigned reviewers notified,
+  also when the user is made a reviewer of a known one.
 - Let the user list usernames (bots such as SonarQube or CI) whose comments count in no state,
   alert, dot or reminder. A thread one of them started counts only once someone besides them and the
   merge request's author wrote in it. Their approval shows and alerts but isn't a review; all else

@@ -16,14 +16,9 @@ B (merging), C (reacting to alerts).
 
 #### B. Merging
 
-- **Show when your merge request is ready to merge, or what blocks it**: pipeline failed or
-  running, conflicts, rebase needed, approvals missing. Alert once when it becomes ready. The
-  request for each of the user's own merge requests is already made at every check
-  (`gitlab/pipelines.rs`), which keeps only the pipeline's id and whether it failed: read the merge
-  status there too. Check first which fields the oldest GitLab to support sends.
 - **Add agent prompts for a failed pipeline, conflicts and ready to merge**, next to the four of
   Settings → Merge Requests → Agent prompts (`PromptSlot` in `gitlab/agent_prompt.rs`), empty by
-  default. Needs the item above; decide which prompt runs when several apply (e.g. threads to
+  default. Decide which prompt runs when several apply (e.g. threads to
   address and a failed pipeline).
 
 #### C. Reacting to alerts
