@@ -871,16 +871,19 @@ threads you wrote in on someone else's are resolved, by anyone, or answered by t
 threads are dealt with", or "Your thread is dealt with", also once until you comment or approve
 again, and not when you resolved the last one yourself). When one check finds both, only the second
 is said, and a later push stays silent. Your own actions never alert otherwise, nor do comments and
-approvals on others' merge requests, or an approval withdrawn.
-One toast per merge request (a newer alert replaces it), saying all that happened since the last
-check ("Approved by Name · No open threads", "Name commented · Pipeline failed", "Approved by Name ·
-Ready to merge"; a comment's leaves out "No open threads"); more than three in one check make one "N
-merge requests have news" toast. Clicking a toast shows the page with that merge request selected
-(the page alone once it left the list); it doesn't count as opening it. No toast appears while the
-page shows in the active window (those alerts are not shown later) or with In-app notifications off,
-and none asks the system for attention. A toast that comes while the window is inactive stays until
-10 seconds after you are back in it, counted again if you leave before. What was alerted and read,
-who approved, the last failed pipeline and whether yours were ready to merge are kept in
+approvals on others' merge requests, or an approval withdrawn. One toast per merge request (a newer
+alert replaces it), saying all that happened since the last check ("Approved by Name · No open
+threads", "Name commented · Pipeline failed", "Approved by Name · Ready to merge"; a comment's
+leaves out "No open threads"); more than three in one check make one "N merge requests have news"
+toast. Clicking a toast shows the page with that merge request selected (the page alone once it left
+the list); it doesn't count as opening it. No toast appears while the page shows in the active
+window (those alerts are not shown later) or with In-app notifications off, and none asks the system
+for attention. A toast that comes while the window is inactive stays until 10 seconds after you are
+back in it, counted again if you leave before. With **Merge request notifications** on (Settings →
+Notifications, off by default), alerts and reminders that come while the window is inactive also go
+to the system's notifications, with the same words and click (which brings the window forward),
+silent on Windows; they never flash the taskbar and are withdrawn with their toast. What was alerted
+and read, who approved, the last failed pipeline and whether yours were ready to merge are kept in
 `merge_requests.json` in the config folder, re-read before each check, so another instance mostly
 doesn't repeat an alert; a project seen for the first time (first start, newly subscribed, another
 GitLab URL) is recorded without alerts, and what changed while the app was closed or offline alerts
@@ -1126,15 +1129,23 @@ explorer** (`git_status`, also on).
 
 ### Notifications
 
-Settings → Notifications has one switch, **In-app notifications** (`in_app_notifications`, on
-by default; missing or non-boolean means on). Off (applies live): no toast appears when a
-background tab's agent needs attention, is ready for review or exits cleanly; the sidebar
-status, status dots, attention badges and the "(N)" in the window title are unchanged, no
-attention request goes to the system, no merge request alert or reminder toasts (see
-[Merge Requests page](#merge-requests-page)), and a toast already on screen stays until it hides.
-An agent that exits with a nonzero or unknown exit code still shows its toast.
-Toasts that answer something you did (save or delete errors, history cleared, failed starts)
-and the persistent fallback-shell warning always show.
+Settings → Notifications has two switches. The first is **In-app notifications**
+(`in_app_notifications`, on by default; missing or non-boolean means on). Off (applies live): no
+toast appears when a background tab's agent needs attention, is ready for review or exits cleanly;
+the sidebar status, status dots, attention badges and the "(N)" in the window title are unchanged,
+no attention request goes to the system, no merge request alert or reminder toasts (see [Merge
+Requests page](#merge-requests-page)), and a toast already on screen stays until it hides. An agent
+that exits with a nonzero or unknown exit code still shows its toast. Toasts that answer something
+you did (save or delete errors, history cleared, failed starts) and the persistent fallback-shell
+warning always show.
+
+**Merge request notifications** (`system_merge_request_notifications`, off by default; missing or
+non-boolean means off) also sends merge request alerts and reminders to the system's notifications
+while the window isn't active (see [Merge Requests page](#merge-requests-page)). They show merge
+request titles, on the lock screen too if your system does, and the system must allow notifications
+from Agent Workspace. It doesn't depend on In-app notifications, so either can be used alone; with
+the Merge Requests page switch off it is disabled, value kept. On Windows, turning it on gives the
+app its own taskbar identity: a pin made before may show a second button.
 
 ### Merge Requests
 

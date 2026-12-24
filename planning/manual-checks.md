@@ -127,6 +127,20 @@ not what was already tested. Remove an entry once checked; a failed check become
   but come back with the taskbar or Alt+Tab: the toast hides about 10 seconds later. The same with
   the window minimized while the merge request is opened.
 
+- Merge request system notifications (Windows installed and portable, GNOME and KDE on Linux,
+  against a real GitLab with a second account; gpui tests used the test platform, no real one was
+  sent): with Settings → Notifications → Merge request notifications just turned on and another app
+  in front, the other account opens a merge request: one silent system notification with its title
+  and text, beside the toast, and the taskbar button doesn't flash. Clicking it brings the window
+  forward with the row selected and doesn't leave the taskbar button flashing; the toast closes. A
+  second one, coming back by Alt+Tab: both go about 10 seconds later (on Linux the system one
+  stays). A comment on the same merge request replaces the older one on Windows. A name with `<b>`
+  or `&` shows as it is on GNOME and on KDE (not `&amp;`). On Windows, turning the switch on live
+  and starting with it on, from an existing taskbar pin: note whether the window gets a second
+  taskbar button; if live turning on misbehaves, take the identity at the next start only. With the
+  switch never turned on, the pin and taskbar button are as before and no `AppUserModelId` key is
+  written. Turned on with the Merge Requests page switch off, the row is disabled.
+
 - Merge request review toasts (Windows and Linux against a real GitLab with a second account;
   tests used canned answers, nothing drove GitLab): with the page closed, the other account
   approves one of yours: within one check a toast reads "group/project !N · Approved by Name";

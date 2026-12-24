@@ -160,7 +160,7 @@ pub fn tab_card_fields(cx: &App) -> TabCardFields {
         .with_git_status(settings.git_status.is_on())
 }
 
-/// What the "In-app notifications" switch allows. On while settings aren't loaded (unit tests).
+/// What the notification switches allow; their defaults while settings aren't loaded (unit tests).
 pub fn notifications(cx: &App) -> NotificationFeatures {
     cx.try_global::<AppSettings>()
         .map_or_else(NotificationFeatures::default, |settings| {

@@ -1,9 +1,10 @@
-//! What the "In-app notifications" switch allows. On, every toast shows as always. Off, the
+//! What the notification switches allow. "In-app notifications" on, every toast shows. Off, the
 //! toasts about agents (Needs attention, Ready for review, clean exit) are not created; status
 //! dots, attention badges and the sidebar status are separate and stay. Feedback for what the
 //! user just did, an agent that exited with a failure and warnings that must not be missed
-//! are safeguards, not notifications, and show either way. Sound is a separate switch and not
-//! decided here.
+//! are safeguards, not notifications, and show either way. "Merge request notifications" sends
+//! merge request alerts to the system too, independently of the first. Sound is a separate switch
+//! and not decided here.
 
 use crate::Settings;
 
@@ -26,6 +27,8 @@ pub enum ToastKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotificationFeatures {
     in_app: bool,
+    /// Never on with the Merge Requests page off, like its other settings.
+    system_merge_requests: bool,
 }
 
 impl Default for NotificationFeatures {
@@ -38,7 +41,15 @@ impl NotificationFeatures {
     pub fn from_settings(settings: &Settings) -> Self {
         Self {
             in_app: settings.in_app_notifications.is_on(),
+            system_merge_requests: settings.system_merge_request_notifications.is_on()
+                && settings.merge_requests_page.is_on(),
         }
+    }
+
+    /// Whether merge request alerts and reminders also go to the system's notifications (while
+    /// the window is inactive).
+    pub fn sends_merge_requests_to_system(self) -> bool {
+        self.system_merge_requests
     }
 
     /// Whether a toast of this kind may be created now.
@@ -95,6 +106,42 @@ mod tests {
         assert!(off.shows(ToastKind::UserFeedback));
         assert!(off.shows(ToastKind::PersistentWarning));
         assert!(features(true).shows(ToastKind::AgentStatus));
+    }
+
+    #[test]
+    fn system_merge_requests_need_their_switch_and_the_page_but_not_in_app_toasts() {
+        let sends = |system, page, in_app| {
+            NotificationFeatures::from_settings(&Settings {
+                system_merge_request_notifications: FeatureSwitch::new(system),
+                merge_requests_page: FeatureSwitch::new(page),
+                in_app_notifications: FeatureSwitch::new(in_app),
+                ..Settings::default()
+            })
+            .sends_merge_requests_to_system()
+        };
+        assert!(!NotificationFeatures::default().sends_merge_requests_to_system());
+        assert!(sends(true, true, true));
+        assert!(sends(true, true, false));
+        assert!(!sends(true, false, true));
+        assert!(!sends(false, true, true));
+    }
+
+    #[test]
+    fn the_system_switch_persists_as_a_plain_bool_and_defaults_off() {
+        let read = |text| serde_json::from_str::<Settings>(text).unwrap();
+        for text in [r#"{}"#, r#"{"system_merge_request_notifications": "yes"}"#] {
+            let settings = read(text);
+            assert!(
+                !settings.system_merge_request_notifications.is_on(),
+                "{text}"
+            );
+        }
+        let on = read(r#"{"system_merge_request_notifications": true}"#);
+        let value = serde_json::to_value(&on).unwrap();
+        assert_eq!(
+            value["system_merge_request_notifications"],
+            serde_json::Value::Bool(true)
+        );
     }
 
     #[test]

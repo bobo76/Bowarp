@@ -6,7 +6,7 @@
 //! can't be read for now is tried again at each poll); a change of
 //! those restarts it at once, dropping a poll under way. After each good poll the alerts are
 //! checked against `merge_requests.json` off the UI thread (`workspace_model::gitlab::seen`)
-//! and handed to the workspace's observer ([`alerts`]), which shows them as toasts; the state
+//! and handed to the workspace's observer ([`alerts`]), which shows them; the state
 //! the file was left in gives which listed merge requests have something new (the rows' dots,
 //! [`PollView::new_keys`]) and how many ([`new_count`]), found again after each poll and each
 //! merge request opened or marked read. The same check gives the reminders due (toasted like

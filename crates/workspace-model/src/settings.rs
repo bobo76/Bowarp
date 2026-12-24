@@ -142,6 +142,11 @@ pub struct Settings {
     /// badges stay either way. See [`crate::NotificationFeatures`].
     #[serde(deserialize_with = "lenient")]
     pub in_app_notifications: FeatureSwitch<true>,
+    /// Merge request alerts and reminders also go to the system's notifications while the window
+    /// is inactive, whatever the switch above says. Off by default: it shows titles outside the
+    /// app and gives it a Windows app identity. See [`crate::NotificationFeatures`].
+    #[serde(deserialize_with = "lenient")]
+    pub system_merge_request_notifications: FeatureSwitch<false>,
     /// The file viewer's share of the window width, set by dragging its divider (not on the
     /// settings page).
     #[serde(deserialize_with = "lenient")]

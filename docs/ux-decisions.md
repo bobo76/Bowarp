@@ -633,10 +633,16 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   page shows in the active window (its rows update); alerts held back this way are not shown later,
   and a reminder held back counts as given (its row mark shows it). A toast raised while the window
   is inactive stays until shortly after it is active again: nothing flashes for it, so hiding on
-  time would lose it. No window attention request: a merge request is never blocking like a waiting
-  agent, and polls would flash the taskbar for hours. Each poll re-reads merge_requests.json before
-  alerting, so a second instance mostly finds the alert taken; a duplicate from a race is accepted.
-  [UX agent]
+  time would lose it. No window attention request, system notifications included: a merge request is
+  never blocking like a waiting agent, and polls would flash the taskbar for hours. Each poll
+  re-reads merge_requests.json before alerting, so a second instance mostly finds the alert taken; a
+  duplicate from a race is accepted. [UX agent]
+- **System notifications of merge requests are one switch on the Notifications page**, off by
+  default, for alerts and reminders: that page says where notifications appear, the Merge Requests
+  page which merge requests notify. Independent of "In-app notifications", so either can be used
+  alone. Sent only while the window is inactive, with the toast's words, key, click and summary
+  rule; silent on Windows, never flashing the taskbar. The app takes a Windows app identity only
+  with the switch on, as it can part the window from an existing taskbar pin. [UX agent]
 - **Count**: the number of merge requests with something new or a reminder not yet seen (the dot's
   and the clock's rows, once per merge request), not of alerts, shown as the group-summary chip
   (status mark and number, Ready-for-review color) at the right of the sidebar row while it is open

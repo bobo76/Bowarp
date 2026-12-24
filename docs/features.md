@@ -209,9 +209,10 @@ directly to model APIs.
   merge request's branch is fetched and checked out there first, like the Git page's branch
   picker switch: refused with the reason while the working tree has changes, never stashing or
   discarding, and the tab opens only once the branch is checked out.
-- Show the alerts and reminders as in-app notifications and as a count on the page's sidebar
-  row; checking GitLab runs off the UI thread, every few minutes, and never while the page is
-  switched off or no project is subscribed.
+- Show the alerts and reminders as in-app notifications and, optionally (off by default), as system
+  notifications while the window is inactive, and as a count on the page's sidebar row; checking
+  GitLab runs off the UI thread, every few minutes, and never while the page is switched off or no
+  project is subscribed.
 
 ## Agent Activity and Attention
 

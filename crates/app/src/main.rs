@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::too_many_lines))]
 
 mod about;
+mod app_identity;
 mod assets;
 mod color;
 mod command_palette;
@@ -223,6 +224,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             settings_file::init(cx);
+            app_identity::follow_settings(cx);
             terminal_element::init(cx);
             terminal_view::init(cx);
             workspace_view::init(cx);

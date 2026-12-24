@@ -483,6 +483,15 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   count until someone else comments, their pipeline fails or they become ready to merge. Merge
   requests first seen by a version without the count count as opened. A comment counts once the
   merge request's comments are read (the check after its update).
+- System notifications of merge requests: the app can't know when the system refuses them (turned
+  off for the app, Focus, no daemon), so nothing says so. Linux needs a notification daemon; a newer
+  one doesn't replace the older there, none is withdrawn when you are back (clicking one whose toast
+  is gone only brings the app forward), on Wayland a click may not bring the window forward, and a
+  desktop that shows notification texts as plain text may show `&amp;` for a `&` in a name.
+  Windows shows a generic icon, keeps the registry key
+  `HKCU\Software\Classes\AppUserModelId\Bowarp.AgentWorkspace` after the app is removed, and a
+  taskbar pin made before the switch was turned on may show a second button. macOS needs a bundled
+  app. After the app quits, a click does nothing.
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included unless listed in "Ignore comments from" (a bot's comment moves a merge
   request out of "Waiting for review", unless you are one of its assigned reviewers).
