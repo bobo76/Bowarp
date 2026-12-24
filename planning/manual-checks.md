@@ -89,6 +89,12 @@ not what was already tested. Remove an entry once checked; a failed check become
   item's look while hovered and keyboard-selected, and the Agent prompts group disabled with
   the page switch off (values kept).
 
+- Merge request agent prompts for the merge (a real GitLab; tests drove A and the menu with canned
+  answers): set the prompts of Conflicts or rebase needed, Pipeline failed and Ready to merge; one
+  of your merge requests in conflict with a failed pipeline offers two Run items, in that order,
+  and A runs the first; one GitLab can merge offers only the Ready to merge one. The three rows in
+  Settings → Merge Requests → Agent prompts, their placeholders not cut at the usual width.
+
 - Merge request reminder settings (Windows; Xvfb drove the Reminders group on Linux: the
   switch saving `gitlab_reminders`, a slider click saving `gitlab_remind_after_hours`, and the
   sliders disabled and unchanged by a click with the switch off): with the Merge Requests page

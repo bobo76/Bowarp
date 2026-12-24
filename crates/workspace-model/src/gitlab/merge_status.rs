@@ -77,6 +77,15 @@ impl Blocker {
         )
     }
 
+    /// The job that removes it; none for what the user waits on, or that nothing is offered for.
+    fn job(&self) -> Option<MergeJob> {
+        match self {
+            Self::Conflicts | Self::RebaseNeeded => Some(MergeJob::SolveConflicts),
+            Self::PipelineFailed => Some(MergeJob::FixPipeline),
+            _ => None,
+        }
+    }
+
     /// The row's words, `approvals_left` being how many approvals are missing, when known.
     fn text(&self, approvals_left: Option<u64>) -> String {
         let text = match self {
@@ -118,6 +127,17 @@ fn readable(status: &str) -> Option<String> {
     let named = status.contains(|c: char| c.is_ascii_lowercase());
     let plain = status.chars().all(|c| c.is_ascii_lowercase() || c == '_');
     (named && plain).then(|| status.replace('_', " "))
+}
+
+/// What the user can do next on one of their own merge requests, for its merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MergeJob {
+    /// It conflicts with its target branch or needs a rebase.
+    SolveConflicts,
+    /// Its last pipeline failed.
+    FixPipeline,
+    /// GitLab says it can be merged.
+    Merge,
 }
 
 /// GitLab's `detailed_merge_status`.
@@ -258,6 +278,7 @@ impl MergeStatus {
             text: first.text(approvals_left),
             tooltip: self.blocked_tooltip(first, approvals_left),
             accented: first.waits_on_user(),
+            jobs: self.blockers.iter().filter_map(Blocker::job).collect(),
         })
     }
 
@@ -268,6 +289,7 @@ impl MergeStatus {
                 text: READY.to_owned(),
                 tooltip: "GitLab says it can be merged".to_owned(),
                 accented: true,
+                jobs: BTreeSet::from([MergeJob::Merge]),
             })
     }
 
@@ -316,4 +338,6 @@ pub struct MergeWords {
     /// Whether it waits on the user: it draws accented and sorts right after the threads to
     /// address.
     pub accented: bool,
+    /// Every job known, also those the text leaves out (a failed pipeline under conflicts).
+    pub jobs: BTreeSet<MergeJob>,
 }

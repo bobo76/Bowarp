@@ -11,15 +11,7 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ### Merge Requests
 
-On the Merge Requests page, to shorten the wait between the steps of a review. In order:
-B (merging), C (reacting to alerts).
-
-#### B. Merging
-
-- **Add agent prompts for a failed pipeline, conflicts and ready to merge**, next to the four of
-  Settings → Merge Requests → Agent prompts (`PromptSlot` in `gitlab/agent_prompt.rs`), empty by
-  default. Decide which prompt runs when several apply (e.g. threads to
-  address and a failed pipeline).
+On the Merge Requests page, to shorten the wait between the steps of a review.
 
 #### C. Reacting to alerts
 

@@ -1299,27 +1299,31 @@ fn agent_prompts_round_trip_per_slot_and_fall_back_when_mistyped() {
     let json = set.to_json().unwrap();
     let value: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["gitlab_prompt_agent"], "copilot");
-    assert_eq!(value["gitlab_prompt_review_recheck"], " /run 2 ");
+    let keys = [
+        "mine_threads",
+        "mine_conflicts",
+        "mine_pipeline",
+        "mine_ready",
+        "review_waiting",
+        "review_recheck",
+        "review_others",
+    ];
+    for (index, key) in keys.into_iter().enumerate() {
+        let written = &value[format!("gitlab_prompt_{key}")];
+        assert_eq!(*written, format!(" /run {index} "), "{key}");
+    }
     let read = Settings::from_json(&json).unwrap();
     assert_eq!(read, set);
     assert_eq!(read.prompt_agent(), crate::agents::COPILOT);
-    let prompts: Vec<_> = PromptSlot::ALL
-        .into_iter()
-        .map(|slot| read.agent_prompt(slot))
-        .collect();
-    assert_eq!(
-        prompts,
-        [
-            Some("/run 0"),
-            Some("/run 1"),
-            Some("/run 2"),
-            Some("/run 3")
-        ]
-    );
-    let wrong = r#"{"gitlab_prompt_agent": "vim", "gitlab_prompt_mine_threads": 3}"#;
-    let read = Settings::from_json(wrong).unwrap();
-    assert_eq!(read.prompt_agent(), CLAUDE);
-    assert_eq!(read.agent_prompt(PromptSlot::MineThreads), None);
+    for (index, slot) in PromptSlot::ALL.into_iter().enumerate() {
+        assert_eq!(read.agent_prompt(slot), Some(&*format!("/run {index}")));
+    }
+    for (key, slot) in keys.into_iter().zip(PromptSlot::ALL) {
+        let wrong = format!(r#"{{"gitlab_prompt_agent": "vim", "gitlab_prompt_{key}": 3}}"#);
+        let read = Settings::from_json(&wrong).unwrap();
+        assert_eq!(read.prompt_agent(), CLAUDE);
+        assert_eq!(read.agent_prompt(slot), None, "{key}");
+    }
 }
 
 #[test]

@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::agents::{CLAUDE, COPILOT};
+use crate::gitlab::merge_status::MergeWords;
+use crate::settings::Settings;
 
 fn request() -> MergeRequest {
     MergeRequest {
@@ -25,29 +29,48 @@ fn request() -> MergeRequest {
     }
 }
 
+/// The slots of a merge request in `review`, listed in Mine (`mine`) or To review.
+fn slots(mine: bool, review: ReviewState, jobs: &[MergeJob]) -> Vec<PromptSlot> {
+    PromptSlot::of(mine, &request_with(review, jobs)).collect()
+}
+
+fn request_with(review: ReviewState, jobs: &[MergeJob]) -> MergeRequest {
+    let merge = MergeWords {
+        text: String::new(),
+        tooltip: String::new(),
+        accented: true,
+        jobs: jobs.iter().copied().collect(),
+    };
+    MergeRequest {
+        review,
+        merge: Some(Arc::new(merge)),
+        ..request()
+    }
+}
+
 #[test]
-fn the_four_states_waiting_on_the_user_have_a_slot_by_section() {
-    assert_eq!(
-        PromptSlot::of(true, ReviewState::ThreadsToAddress(2)),
-        Some(PromptSlot::MineThreads)
-    );
-    assert_eq!(
-        PromptSlot::of(false, ReviewState::WaitingForReview),
-        Some(PromptSlot::ReviewWaiting)
-    );
-    assert_eq!(
-        PromptSlot::of(false, ReviewState::ToRecheck),
-        Some(PromptSlot::ReviewRecheck)
-    );
-    assert_eq!(
-        PromptSlot::of(false, ReviewState::ReviewedByOthers),
-        Some(PromptSlot::ReviewOthers)
-    );
-    assert_eq!(
-        PromptSlot::of(true, ReviewState::WaitingForReview),
-        None,
-        "Mine's own"
-    );
+fn each_review_state_waiting_on_the_user_has_a_slot_by_section() {
+    for (mine, state, slot) in [
+        (
+            true,
+            ReviewState::ThreadsToAddress(2),
+            PromptSlot::MineThreads,
+        ),
+        (
+            false,
+            ReviewState::WaitingForReview,
+            PromptSlot::ReviewWaiting,
+        ),
+        (false, ReviewState::ToRecheck, PromptSlot::ReviewRecheck),
+        (
+            false,
+            ReviewState::ReviewedByOthers,
+            PromptSlot::ReviewOthers,
+        ),
+    ] {
+        assert_eq!(slots(mine, state, &[]), [slot]);
+        assert_eq!(slots(!mine, state, &[]), [], "the other section");
+    }
     for passive in [
         ReviewState::WaitingOnReviewers,
         ReviewState::WaitingOnAuthor,
@@ -55,9 +78,53 @@ fn the_four_states_waiting_on_the_user_have_a_slot_by_section() {
         ReviewState::NoOpenThreads,
         ReviewState::Unknown,
     ] {
-        assert_eq!(PromptSlot::of(true, passive), None);
-        assert_eq!(PromptSlot::of(false, passive), None);
+        assert_eq!(slots(true, passive, &[]), []);
+        assert_eq!(slots(false, passive, &[]), []);
     }
+}
+
+#[test]
+fn every_slot_that_applies_in_mine_comes_in_the_settings_order() {
+    let waiting = ReviewState::WaitingForReview;
+    for (job, slot) in [
+        (MergeJob::SolveConflicts, PromptSlot::MineConflicts),
+        (MergeJob::FixPipeline, PromptSlot::MinePipeline),
+        (MergeJob::Merge, PromptSlot::MineReady),
+    ] {
+        assert_eq!(slots(true, waiting, &[job]), [slot]);
+    }
+    let jobs = [MergeJob::FixPipeline, MergeJob::SolveConflicts];
+    assert_eq!(
+        slots(true, ReviewState::ThreadsToAddress(1), &jobs),
+        [
+            PromptSlot::MineThreads,
+            PromptSlot::MineConflicts,
+            PromptSlot::MinePipeline
+        ]
+    );
+    assert_eq!(slots(false, waiting, &jobs), [PromptSlot::ReviewWaiting]);
+    let unknown = slots(true, ReviewState::Unknown, &[MergeJob::FixPipeline]);
+    assert_eq!(unknown, [PromptSlot::MinePipeline], "review not read");
+}
+
+#[test]
+fn the_same_prompt_set_for_several_slots_that_apply_comes_once_at_its_first_place() {
+    let mut settings = Settings::default();
+    settings.set_agent_prompt(PromptSlot::MineThreads, "/fix !{iid}".to_owned());
+    settings.set_agent_prompt(PromptSlot::MineConflicts, "/rebase !{iid}".to_owned());
+    settings.set_agent_prompt(PromptSlot::MinePipeline, "  /fix !{iid} ".to_owned());
+    let jobs = [MergeJob::SolveConflicts, MergeJob::FixPipeline];
+    let threads = request_with(ReviewState::ThreadsToAddress(1), &jobs);
+    assert_eq!(
+        settings.agent_prompts(true, &threads),
+        ["/fix !{iid}", "/rebase !{iid}"]
+    );
+    let no_threads = request_with(ReviewState::WaitingForReview, &jobs);
+    assert_eq!(
+        settings.agent_prompts(true, &no_threads),
+        ["/rebase !{iid}", "/fix !{iid}"],
+        "only the slots that apply count"
+    );
 }
 
 #[test]

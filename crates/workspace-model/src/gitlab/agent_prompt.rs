@@ -1,5 +1,5 @@
 //! Starting an agent on a merge request (docs/ux-decisions.md "Merge Requests page", the
-//! Agent prompts entries): the user's prompt for its review state (`PromptSlot`, set in
+//! Agent prompts entries): the user's prompts for where it stands (`PromptSlot`, set in
 //! Settings → Merge Requests) with `{iid}`, `{url}`, `{project}` and `{branch}` filled in,
 //! and the agent to run it. The prompt goes to the agent as a launch argument
 //! ([`crate::AgentId::prompt_args`]), never through a shell, so the values GitLab sends are
@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use super::merge_requests::MergeRequest;
+use super::merge_status::MergeJob;
 use super::review_state::ReviewState;
 use crate::{AgentId, git};
 
@@ -22,12 +23,18 @@ const CMD_CHARACTERS: &str = "\"%&<>^|";
 /// Extensions of the scripts Windows starts through cmd.exe.
 const CMD_SCRIPTS: [&str; 2] = ["cmd", "bat"];
 
-/// A review state that can have a prompt, by section: the states where the next move is the
-/// user's.
+/// Where a merge request can have a prompt, by section: where the next move is the user's. Several
+/// can apply to one of the user's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptSlot {
     /// Mine: N threads to address.
     MineThreads,
+    /// Mine: conflicts, or a rebase needed.
+    MineConflicts,
+    /// Mine: the last pipeline failed.
+    MinePipeline,
+    /// Mine: ready to merge.
+    MineReady,
     /// To review: Waiting for review.
     ReviewWaiting,
     /// To review: To re-check.
@@ -37,29 +44,56 @@ pub enum PromptSlot {
 }
 
 impl PromptSlot {
-    pub const ALL: [Self; 4] = [
+    /// In the settings' order, which is also the order they are offered in.
+    pub const ALL: [Self; 7] = [
         Self::MineThreads,
+        Self::MineConflicts,
+        Self::MinePipeline,
+        Self::MineReady,
         Self::ReviewWaiting,
         Self::ReviewRecheck,
         Self::ReviewOthers,
     ];
 
-    /// The slot of a merge request in `state`, in Mine (`mine`) or To review; none for the
-    /// states that wait on others and for an unknown one.
-    pub fn of(mine: bool, state: ReviewState) -> Option<Self> {
-        match (mine, state) {
-            (true, ReviewState::ThreadsToAddress(_)) => Some(Self::MineThreads),
-            (false, ReviewState::WaitingForReview) => Some(Self::ReviewWaiting),
-            (false, ReviewState::ToRecheck) => Some(Self::ReviewRecheck),
-            (false, ReviewState::ReviewedByOthers) => Some(Self::ReviewOthers),
-            _ => None,
+    /// The slots of `request` as listed in Mine (`mine`) or To review, in the order of
+    /// [`Self::ALL`]; its merge can need the user while its review waits on others or isn't known.
+    pub fn of(mine: bool, request: &MergeRequest) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(move |slot| slot.is_mine() == mine && slot.applies(request))
+    }
+
+    fn is_mine(self) -> bool {
+        matches!(
+            self,
+            Self::MineThreads | Self::MineConflicts | Self::MinePipeline | Self::MineReady
+        )
+    }
+
+    /// Whether `request`, in the slot's section, is where the slot says.
+    fn applies(self, request: &MergeRequest) -> bool {
+        let has_job = |job| {
+            let merge = request.merge.as_ref();
+            merge.is_some_and(|merge| merge.jobs.contains(&job))
+        };
+        match self {
+            Self::MineThreads => matches!(request.review, ReviewState::ThreadsToAddress(_)),
+            Self::MineConflicts => has_job(MergeJob::SolveConflicts),
+            Self::MinePipeline => has_job(MergeJob::FixPipeline),
+            Self::MineReady => has_job(MergeJob::Merge),
+            Self::ReviewWaiting => request.review == ReviewState::WaitingForReview,
+            Self::ReviewRecheck => request.review == ReviewState::ToRecheck,
+            Self::ReviewOthers => request.review == ReviewState::ReviewedByOthers,
         }
     }
 
-    /// The settings row's title: the state's label text (without Mine's count).
+    /// The settings row's title: the row's label text (without Mine's count).
     pub fn title(self) -> &'static str {
         match self {
             Self::MineThreads => "Threads to address",
+            Self::MineConflicts => "Conflicts or rebase needed",
+            Self::MinePipeline => "Pipeline failed",
+            Self::MineReady => "Ready to merge",
             Self::ReviewWaiting => "Waiting for review",
             Self::ReviewRecheck => "To re-check",
             Self::ReviewOthers => "Reviewed by others",
@@ -70,6 +104,11 @@ impl PromptSlot {
     pub fn description(self) -> &'static str {
         match self {
             Self::MineThreads => "Mine: your merge requests with threads to address.",
+            Self::MineConflicts => {
+                "Mine: your merge requests that conflict with their target branch or need a rebase."
+            }
+            Self::MinePipeline => "Mine: your merge requests whose last pipeline failed.",
+            Self::MineReady => "Mine: your merge requests GitLab says can be merged.",
             Self::ReviewWaiting => {
                 "To review: merge requests nobody reviewed yet, or waiting on you as a reviewer."
             }
@@ -86,6 +125,9 @@ impl PromptSlot {
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::MineThreads => "Address the open threads of {url}",
+            Self::MineConflicts => "Rebase {branch} on its target branch and solve the conflicts",
+            Self::MinePipeline => "Find why the pipeline of {url} failed and fix it",
+            Self::MineReady => "Write the squash commit message of {url}",
             Self::ReviewWaiting | Self::ReviewOthers => "/gitlab-mr-review !{iid}",
             Self::ReviewRecheck => "Re-check !{iid} on {branch}",
         }
