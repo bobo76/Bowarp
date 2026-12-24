@@ -29,9 +29,14 @@ impl ResolvedThreads {
         self.resolved < self.total
     }
 
-    /// Whether a row in `state` says it: To review's states that follow the user's comments.
+    /// Whether a row in `state` says it: To review's states that follow the user's review,
+    /// "Approved by you" only while one is open.
     pub(super) fn shown_in(self, state: ReviewState) -> bool {
-        matches!(state, ReviewState::ToRecheck | ReviewState::WaitingOnAuthor)
+        match state {
+            ReviewState::ToRecheck | ReviewState::WaitingOnAuthor => true,
+            ReviewState::ApprovedByYou => self.any_open(),
+            _ => false,
+        }
     }
 
     /// The row's words.

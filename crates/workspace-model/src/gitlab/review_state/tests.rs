@@ -69,8 +69,7 @@ fn activity(threads: Vec<Thread>, pushes: &[i64]) -> Activity {
     Activity {
         threads,
         pushes: pushes.to_vec(),
-        marked_ready: None,
-        approvers: Vec::new(),
+        ..Activity::default()
     }
 }
 
@@ -211,7 +210,33 @@ fn threads_only() -> Vec<Discussion> {
     vec![Discussion {
         thread: Some(comment(ADA, 1)),
         marked_ready: None,
+        approval_notes: Vec::new(),
     }]
+}
+
+#[test]
+fn approval_notes_read_from_system_notes_only() {
+    let body = r#"[
+      {"notes":[{"author":{"id":1},"created_at":"2026-12-01T10:00:00Z","system":true,
+        "body":"approved this merge request"}]},
+      {"notes":[{"author":{"id":3},"created_at":"2026-12-02T10:00:00Z","system":true,
+        "body":"unapproved this merge request"}]},
+      {"notes":[{"author":{"id":2},"created_at":"2026-12-03T10:00:00Z","system":false,
+        "body":"approved this merge request"}]}
+    ]"#;
+    let page = discussions_answer(answer(200, body), URL).unwrap();
+    let note = |user_id, at, approved| ApprovalNote {
+        user_id,
+        created: merge_requests::seconds(at),
+        approved,
+    };
+    assert_eq!(
+        Activity::new(page.items, Vec::new()).approval_notes,
+        [
+            note(ADA, "2026-12-01T10:00:00Z", true),
+            note(CAROL, "2026-12-02T10:00:00Z", false)
+        ]
+    );
 }
 
 #[test]
@@ -465,6 +490,75 @@ fn to_review_is_to_recheck_once_all_the_users_threads_are_resolved_without_a_pus
     assert_eq!(to_review(by_user, &[10]), ReviewState::WaitingOnAuthor);
 }
 
+/// `activity` with these users' approvals standing since a time, as far as GitLab says.
+fn approved(activity: Activity, approvals: &[(u64, Option<i64>)]) -> Activity {
+    let approver = |&(id, approved_at): &(u64, Option<i64>)| Approver {
+        id,
+        name: String::new(),
+        approved_at,
+    };
+    Activity {
+        approvers: approvals.iter().map(approver).collect(),
+        ..activity
+    }
+}
+
+/// Ada's approval note at a time, no approval standing.
+fn approval_removed(activity: Activity, created: i64) -> Activity {
+    Activity {
+        approval_notes: vec![ApprovalNote {
+            user_id: ADA,
+            created,
+            approved: true,
+        }],
+        ..activity
+    }
+}
+
+/// The state of Bob's merge request as Ada sees it, from `activity`.
+fn bobs(activity: &Activity) -> ReviewState {
+    review_state(&request(BOB, false, "t"), activity, ADA)
+}
+
+#[test]
+fn to_review_is_approved_by_you_until_a_push_after_the_approval() {
+    let with = |pushes: &[i64]| approved(activity(Vec::new(), pushes), &[(ADA, Some(30))]);
+    assert_eq!(bobs(&with(&[10, 30])), ReviewState::ApprovedByYou);
+    assert_eq!(bobs(&with(&[10, 31])), ReviewState::ToRecheck);
+    let undated = approved(activity(Vec::new(), &[10, 90]), &[(ADA, None)]);
+    assert_eq!(bobs(&undated), ReviewState::ApprovedByYou, "no false alarm");
+}
+
+#[test]
+fn replies_and_threads_dealt_with_call_back_only_after_a_note_newer_than_the_approval() {
+    let threads = |note| {
+        let answered = open(&[(ADA, note), (BOB, 40)]);
+        vec![answered, resolved(&[(ADA, note)], Some(41), Some(BOB))]
+    };
+    let with = |note| approved(activity(threads(note), &[10]), &[(ADA, Some(30))]);
+    assert_eq!(bobs(&with(20)), ReviewState::ApprovedByYou);
+    assert_eq!(bobs(&with(35)), ReviewState::ToRecheck);
+    let commented = approved(activity(vec![comment(ADA, 35)], &[10]), &[(ADA, Some(30))]);
+    assert_eq!(bobs(&commented), ReviewState::ApprovedByYou);
+}
+
+#[test]
+fn a_removed_approval_still_dates_the_users_review() {
+    let removed = |pushes: &[i64]| approval_removed(activity(Vec::new(), pushes), 30);
+    assert_eq!(bobs(&removed(&[10, 40])), ReviewState::ToRecheck);
+    assert_eq!(bobs(&removed(&[10])), ReviewState::WaitingOnAuthor);
+}
+
+#[test]
+fn an_approval_by_someone_else_is_a_review() {
+    let by_carol = approved(activity(Vec::new(), &[10]), &[(CAROL, None)]);
+    assert_eq!(bobs(&by_carol), ReviewState::ReviewedByOthers);
+    let by_author = approved(activity(Vec::new(), &[10]), &[(BOB, None)]);
+    assert_eq!(bobs(&by_author), ReviewState::WaitingForReview);
+    let mine = review_state(&request(ADA, false, "t"), &by_carol, ADA);
+    assert_eq!(mine, ReviewState::NoOpenThreads);
+}
+
 #[test]
 fn system_notes_count_for_nobody() {
     let body = r#"[{"notes":[{"author":{"id":1},"created_at":"2026-12-01T10:00:00Z",
@@ -500,6 +594,9 @@ fn labels_read_as_text_with_an_icon_and_only_the_first_states_and_recheck_are_ac
     assert!(ReviewState::ToRecheck.accented_in_to_review());
     assert!(!ReviewState::WaitingOnAuthor.accented_in_to_review());
     assert!(!ReviewState::NoOpenThreads.accented_in_mine());
+    assert_eq!(ReviewState::ApprovedByYou.text(), "Approved by you");
+    assert_eq!(ReviewState::ApprovedByYou.icon(), StateIcon::Check);
+    assert!(!ReviewState::ApprovedByYou.accented_in_to_review());
 }
 
 #[test]
@@ -516,6 +613,7 @@ fn states_rank_what_waits_on_the_user_first() {
         ReviewState::ToRecheck,
         ReviewState::WaitingOnAuthor,
         ReviewState::ReviewedByOthers,
+        ReviewState::ApprovedByYou,
         ReviewState::Unknown,
     ];
     for order in [&mine[..], &to_review[..]] {
@@ -665,22 +763,20 @@ fn the_users_resolved_threads_are_counted_in_to_review_and_a_failed_read_keeps_t
 fn approvers_read_as_the_rows_words_and_a_failed_read_keeps_them() {
     let mut states = ReviewStates::default();
     let mr = request(BOB, false, "a");
-    let approved = Activity {
-        approvers: vec![approvals::Approver {
-            id: ADA,
-            name: "Ada".to_owned(),
-        }],
-        ..activity(Vec::new(), &[10])
+    let by = |users: &[(u64, Option<i64>)], pushes: &[i64]| {
+        Ok(approved(activity(Vec::new(), pushes), users))
     };
-    read(&mut states, &mr, Ok(approved));
+    let (you, carol) = ((ADA, Some(20)), (CAROL, None));
+    read(&mut states, &mr, by(&[you, carol], &[10]));
     let text = |states: &ReviewStates| states.approval(KEY).map(|approval| approval.text.clone());
-    assert_eq!(text(&states).as_deref(), Some("Approved by you"));
-    assert_eq!(
-        states.state(KEY),
-        ReviewState::WaitingForReview,
-        "an approval is no review note"
-    );
+    assert_eq!(text(&states).as_deref(), Some("Approved by you and 1"));
+    assert_eq!(states.state(KEY), ReviewState::ApprovedByYou);
     read(&mut states, &mr, Err(Failure::Failed("down".to_owned())));
+    assert_eq!(text(&states).as_deref(), Some("Approved by you and 1"));
+    read(&mut states, &mr, by(&[you], &[10]));
+    assert_eq!(text(&states), None, "the state says it");
+    read(&mut states, &mr, by(&[you], &[10, 30]));
+    assert_eq!(states.state(KEY), ReviewState::ToRecheck);
     assert_eq!(text(&states).as_deref(), Some("Approved by you"));
     read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
     assert_eq!(text(&states), None, "nobody approves any more");

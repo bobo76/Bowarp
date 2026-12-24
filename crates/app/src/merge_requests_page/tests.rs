@@ -1055,7 +1055,7 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
     use workspace_model::gitlab::review_state;
 
     let server = Server::default();
-    for iid in [1, 2] {
+    for iid in [1, 2, 3, 4] {
         let key = (3, iid);
         server.reply(&review_state::discussions_path(key, 1), ok("[]".into()));
         server.reply(&review_state::versions_path(key, 1), ok("[]".into()));
@@ -1063,7 +1063,14 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
     }
     let bob = r#"{"approved_by":[{"user":{"id":2,"name":"Bob","username":"bob"}}]}"#;
     server.reply(&approvals_path((3, 1)), ok(bob.into()));
-    lists(&server, &[merge_request(1, 1), merge_request(2, 2)]);
+    let ada = r#"{"user":{"id":1,"name":"Ada"},"approved_at":"2026-12-05T12:00:00Z"}"#;
+    let you = format!(r#"{{"approved_by":[{ada}]}}"#);
+    server.reply(&approvals_path((3, 3)), ok(you));
+    let you_and_carol = format!(r#"{{"approved_by":[{ada},{{"user":{{"id":3}}}}]}}"#);
+    server.reply(&approvals_path((3, 4)), ok(you_and_carol));
+    // Mine is row 0; To review: 2 waits for review, 3 and 4 are approved by the user.
+    let requests = [(1, 1), (2, 2), (3, 2), (4, 2)].map(|(iid, by)| merge_request(iid, by));
+    lists(&server, &requests);
     let mut h = open(cx, server);
     let view = h.cx.update(|_, cx| merge_request_poller::view(cx));
     let approval = view.sections.mine[0]
@@ -1072,7 +1079,12 @@ fn an_approved_row_says_who_approved_it_and_others_say_nothing(cx: &mut TestAppC
         .map(|a| a.text.as_str());
     assert_eq!(approval, Some("Approved by 1"));
     assert!(h.drawn("merge-request-approval-0"), "Mine's row");
+    let states: Vec<ReviewState> = view.sections.to_review.iter().map(|r| r.review).collect();
+    let approved = ReviewState::ApprovedByYou;
+    assert_eq!(states, [ReviewState::WaitingForReview, approved, approved]);
     assert!(!h.drawn("merge-request-approval-1"), "nobody approved");
+    assert!(!h.drawn("merge-request-approval-2"), "the state says it");
+    assert!(h.drawn("merge-request-approval-3"), "Carol approved too");
     assert!(h.drawn("merge-request-age-0"), "the age still follows");
 }
 

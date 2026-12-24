@@ -1,4 +1,5 @@
 use super::*;
+use crate::gitlab::approvals::ApprovalNote;
 use crate::gitlab::merge_requests::Failure;
 use crate::gitlab::projects::Project;
 use std::sync::Arc;
@@ -61,9 +62,7 @@ fn activity(notes: &[(u64, i64)]) -> Activity {
         .collect();
     Activity {
         threads,
-        pushes: Vec::new(),
-        marked_ready: None,
-        approvers: Vec::new(),
+        ..Activity::default()
     }
 }
 
@@ -909,6 +908,7 @@ fn approved(activity: Activity, users: &[u64]) -> Activity {
     let approver = |&id: &u64| Approver {
         id,
         name: format!("User {id}"),
+        approved_at: None,
     };
     Activity {
         approvers: users.iter().map(approver).collect(),
@@ -1088,6 +1088,63 @@ fn a_newer_note_of_the_user_clears_the_to_recheck_dot() {
     let answered = discussed(&[(ADA, 300), (ADA, 500)], &[400]);
     assert!(toasts(&mut state, BOB, answered.clone()).is_empty());
     assert!(!dot(&state, BOB, &answered));
+}
+
+/// `activity` with Ada's approval standing since `approved_at`.
+fn approved_by_ada(activity: Activity, approved_at: i64) -> Activity {
+    let mut read = approved(activity, &[ADA]);
+    read.approvers[0].approved_at = Some(approved_at);
+    read
+}
+
+#[test]
+fn approving_clears_the_dot_and_a_later_push_alerts_to_recheck_once() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    let pushed = discussed(&[(ADA, 300)], &[400]);
+    assert_eq!(toasts(&mut state, BOB, pushed.clone()), ["To re-check"]);
+    let after = approved_by_ada(pushed, 500);
+    assert!(toasts(&mut state, BOB, after.clone()).is_empty());
+    assert!(!dot(&state, BOB, &after), "read, like a note does");
+    let again = approved_by_ada(discussed(&[(ADA, 300)], &[400, 600]), 500);
+    assert_eq!(toasts(&mut state, BOB, again.clone()), ["To re-check"]);
+    assert!(dot(&state, BOB, &again));
+    assert!(toasts(&mut state, BOB, again).is_empty(), "once");
+}
+
+#[test]
+fn an_approval_removed_after_its_to_recheck_alert_doesnt_alert_again() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    let mut pushed = approved_by_ada(discussed(&[(ADA, 300)], &[600]), 500);
+    pushed.approval_notes = vec![ApprovalNote {
+        user_id: ADA,
+        created: 502,
+        approved: true,
+    }];
+    assert_eq!(toasts(&mut state, BOB, pushed.clone()), ["To re-check"]);
+    pushed.approvers.clear();
+    assert!(toasts(&mut state, BOB, pushed.clone()).is_empty());
+    assert!(dot(&state, BOB, &pushed), "still not seen");
+}
+
+#[test]
+fn an_approval_alone_opens_a_new_merge_request_and_reads_the_comments_before_it() {
+    let mut state = known(Vec::new(), Vec::new());
+    let commented = discussed(&[(CAROL, 400)], &[]);
+    check(&mut state, &poll_one(BOB, commented.clone()));
+    assert!(dot(&state, BOB, &commented));
+    assert!(!dot(&state, BOB, &approved_by_ada(commented, 500)));
+    let undated = approved(discussed(&[(CAROL, 400)], &[]), &[ADA]);
+    assert!(dot(&state, BOB, &undated), "nothing says what it read");
+}
+
+#[test]
+fn an_undated_or_withdrawn_approval_never_alerts() {
+    let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
+    let undated = approved(discussed(&[(ADA, 300)], &[400]), &[ADA]);
+    assert!(toasts(&mut state, BOB, undated).is_empty());
+    let mut state = known_one(BOB, approved_by_ada(Activity::default(), 300));
+    let withdrawn = discussed(&[], &[400]);
+    assert!(toasts(&mut state, BOB, withdrawn).is_empty());
 }
 
 #[test]

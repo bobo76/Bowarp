@@ -5,12 +5,12 @@
 //! label in Mine) and its review state's label at the right, in To review with how many of the
 //! user's threads are resolved ("3 of 5 resolved", muted), over its !iid, author (To review
 //! only), its reviewers when "Show reviewers" is on ("Reviewers: you and 2", "you" in bold, named
-//! on hover), who approved it ("Approved by you and 2", named on hover) and the age since its last
-//! update, recomputed on each render. A merge request with something new has a green dot in the
-//! row's left padding, and its project header one after its count, until it is opened or marked
-//! read; one with a reminder not seen has an alarm clock there instead (the dot wins), on its
-//! header too when no row there has a dot. A snoozed or stopped row says so at the end of its
-//! second line, muted.
+//! on hover), who approved it ("Approved by you and 2", named on hover; not what its state says
+//! already) and the age since its last update, recomputed on each render. A merge request with
+//! something new has a green dot in the row's left padding, and its project header one after its
+//! count, until it is opened or marked read; one with a reminder not seen has an alarm clock there
+//! instead (the dot wins), on its header too when no row there has a dot. A snoozed or stopped row
+//! says so at the end of its second line, muted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

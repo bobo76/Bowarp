@@ -78,3 +78,11 @@ fn only_the_states_after_the_users_comments_show_it() {
     ];
     assert!(!hidden.into_iter().any(|state| threads.shown_in(state)));
 }
+
+#[test]
+fn approved_by_you_shows_it_only_while_a_thread_is_open() {
+    let resolved = of_ada(vec![thread(true, true, &[ADA])]).unwrap();
+    assert!(!resolved.shown_in(ReviewState::ApprovedByYou));
+    let open = of_ada(vec![thread(true, false, &[ADA])]).unwrap();
+    assert!(open.shown_in(ReviewState::ApprovedByYou));
+}

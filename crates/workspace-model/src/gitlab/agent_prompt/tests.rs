@@ -50,6 +50,7 @@ fn the_four_states_waiting_on_the_user_have_a_slot_by_section() {
     for passive in [
         ReviewState::WaitingOnReviewers,
         ReviewState::WaitingOnAuthor,
+        ReviewState::ApprovedByYou,
         ReviewState::NoOpenThreads,
         ReviewState::Unknown,
     ] {

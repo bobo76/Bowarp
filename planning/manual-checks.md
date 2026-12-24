@@ -15,13 +15,16 @@ not what was already tested. Remove an entry once checked; a failed check become
 
 - Merge request approvals (a real GitLab with a second account; tests used canned answers and
   checked the words and that the row draws them, not their look or tooltip): approving one of
-  the other account's merge requests shows "Approved by you" muted on its row's second line,
-  between the author and the age, within a check or two (an approval touches the merge request);
+  the other account's merge requests shows the state "Approved by you", muted with a check
+  icon, after the "Reviewed by others" ones, within a check or two (an approval touches the merge
+  request), and doesn't repeat it on the second line; a push to it then turns it to "To re-check"
+  with one toast and the dot, "Approved by you" back on the second line when the approval stands;
   the other account approving yours shows "Approved by 1" and both "Approved by you and 1";
   hovering the words shows "Approved by you and <name>"; revoking the approval removes them at
   the next check; a long title or narrow page truncates the !iid and author first, keeping the
   approval and age; the words keep the muted color on a hovered and a selected row and while the
-  row's menu is open; the review state label stays "Waiting for review".
+  row's menu is open; withdrawing the approval gives back the state
+  from before it.
 
 - Merge request reviewers (a real GitLab with a second account; tests used canned answers and
   checked the words, that the rows draw them with the switch on, and which part a narrow page

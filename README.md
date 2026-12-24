@@ -763,16 +763,20 @@ row shows the title with its review state at the right (an icon and its text), t
 author (To review), its reviewers when **Show reviewers** is on ("Reviewer: Bob", "Reviewers:
 **you**, Bob", "Reviewers: **you** and 2" or "Reviewers: 3"; hover it for their names), who approved
 it ("Approved by you", "Approved by 2" or "Approved by you and 2"; hover it for their names) and the
-age since the last update ("updated 3 d"; hover it for the created and updated dates). Approvals
-don't change the review state.
+age since the last update ("updated 3 d"; hover it for the created and updated dates). "Approved by
+you" isn't repeated there when the review state says it and nobody else approved.
 States in Mine: "N threads to address" (open threads where you didn't write last),
-"Waiting for review" (nobody else wrote yet), "Waiting on reviewers" (you answered in every open
-thread), "No open threads". In To review: "Waiting for review" (nobody but the author wrote yet),
-"To re-check" (since your last comment, the author pushed or answered in a thread you wrote in, or
-all the threads you wrote in were resolved, by anyone, or answered by the author), "Waiting on
-author" (you commented, nothing since), "Reviewed by others" (others commented, you didn't).
+"Waiting for review" (nobody else commented or approved yet), "Waiting on reviewers" (you answered
+in every open thread), "No open threads". In To review: "Waiting for review" (nobody but the author
+commented or approved yet), "To re-check" (since your last comment, the author pushed or answered in
+a thread you wrote in, or all the threads you wrote in were resolved, by anyone, or answered by the
+author; when you approved since that comment, only a push counts), "Waiting on author" (you
+commented, nothing since), "Reviewed by others" (others commented or approved, you didn't),
+"Approved by you" (your approval stands and nothing calls you back). Withdrawing your approval
+counts as never having given it; one that a push removed leaves "To re-check".
 "To re-check" and "Waiting on author" are followed by how many of the threads you wrote in are
-resolved ("To re-check · 3 of 5 resolved"), when you wrote in one that can be resolved.
+resolved ("To re-check · 3 of 5 resolved"), when you wrote in one that can be resolved; so is
+"Approved by you" while one of them is open.
 "State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
@@ -837,13 +841,13 @@ Draft ("Ready for review, out of Draft"); someone commented or replied on one of
 included ("Name commented", or "N new comments" since you last opened it), approved one ("Approved
 by Name", or "Approved by 2") or resolved its last open thread ("No open threads"); the pipeline of
 one of yours failed ("Pipeline failed", once per pipeline, also one your own push started); or the
-author of someone else's pushed, or answered in a thread you wrote in, after your last comment ("To
-re-check", once until you comment again); or all the threads you wrote in on someone else's are
-resolved, by anyone, or answered by the author ("All your threads are dealt with", or "Your
-thread is dealt with", also once until you comment again, and not when you resolved the last one
-yourself). When one check finds both, only the second is said, and a later push stays silent. Your
-own actions never alert otherwise, nor do comments and approvals on others' merge requests, or an
-approval withdrawn.
+author of someone else's pushed, or answered in a thread you wrote in, after your last comment, or
+pushed after your approval ("To re-check", once until you comment or approve again); or all the
+threads you wrote in on someone else's are resolved, by anyone, or answered by the author ("All your
+threads are dealt with", or "Your thread is dealt with", also once until you comment or approve
+again, and not when you resolved the last one yourself). When one check finds both, only the second
+is said, and a later push stays silent. Your own actions never alert otherwise, nor do comments and
+approvals on others' merge requests, or an approval withdrawn.
 One toast per merge request (a newer alert replaces it), saying all that happened since the last
 check ("Approved by Name · No open
 threads", "Name commented · Pipeline failed"; a comment's leaves out "No open threads"); more than
@@ -854,8 +858,8 @@ notifications off, and none asks the system for attention. What was alerted and 
 and the last failed pipeline are kept in `merge_requests.json` in the config folder, re-read before
 each check, so another instance mostly doesn't repeat an alert; a project seen for the first time
 (first start, newly subscribed, another GitLab URL) is recorded without alerts, and what changed
-while the app was closed or offline alerts at the next check. Writing a comment yourself marks
-everything before it read.
+while the app was closed or offline alerts at the next check. Writing a comment or
+approving marks everything before it read.
 
 With **Only notify me of merge requests I review** on (Settings → Merge Requests, Reviewers),
 others' merge requests alert and remind only when you are one of their reviewers on GitLab, so one
@@ -865,22 +869,22 @@ What was left out isn't shown when you turn the switch off, but reminders still 
 check.
 
 Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge Requests):
-someone else's that nobody reviewed since it was opened or marked ready ("Reminder: no review yet,
-ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name commented 2 d
-ago"); someone else's where you wrote in a thread still open and its author replied or pushed since
-your last comment ("Reminder: Name replied 1 d ago, 2 threads still open"), counted from the first
-such reply or push: later ones don't put it off, nor end its snooze or stop. A reminder comes once
-the reason has lasted **Remind after**, then again every **Remind again every** while it holds,
-unless snoozed or stopped; Drafts never remind. Reminders are toasts like alerts, after the project
-and !iid, sharing their merge request's toast, click and the summary ("N merge requests have news or
-reminders"); in one check an alert wins over a reminder for the same merge request. A reminder held
-back (page showing, In-app notifications off) still counts as given. A reminder you haven't seen
-puts an alarm clock where the green dot goes (the dot wins when both apply), and on its project
-header when no row there has a dot; opening the merge request, Mark as read or M clears it until the
-next repeat, and snoozing or stopping clears it. A project seen for the first time reminds too (in
-the summary toast past three), and one that fell due while the app was closed comes once at the next
-check. When each merge request was last reminded, and its snooze or stop, is kept in
-`merge_requests.json`.
+someone else's that nobody commented on or approved since it was opened or marked ready ("Reminder:
+no review yet, ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name
+commented 2 d ago"); someone else's where you wrote in a thread still open and its author replied or
+pushed since your last comment (only a push counts once you approved; "Reminder: Name replied 1 d
+ago, 2 threads still open"), counted from the first such reply or push: later ones don't put it off,
+nor end its snooze or stop. A reminder comes once the reason has lasted **Remind after**, then again
+every **Remind again every** while it holds, unless snoozed or stopped; Drafts never remind.
+Reminders are toasts like alerts, after the project and !iid, sharing their merge request's toast,
+click and the summary ("N merge requests have news or reminders"); in one check an alert wins over a
+reminder for the same merge request. A reminder held back (page showing, In-app notifications off)
+still counts as given. A reminder you haven't seen puts an alarm clock where the green dot goes (the
+dot wins when both apply), and on its project header when no row there has a dot; opening the merge
+request, Mark as read or M clears it until the next repeat, and snoozing or stopping clears it. A
+project seen for the first time reminds too (in the summary toast past three), and one that fell due
+while the app was closed comes once at the next check. When each merge request was last reminded,
+and its snooze or stop, is kept in `merge_requests.json`.
 
 A merge request reminded of at least once for its current reason offers, on right-click, a
 **Snooze** submenu (1 hour, 4 hours, 1 day, 1 week) and **Stop reminding**; with it selected,
@@ -901,9 +905,9 @@ alike, one that went "To re-check" or where all the threads you wrote in were de
 one of yours whose pipeline failed since then, or one with an alarm clock. It counts each merge
 request once, whatever the number of comments, and isn't hidden by
 In-app notifications nor added to the window title. Opening a merge request (click, Enter or Open in
-browser), Mark as read or writing a comment on it takes it out of the count, as does snoozing or
-stopping a reminder-only one; just showing the page doesn't. Nothing new counts at a project's first
-sight (its reminders do), and no chip shows at zero.
+browser), Mark as read, writing a comment on it or approving it takes it out of the count, as does
+snoozing or stopping a reminder-only one; just showing the page doesn't. Nothing new counts at a
+project's first sight (its reminders do), and no chip shows at zero.
 
 The project picker lists the GitLab projects you are a member of, most recently active first
 (the first 50; typing narrows them). Typing searches GitLab (project and group names) after a

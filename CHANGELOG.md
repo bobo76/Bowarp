@@ -64,6 +64,10 @@ omitted unless they affect how the app is used.
   reply after your last comment, so an author who pushes often no longer puts it off or ends its
   snooze.
 
+- Merge Requests: your approval counts as a review, even without a comment: the row says "Approved by
+  you", its reminders end, and a later push shows and alerts "To re-check". Someone else's approval
+  counts too: "Reviewed by others", or "No open threads" on your own merge request.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

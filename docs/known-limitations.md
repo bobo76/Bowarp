@@ -427,21 +427,21 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   racing another instance's alerts once more. Alerts come only at each check (every "Check every"
   minutes), and nothing alerts while the app is closed (what changed meanwhile alerts at the next
   start). Who moved a merge request out of Draft isn't known: you doing it on someone else's alerts
-  you too. Nor is who pushed: your own push to someone else's merge request you commented on alerts
-  "To re-check". "No open threads" needs GitLab to say who resolved the last thread; the last open
-  one deleted, not resolved, also says it when someone else resolved the one before. An approvals
-  request answered 403/404 once reads as nobody, so the approvals alert again after it. A failed
-  pipeline retried keeps its id, so failing again stays silent; one the token's user may not see
-  never alerts. Only the pipeline of the last commit at each check counts: one that failed and was
-  replaced between two checks doesn't alert. Note times are kept to the second. A merge request past
-  a project's first 2,000 alerts as opened once newer ones close and it enters the list. Pressing
-  Refresh or changing the settings at the very moment a check is saving drops its alerts. If
-  `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with a log
-  warning, until it can; a "To re-check" or threads dealt with found by a skipped check alert only
-  once that merge request is read again: updated, a thread you wrote in open, or the app restarted.
-  A missing or broken file counts as nothing seen. Once all your threads are resolved, one reopened
-  shows only when the merge request's update time changes. Threads dealt with need GitLab to say who
-  resolved them and when.
+  you too. Nor is who pushed: your own push to someone else's merge request you commented on or
+  approved alerts "To re-check". "No open threads" needs GitLab to say who resolved the last thread;
+  the last open one deleted, not resolved, also says it when someone else resolved the one before.
+  An approvals request answered 403/404 once reads as nobody, so the approvals alert again after it.
+  A failed pipeline retried keeps its id, so failing again stays silent; one the token's user may
+  not see never alerts. Only the pipeline of the last commit at each check counts: one that failed
+  and was replaced between two checks doesn't alert. Note times are kept to the second. A merge
+  request past a project's first 2,000 alerts as opened once newer ones close and it enters the
+  list. Pressing Refresh or changing the settings at the very moment a check is saving drops its
+  alerts. If `merge_requests.json` cannot be read (permissions), checks and read marks are skipped,
+  with a log warning, until it can; a "To re-check" or threads dealt with found by a skipped check
+  alert only once that merge request is read again: updated, a thread you wrote in open, or the app
+  restarted. A missing or broken file counts as nothing seen. Once all your threads are resolved,
+  one reopened shows only when the merge request's update time changes. Threads dealt with need
+  GitLab to say who resolved them and when.
 - Only notify me of merge requests I review: GitLab doesn't say who assigned a reviewer, so making
   yourself one also alerts "You were asked to review". Being removed and asked again between two
   checks, or asked for a new review while still a reviewer, doesn't alert. On a server that sends no
@@ -475,8 +475,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
-  Approvals don't count as a review, so an approved merge request with no comment still waits for
-  review (and keeps its "no review yet" reminders); its row says who approved it. Approvals are read
+  An approval GitLab gives no time for (no `approved_at`, and its "approved this merge request" note
+  not found) shows "Approved by you" until it is removed, whatever is pushed after it, and doesn't
+  mark what came before it read. Approvals are read
   with the comments, mostly once the merge request was updated (GitLab's approval note updates it);
   an instance or project answering the approvals request with 403/404 shows none. Pushes come from
   diff versions: a rebase or a force-push counts as a push (To re-check) even when nothing changed.

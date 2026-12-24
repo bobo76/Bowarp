@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use super::connection::HttpOutcome;
 use super::merge_requests::{self, Failure};
-use super::review_state::Key;
+use super::review_state::{Key, ReviewState};
 
 #[cfg(test)]
 mod tests;
@@ -17,11 +17,42 @@ const NOT_FOUND: u16 = 404;
 /// How the user is named among the approvers and the reviewers.
 pub(super) const YOU: &str = "you";
 
+/// GitLab's system notes when someone approves a merge request, or withdraws their approval.
+const APPROVED: &str = "approved this merge request";
+const UNAPPROVED: &str = "unapproved this merge request";
+
 /// Someone who approved: their id and name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approver {
     pub id: u64,
     pub name: String,
+    /// When (seconds since 1970); none when GitLab doesn't say (older versions).
+    pub approved_at: Option<i64>,
+}
+
+/// A system note saying that `user_id` approved, or withdrew their approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApprovalNote {
+    pub user_id: u64,
+    pub created: i64,
+    pub approved: bool,
+}
+
+impl ApprovalNote {
+    /// The approval note in a system note's `body`; none when it says something else. The whole
+    /// text must match: one phrase holds the other.
+    pub(super) fn read(body: &str, user_id: u64, created: i64) -> Option<Self> {
+        let approved = match body.trim() {
+            APPROVED => true,
+            UNAPPROVED => false,
+            _ => return None,
+        };
+        Some(Self {
+            user_id,
+            created,
+            approved,
+        })
+    }
 }
 
 /// A row's approval words ("Approved by you and 2") and its tooltip naming everyone.
@@ -40,6 +71,8 @@ struct ApprovalsJson {
 #[derive(Deserialize)]
 struct ApprovedByJson {
     user: UserJson,
+    #[serde(default)]
+    approved_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,13 +84,19 @@ struct UserJson {
     username: String,
 }
 
-impl UserJson {
-    /// The user's name, or their username when the name is empty.
+impl ApprovedByJson {
+    /// The user's name, or their username when the name is empty; no time for one that
+    /// can't be read.
     fn into_approver(self) -> Approver {
-        let name = Some(self.name)
+        let name = Some(self.user.name)
             .filter(|name| !name.is_empty())
-            .unwrap_or(self.username);
-        Approver { id: self.id, name }
+            .unwrap_or(self.user.username);
+        let approved_at = self.approved_at.as_deref().map(merge_requests::seconds);
+        Approver {
+            id: self.user.id,
+            name,
+            approved_at: approved_at.filter(|&at| at > 0),
+        }
     }
 }
 
@@ -79,11 +118,8 @@ pub fn approvals_answer(outcome: HttpOutcome, url: &str) -> Result<Vec<Approver>
     let (body, _) = merge_requests::ok_answer(outcome, url)?;
     let json: ApprovalsJson =
         serde_json::from_str(&body).map_err(|_| merge_requests::not_gitlab(url))?;
-    let approvers = json
-        .approved_by
-        .into_iter()
-        .map(|by| by.user.into_approver());
-    Ok(approvers.collect())
+    let approvers = json.approved_by.into_iter();
+    Ok(approvers.map(ApprovedByJson::into_approver).collect())
 }
 
 /// What a row says of `approvers` for `user_id`: "Approved by you", "Approved by 2" or
@@ -111,6 +147,12 @@ pub fn approval_text(approvers: &[Approver], user_id: u64) -> Option<Approval> {
         text: format!("Approved by {who}"),
         tooltip: format!("Approved by {}", name_list(&names)),
     })
+}
+
+/// Whether a row in `state` says who approved: not when that is the user alone and the state
+/// says it already.
+pub(super) fn shown_in(state: ReviewState, approvers: &[Approver], user_id: u64) -> bool {
+    state != ReviewState::ApprovedByYou || approvers.iter().any(|approver| approver.id != user_id)
 }
 
 /// "a", "a and b", "a, b and c".

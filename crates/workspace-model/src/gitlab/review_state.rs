@@ -1,7 +1,7 @@
 //! A merge request's review state on the Merge Requests page, from GitLab's timestamps only
 //! (docs/ux-decisions.md "Merge Requests page"): its discussions
 //! (`GET /projects/:id/merge_requests/:iid/discussions`, system notes ignored but for the last
-//! "marked as ready" time, which reminders read) and its diff
+//! "marked as ready" time, which reminders read, and approvals, see `last_review`) and its diff
 //! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
 //! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
 //! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed, or
@@ -15,8 +15,9 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::approvals::{self, Approval, Approver};
+use super::approvals::{self, Approval, ApprovalNote, Approver};
 use super::connection::HttpOutcome;
+use super::last_review::LastReview;
 use super::merge_requests::{self, Failure, MergeRequest};
 use super::reminders::{self, Reminder, Reminders};
 use super::resolved_threads::ResolvedThreads;
@@ -34,24 +35,28 @@ pub type Key = (u64, u64);
 
 /// Where a merge request's review stands for the user, in sort order: what waits on the user
 /// first. Mine uses the threads to address, Waiting for review, Waiting on reviewers and No
-/// open threads; To review uses Waiting for review, To re-check, Waiting on author and
-/// Reviewed by others.
+/// open threads; To review uses Waiting for review, To re-check, Waiting on author, Reviewed
+/// by others and Approved by you.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReviewState {
     /// Mine: unresolved threads started by someone else whose last note isn't the user's.
     ThreadsToAddress(usize),
-    /// No reviewer note yet.
+    /// No reviewer note nor approval yet.
     WaitingForReview,
-    /// To review: after the user's last note, the author pushed, replied in a thread the user
+    /// To review: after the user's last review, the author pushed, replied in a thread the user
     /// wrote in, or all the user's threads were dealt with ([`Activity::threads_dealt_with`]).
+    /// After an approval, only a push counts ([`Activity::moves_since_review`]).
     ToRecheck,
     /// Mine: reviewers commented and threads are open, the user replied last in each.
     WaitingOnReviewers,
-    /// To review: the user commented, nothing from the author since.
+    /// To review: the user reviewed, nothing from the author since, and no approval of theirs
+    /// stands.
     WaitingOnAuthor,
-    /// To review: others commented, the user didn't.
+    /// To review: others commented or approved, the user didn't.
     ReviewedByOthers,
-    /// Mine: reviewers commented, no thread left open.
+    /// To review: the user's approval stands, and nothing calls them back since their last review.
+    ApprovedByYou,
+    /// Mine: reviewers commented or approved, no thread left open.
     NoOpenThreads,
     /// Not read yet, or its discussions or versions couldn't be read.
     #[default]
@@ -81,6 +86,7 @@ impl ReviewState {
             Self::WaitingOnReviewers => "Waiting on reviewers".to_owned(),
             Self::WaitingOnAuthor => "Waiting on author".to_owned(),
             Self::ReviewedByOthers => "Reviewed by others".to_owned(),
+            Self::ApprovedByYou => "Approved by you".to_owned(),
             Self::NoOpenThreads => "No open threads".to_owned(),
             Self::Unknown => "State unknown".to_owned(),
         }
@@ -93,7 +99,7 @@ impl ReviewState {
             Self::ToRecheck => StateIcon::Recheck,
             Self::WaitingOnReviewers | Self::WaitingOnAuthor => StateIcon::Clock,
             Self::ReviewedByOthers => StateIcon::Users,
-            Self::NoOpenThreads => StateIcon::Check,
+            Self::NoOpenThreads | Self::ApprovedByYou => StateIcon::Check,
             Self::Unknown => StateIcon::Unknown,
         }
     }
@@ -117,8 +123,9 @@ impl ReviewState {
             Self::WaitingOnReviewers => 3,
             Self::WaitingOnAuthor => 4,
             Self::ReviewedByOthers => 5,
-            Self::NoOpenThreads => 6,
-            Self::Unknown => 7,
+            Self::ApprovedByYou => 6,
+            Self::NoOpenThreads => 7,
+            Self::Unknown => 8,
         }
     }
 }
@@ -196,16 +203,10 @@ impl Thread {
                 by: author_id,
             })
     }
-
-    /// Whether `author_id` wrote in it after `time`.
-    fn written_after(&self, author_id: u64, time: i64) -> bool {
-        self.notes
-            .iter()
-            .any(|note| note.author_id == author_id && note.created > time)
-    }
 }
 
-/// The newest notes on a merge request for one user: theirs and anyone else's (0: none), what
+/// The newest notes on a merge request for one user: theirs, or their approval when newer
+/// ([`Activity::last_review_time`]), and anyone else's (0: none), what
 /// [`crate::gitlab::seen::SeenState::is_new`] reads of its activity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoteTimes {
@@ -214,19 +215,12 @@ pub struct NoteTimes {
 }
 
 impl NoteTimes {
-    /// The newest notes of `activity` by `user_id` and by anyone else.
+    /// The newest of `activity` by `user_id` and by anyone else.
     pub fn of(activity: &Activity, user_id: u64) -> Self {
-        let newest = |by_user: bool| {
-            activity
-                .notes()
-                .filter(|note| (note.author_id == user_id) == by_user)
-                .map(|note| note.created)
-                .max()
-                .unwrap_or(0)
-        };
+        let others = activity.notes().filter(|note| note.author_id != user_id);
         Self {
-            own: newest(true),
-            others: newest(false),
+            own: activity.last_review_time(user_id).unwrap_or(0),
+            others: others.map(|note| note.created).max().unwrap_or(0),
         }
     }
 }
@@ -239,8 +233,10 @@ pub struct Activity {
     pub pushes: Vec<i64>,
     /// When a system note last said it was marked ready (out of Draft); none when none did.
     pub marked_ready: Option<i64>,
-    /// Who approved it.
+    /// Who approved it, as it stands.
     pub approvers: Vec<Approver>,
+    /// The system notes about approvals given and withdrawn.
+    pub approval_notes: Vec<ApprovalNote>,
 }
 
 impl Activity {
@@ -250,6 +246,11 @@ impl Activity {
             .iter()
             .filter_map(|discussion| discussion.marked_ready)
             .max();
+        let approval_notes = discussions
+            .iter()
+            .flat_map(|discussion| &discussion.approval_notes)
+            .copied()
+            .collect();
         let threads = discussions
             .into_iter()
             .filter_map(|discussion| discussion.thread)
@@ -259,6 +260,7 @@ impl Activity {
             pushes,
             marked_ready,
             approvers: Vec::new(),
+            approval_notes,
         }
     }
 
@@ -283,11 +285,7 @@ impl Activity {
         last.peek().is_some() && last.all(by_other)
     }
 
-    /// Whether anyone but `author_id` wrote a note.
-    fn reviewed(&self, author_id: u64) -> bool {
-        self.notes().any(|note| note.author_id != author_id)
-    }
-
+    /// `user_id`'s newest note, whatever they approved ([`Self::last_review_time`] for both).
     pub(super) fn last_note_by(&self, user_id: u64) -> Option<i64> {
         self.notes()
             .filter(|note| note.author_id == user_id)
@@ -303,10 +301,12 @@ impl Activity {
     }
 
     /// How many resolvable threads `user_id` wrote in, once `author_id` or others dealt with them
-    /// all after the user's last note. None when there are none, one is left, or the user made
-    /// the last move by resolving one.
+    /// all after the user's last note. None when there are none, one is left, the user made the
+    /// last move by resolving one, or approved since that note.
     pub(super) fn threads_dealt_with(&self, author_id: u64, user_id: u64) -> Option<usize> {
-        let last_note = self.last_note_by(user_id)?;
+        let Some(LastReview::Note(last_note)) = self.last_review_by(user_id) else {
+            return None;
+        };
         let dealt = self
             .resolvable_threads_of(user_id)
             .map(|thread| thread.dealt_with(author_id, user_id))
@@ -316,14 +316,6 @@ impl Activity {
             .iter()
             .any(|dealt| dealt.at == latest && dealt.by == user_id);
         (latest > last_note && !by_user).then_some(dealt.len())
-    }
-
-    /// Whether `author_id` pushed, or replied in a thread `user_id` wrote in, after `time`.
-    pub(super) fn author_moved_since(&self, author_id: u64, user_id: u64, time: i64) -> bool {
-        self.pushes.iter().any(|&push| push > time)
-            || self.threads.iter().any(|thread| {
-                thread.written_in_by(user_id) && thread.written_after(author_id, time)
-            })
     }
 }
 
@@ -359,15 +351,17 @@ fn to_review_state(activity: &Activity, author_id: u64, user_id: u64) -> ReviewS
     if !activity.reviewed(author_id) {
         return ReviewState::WaitingForReview;
     }
-    let Some(last) = activity.last_note_by(user_id) else {
+    if activity.last_review_by(user_id).is_none() {
         return ReviewState::ReviewedByOthers;
-    };
-    let dealt_with = activity.threads_dealt_with(author_id, user_id).is_some();
-    if dealt_with || activity.author_moved_since(author_id, user_id, last) {
-        ReviewState::ToRecheck
-    } else {
-        ReviewState::WaitingOnAuthor
     }
+    let dealt_with = activity.threads_dealt_with(author_id, user_id).is_some();
+    if dealt_with || !activity.moves_since_review(author_id, user_id).is_empty() {
+        return ReviewState::ToRecheck;
+    }
+    if activity.approved_by(user_id) {
+        return ReviewState::ApprovedByYou;
+    }
+    ReviewState::WaitingOnAuthor
 }
 
 /// The request for page `page` (from 1) of a merge request's discussions.
@@ -394,11 +388,12 @@ pub struct Page<T> {
 }
 
 /// A discussion as read: its thread without system notes (none when only those were left),
-/// and when its last system note saying "marked as ready" was written.
+/// when its last system note saying "marked as ready" was written, and its approval notes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discussion {
     pub thread: Option<Thread>,
     pub marked_ready: Option<i64>,
+    pub approval_notes: Vec<ApprovalNote>,
 }
 
 /// GitLab's system note when a merge request leaves Draft (GitLab 14+; the Draft one ends in
@@ -431,6 +426,12 @@ struct NoteJson {
 }
 
 impl NoteJson {
+    /// The approval given or withdrawn that it tells of, when it is such a system note.
+    fn approval(&self) -> Option<ApprovalNote> {
+        let created = merge_requests::seconds(&self.created_at);
+        ApprovalNote::read(&self.body, self.author.id, created).filter(|_| self.system)
+    }
+
     /// When it was resolved, and by whom, as far as GitLab says.
     fn resolution(&self) -> (Option<i64>, Option<u64>) {
         let at = self.resolved_at.as_deref().map(merge_requests::seconds);
@@ -458,9 +459,11 @@ impl DiscussionJson {
             .filter(|note| note.system && note.body.contains(MARKED_READY))
             .map(|note| merge_requests::seconds(&note.created_at))
             .max();
+        let approval_notes = self.notes.iter().filter_map(NoteJson::approval).collect();
         Discussion {
             thread: self.into_thread(),
             marked_ready,
+            approval_notes,
         }
     }
 
@@ -544,7 +547,8 @@ struct Entry {
     notes: Option<NoteTimes>,
     /// Its reminder as last read (none until read, or when it reminds of nothing).
     reminder: Option<Arc<Reminder>>,
-    /// Its approval words as last read (none until read, or when nobody approved).
+    /// Its approval words as last read (none until read, when nobody approved, or when its state
+    /// says it: [`approvals::shown_in`]).
     approval: Option<Arc<Approval>>,
     /// How many of the user's threads were resolved when last read (none until read, or when
     /// they wrote in none).
@@ -644,12 +648,15 @@ impl ReviewStates {
     }
 
     fn read(&mut self, request: &MergeRequest, activity: &Activity, user_id: u64) {
+        let state = review_state(request, activity, user_id);
+        let approval = approvals::approval_text(&activity.approvers, user_id)
+            .filter(|_| approvals::shown_in(state, &activity.approvers, user_id));
         let entry = Entry {
             updated_at: Some(request.updated_at.clone()),
-            state: review_state(request, activity, user_id),
+            state,
             notes: Some(NoteTimes::of(activity, user_id)),
             reminder: reminders::reminder(request, activity, user_id).map(Arc::new),
-            approval: approvals::approval_text(&activity.approvers, user_id).map(Arc::new),
+            approval: approval.map(Arc::new),
             resolved_threads: ResolvedThreads::of(activity, user_id),
         };
         self.entries

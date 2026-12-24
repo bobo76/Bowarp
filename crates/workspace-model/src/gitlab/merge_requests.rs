@@ -68,8 +68,8 @@ pub struct MergeRequest {
     pub updated: i64,
     /// Its review state, set by [`Board::sections`] (unknown until read).
     pub review: ReviewState,
-    /// Who approved it, as its row says it, set by [`Board::sections`] (none until read, or
-    /// when nobody approved).
+    /// Who approved it, as its row says it, set by [`Board::sections`] (none until read, when
+    /// nobody approved, or when its state says it).
     pub approval: Option<Arc<Approval>>,
     /// How many of the user's threads are resolved, set by [`Board::sections`] (none when its
     /// row doesn't say it).
