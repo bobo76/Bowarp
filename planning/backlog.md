@@ -12,13 +12,7 @@ user would notice; the details after it are for whoever builds it. The target is
 ### Merge Requests
 
 On the Merge Requests page, to shorten the wait between the steps of a review. In order:
-A (the review loop), B (merging), C (reacting to alerts).
-
-#### A. Review loop
-
-- **Add a setting listing whose comments to ignore** (bots such as SonarQube or CI), by username.
-  "Ignore comments from" (empty by default): their notes count in no state, alert, dot or
-  reminder.
+B (merging), C (reacting to alerts).
 
 #### B. Merging
 

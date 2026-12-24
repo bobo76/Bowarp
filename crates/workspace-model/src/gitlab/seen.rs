@@ -57,7 +57,7 @@ type Requests = BTreeMap<u64, Seen>;
 pub struct Seen {
     #[serde(default)]
     pub draft: bool,
-    /// The newest note alerted.
+    /// The newest note alerted, or left out as an ignored user's.
     #[serde(default)]
     pub alerted: i64,
     /// Everything up to this time was read by the user.
@@ -533,6 +533,7 @@ impl<'a> PollCheck<'a> {
             self.asked_to_review(request, &mut seen);
             self.review_news(request, &mut seen);
             self.pipeline_failed(request, &mut seen);
+            self.pass_ignored(request, &mut seen);
             let reminder = self.remind(request, &mut seen);
             reminders.extend(reminder.map(|kind| alert(request, vec![kind])));
             requests.insert(request.iid, seen);
@@ -607,6 +608,7 @@ impl<'a> PollCheck<'a> {
     /// comment's toast covers the threads closed with it.
     fn news_on_mine(&self, request: &MergeRequest, seen: &mut Seen) -> Vec<AlertKind> {
         let comments = self.comments(request, seen);
+        self.pass_ignored(request, seen);
         let mut review = self.review_news(request, seen);
         if comments.is_some() {
             review.retain(|news| *news != AlertKind::NoOpenThreads);
@@ -788,6 +790,14 @@ impl<'a> PollCheck<'a> {
             },
             _ => AlertKind::Comments(unread.len()),
         })
+    }
+
+    /// The comments left out count as alerted: no longer ignored, they bring no old toast.
+    fn pass_ignored(&self, request: &MergeRequest, seen: &mut Seen) {
+        let ignored = self
+            .activity(request)
+            .and_then(|activity| activity.ignored.newest_note);
+        seen.alerted = ignored.map_or(seen.alerted, |time| time.max(seen.alerted));
     }
 
     /// A note or a dated approval by the user reads everything before it.

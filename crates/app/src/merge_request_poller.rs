@@ -21,6 +21,8 @@
 //! own and of those where a thread the user wrote in is open (their review states and approvers),
 //! a few at a time, then the pipeline of each of the user's own (for its alert only); a failed read
 //! keeps what was last read.
+//! The comments of "Ignore comments from" are left out of what was read before anything uses it
+//! (`workspace_model::gitlab::ignored_users`); a change of it reads every merge request again.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
@@ -34,6 +36,7 @@ use jiff::tz::TimeZone;
 use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::approvals::{self, Approver};
 use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
+use workspace_model::gitlab::ignored_users::IgnoredUsers;
 use workspace_model::gitlab::merge_requests::{
     self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, ReviewOrder,
     Sections,
@@ -66,6 +69,8 @@ struct Target {
     projects: Arc<[Project]>,
     /// [`gitlab_token::changes`]: a saved or removed token.
     token_changes: u64,
+    /// "Ignore comments from": left out of what each poll reads.
+    ignored_users: Arc<IgnoredUsers>,
 }
 
 /// The busy state of Refresh and the Retry buttons.
@@ -91,6 +96,8 @@ pub struct MergeRequestPoller {
     board: Board,
     /// "List merge requests I review first", as last followed: the order of [`Self::sections`].
     review_order: ReviewOrder,
+    /// "Ignore comments from", as last followed.
+    ignored_users: IgnoredUsers,
     sections: Arc<Sections>,
     /// The local time (`HH:MM`) of the last good poll.
     updated: Option<SharedString>,
@@ -425,6 +432,7 @@ fn wanted(cx: &App) -> Option<(Target, Duration)> {
         url: url.into(),
         projects: projects.into(),
         token_changes: gitlab_token::changes(cx),
+        ignored_users: Arc::new(settings.ignored_users()),
     };
     Some((target, settings.gitlab_check_minutes.duration()))
 }
@@ -446,6 +454,7 @@ fn sync(cx: &mut App) {
     follow_reminders_switch(cx);
     follow_notify_scope(cx);
     follow_review_order(cx);
+    follow_ignored_users(cx);
     let wanted = wanted(cx);
     let current = cx
         .try_global::<MergeRequestPoller>()
@@ -500,6 +509,21 @@ fn follow_review_order(cx: &mut App) {
         let poller = poller_mut(cx);
         poller.review_order = order;
         poller.list_sections();
+    }
+}
+
+/// "Ignore comments from" changed: every merge request is read again at the next poll, at once
+/// while polling is on ([`Target`]).
+fn follow_ignored_users(cx: &mut App) {
+    let ignored = settings_file::settings(cx).ignored_users();
+    let current = cx
+        .try_global::<MergeRequestPoller>()
+        .map(|poller| poller.ignored_users.clone())
+        .unwrap_or_default();
+    if ignored != current {
+        let poller = poller_mut(cx);
+        poller.ignored_users = ignored;
+        poller.board.read_all_again();
     }
 }
 
@@ -849,12 +873,15 @@ async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcom
     };
     let pipelines =
         read_requests(target, &token, own, fetch, ReviewRequest::read_pipeline, cx).await;
-    Ok(Polled {
+    let polled = Polled {
         user_id,
         projects,
         reviews,
         pipelines,
-    })
+    };
+    let ignored = target.ignored_users.clone();
+    let filtered = cx.background_spawn(async move { polled.without_ignored(&ignored) });
+    Ok(filtered.await)
 }
 
 /// The merge requests of the lists just read whose activity to read ([`Board::stale_reviews`]).

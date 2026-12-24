@@ -94,6 +94,13 @@ not what was already tested. Remove an entry once checked; a failed check become
   sliders disabled and unchanged by a click with the switch off): with the Merge Requests page
   switch off, the Reminders switch and both sliders draw disabled, and the "168 h" label fits.
 
+- Ignore comments from (Windows and Linux against a real GitLab with a bot or second account; tests
+  used canned answers, the row wasn't drawn): on Settings → Merge Requests the field shows after
+  "Check every" with its placeholder readable, and draws disabled, its value kept, with the page
+  switch off. List the other account's username: leaving the field checks at once and its threads
+  leave the states; it comments on yours: no toast, dot or reminder; it approves: the toast and
+  "Approved by 1" show. Empty the field: its threads count again without an old toast.
+
 - Merge request alerts (Windows and Linux against a real GitLab with a second account; tests
   used canned answers and injected alerts): with the page closed, the other account opens a
   merge request in a subscribed project: within one check an info toast titled with it reads

@@ -21,19 +21,22 @@ pub(super) const YOU: &str = "you";
 const APPROVED: &str = "approved this merge request";
 const UNAPPROVED: &str = "unapproved this merge request";
 
-/// Someone who approved: their id and name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Someone who approved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Approver {
     pub id: u64,
+    /// Their name, or their username when it is empty.
     pub name: String,
+    pub username: String,
     /// When (seconds since 1970); none when GitLab doesn't say (older versions).
     pub approved_at: Option<i64>,
 }
 
 /// A system note saying that `user_id` approved, or withdrew their approval.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ApprovalNote {
     pub user_id: u64,
+    pub username: String,
     pub created: i64,
     pub approved: bool,
 }
@@ -41,7 +44,7 @@ pub struct ApprovalNote {
 impl ApprovalNote {
     /// The approval note in a system note's `body`; none when it says something else. The whole
     /// text must match: one phrase holds the other.
-    pub(super) fn read(body: &str, user_id: u64, created: i64) -> Option<Self> {
+    pub(super) fn read(body: &str, user_id: u64, username: &str, created: i64) -> Option<Self> {
         let approved = match body.trim() {
             APPROVED => true,
             UNAPPROVED => false,
@@ -49,6 +52,7 @@ impl ApprovalNote {
         };
         Some(Self {
             user_id,
+            username: username.to_owned(),
             created,
             approved,
         })
@@ -90,11 +94,12 @@ impl ApprovedByJson {
     fn into_approver(self) -> Approver {
         let name = Some(self.user.name)
             .filter(|name| !name.is_empty())
-            .unwrap_or(self.user.username);
+            .unwrap_or_else(|| self.user.username.clone());
         let approved_at = self.approved_at.as_deref().map(merge_requests::seconds);
         Approver {
             id: self.user.id,
             name,
+            username: self.user.username,
             approved_at: approved_at.filter(|&at| at > 0),
         }
     }

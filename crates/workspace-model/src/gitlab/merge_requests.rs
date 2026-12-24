@@ -437,6 +437,11 @@ impl Board {
             .collect()
     }
 
+    /// Read every merge request again at the next poll ([`ReviewStates::read_all_again`]).
+    pub fn read_all_again(&mut self) {
+        self.reviews.read_all_again();
+    }
+
     /// A project's list failed: its last list stays, it is named; a 429 delays the next poll.
     fn project_failed(&mut self, project: Project, failure: Failure) {
         self.project_errors.push((project.path, failure.text()));

@@ -37,8 +37,8 @@ fn thread(resolvable: bool, resolved: bool, notes: &[(u64, i64)]) -> Thread {
         .iter()
         .map(|&(author_id, created)| Note {
             author_id,
-            author: String::new(),
             created,
+            ..Note::default()
         })
         .collect();
     Thread {
@@ -254,8 +254,8 @@ fn open_threads_need_a_thread_of_the_user_still_open_and_the_author_last() {
 fn approved(activity: Activity, approvals: &[(u64, Option<i64>)]) -> Activity {
     let approver = |&(id, approved_at): &(u64, Option<i64>)| Approver {
         id,
-        name: String::new(),
         approved_at,
+        ..Approver::default()
     };
     Activity {
         approvers: approvals.iter().map(approver).collect(),
@@ -331,6 +331,7 @@ fn an_approval_a_push_removed_ends_no_review_yet_but_a_withdrawn_one_does_not() 
         user_id: ADA,
         created,
         approved,
+        ..ApprovalNote::default()
     };
     read.approval_notes = vec![note(200, true)];
     assert_eq!(reminder_state(&asked_of_ada(false), &read, ADA), None);
@@ -393,6 +394,7 @@ fn named(author_id: u64, created: i64, name: &str) -> Note {
         author_id,
         author: name.to_owned(),
         created,
+        ..Note::default()
     }
 }
 

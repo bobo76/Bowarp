@@ -16,7 +16,7 @@ fn approver(id: u64, name: &str) -> Approver {
     Approver {
         id,
         name: name.to_owned(),
-        approved_at: None,
+        ..Approver::default()
     }
 }
 
@@ -33,7 +33,16 @@ fn approvers_read_with_their_names_or_usernames() {
     let approvers = approvals_answer(answer(200, APPROVALS), URL).unwrap();
     assert_eq!(
         approvers,
-        vec![approver(2, "Bob Stone"), approver(3, "carol")]
+        vec![
+            Approver {
+                username: "bob".to_owned(),
+                ..approver(2, "Bob Stone")
+            },
+            Approver {
+                username: "carol".to_owned(),
+                ..approver(3, "carol")
+            },
+        ]
     );
     let nobody = approvals_answer(answer(200, r#"{"approved_by":[]}"#), URL).unwrap();
     assert!(nobody.is_empty());
@@ -58,7 +67,7 @@ fn an_approvals_time_reads_when_gitlab_sends_one() {
 
 #[test]
 fn approval_notes_match_the_whole_text() {
-    let read = |body| ApprovalNote::read(body, ADA, 30).map(|note| note.approved);
+    let read = |body| ApprovalNote::read(body, ADA, "ada", 30).map(|note| note.approved);
     assert_eq!(read("approved this merge request"), Some(true));
     assert_eq!(read("unapproved this merge request"), Some(false));
     assert_eq!(read("I approved this merge request"), None);

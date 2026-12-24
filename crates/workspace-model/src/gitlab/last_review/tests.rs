@@ -9,8 +9,8 @@ const CAROL: u64 = 3;
 fn standing(id: u64, approved_at: Option<i64>) -> Approver {
     Approver {
         id,
-        name: String::new(),
         approved_at,
+        ..Approver::default()
     }
 }
 
@@ -19,6 +19,7 @@ fn approval_note(user_id: u64, created: i64, approved: bool) -> ApprovalNote {
         user_id,
         created,
         approved,
+        ..ApprovalNote::default()
     }
 }
 
@@ -26,8 +27,8 @@ fn approval_note(user_id: u64, created: i64, approved: bool) -> ApprovalNote {
 fn activity(notes: &[(u64, i64)]) -> Activity {
     let note = |&(author_id, created): &(u64, i64)| Note {
         author_id,
-        author: String::new(),
         created,
+        ..Note::default()
     };
     Activity {
         threads: vec![Thread {
