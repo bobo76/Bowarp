@@ -27,7 +27,7 @@ use super::{
     ControlState, DropdownChoices, DropdownOption, SettingsField, SliderRange, dropdown_row,
     gated_slider_row, gated_switch_row, gated_text_row, switch_row, text_row,
 };
-use crate::{gitlab_connection, gitlab_token, project_picker, settings_file};
+use crate::{gitlab_connection, gitlab_token, merge_request_poller, project_picker, settings_file};
 
 mod folder_field;
 
@@ -335,11 +335,7 @@ fn unsubscribe_button(url: String, id: u64, cx: &App) -> AnyElement {
         .xsmall()
         .tooltip("Unsubscribe")
         .disabled(!subscriptions_editable(cx))
-        .on_click(move |_, _, cx| {
-            settings_file::update(cx, |settings| {
-                settings.gitlab_subscriptions.remove(&url, id)
-            })
-        })
+        .on_click(move |_, _, cx| merge_request_poller::unsubscribe(&url, id, cx))
         .into_any_element()
 }
 

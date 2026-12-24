@@ -60,10 +60,15 @@ and the app can attach to them again, like tmux.
   differs; `SessionInfo` carries it on attach. The client keeps it in
   `Session::remote_folder`, apart from `current_folder` (a path on this machine). From a remote
   tab, agents, "New tab" and Duplicate start on the same host in that folder
-  (`launcher::remote_spec`), and the tab shows it.
+  (`launcher::remote_spec`), and the tab shows it. A folder asked for may start with `~`; one that
+  isn't a folder on the server is an error, not a start in the daemon's own folder.
 - **Snapshot** (`term_core::snapshot`): escape sequences that recreate the scrollback, screen,
   colors and attributes, hyperlinks, cursor (position, pending wrap, style) and modes (keypad,
-  mouse, bracketed paste, focus) in a fresh terminal of the same size.
+  mouse, bracketed paste, focus) in a fresh terminal of the same size. The mirror adds what its
+  parser took but doesn't show yet: a half-received sequence or character
+  (`term_core::unfinished`), or the synchronized update in progress.
+- **Session ids** start at a random place in each daemon, so a client reconnecting to one started
+  since gets "no such session" rather than another session.
 - **Slow clients.** A client with more than 32 MiB of output queued is disconnected (it can
   attach again and gets a fresh snapshot), so it never holds up the program or other clients.
 - **Protocol** (`agentws_remote::protocol`): length-prefixed binary frames, a version in the

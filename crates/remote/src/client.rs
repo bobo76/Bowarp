@@ -204,8 +204,10 @@ impl Client {
                 let stderr = String::from_utf8_lossy(&errors.lock().unwrap())
                     .trim()
                     .to_string();
-                // What ssh said explains it better than the stream ending.
-                Err(if stderr.is_empty() {
+                // What ssh said explains it better than the stream ending, but not than the
+                // server refusing the connection (another version): ssh may print a banner.
+                let refused = err.kind() == ErrorKind::ConnectionRefused;
+                Err(if refused || stderr.is_empty() {
                     err
                 } else {
                     io::Error::new(err.kind(), stderr)

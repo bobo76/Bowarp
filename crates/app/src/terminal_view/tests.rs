@@ -1791,3 +1791,46 @@ fn hiding_the_tab_releases_the_reported_buttons(cx: &mut gpui_kit::TestAppContex
 
     assert_eq!(take(), "", "no drag is reported once back");
 }
+
+#[gpui::test]
+fn cancelled_composition_text_is_not_left_drawn(cx: &mut gpui_kit::TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let spec = LaunchSpec::new(SessionKind::Shell, Some("sh".into()), Vec::new(), None);
+    let session = test_sessions::detached_session(1, SessionKind::Shell, Arc::new(|_| {}));
+    let view = cx.new(|cx| TerminalView::from_test_session(session, &spec, cx));
+    let cx = cx.add_empty_window();
+    let redraws = Rc::new(Cell::new(0));
+    let counter = redraws.clone();
+    cx.update(|_, cx| {
+        cx.observe(&view, move |_, _| counter.set(counter.get() + 1))
+            .detach()
+    });
+    let compose = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.replace_and_mark_text_in_range(None, "nihao", None, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    let replace = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.replace_text_in_range(None, "", window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    compose(cx);
+    let before = redraws.get();
+    replace(cx);
+    assert_eq!(redraws.get(), before + 1, "drawn again without the text");
+    replace(cx);
+    assert_eq!(redraws.get(), before + 1, "nothing to take away");
+
+    compose(cx);
+    view.update(cx, |view, _| view.hide());
+    assert!(view.read_with(cx, |view, _| view.marked_text.is_none()));
+}

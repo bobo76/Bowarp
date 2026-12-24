@@ -2,6 +2,7 @@
 //! its bytes can be shown at all, and JSON laid out for reading. Nothing here touches the file
 //! system.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde::de::IgnoredAny;
@@ -188,6 +189,23 @@ pub fn decode_text(bytes: Vec<u8>) -> Result<String, Unviewable> {
     String::from_utf8(bytes).map_err(|_| Unviewable::NotUtf8)
 }
 
+/// `text` without the byte order mark some Windows editors start a UTF-8 file with, which no
+/// parser here takes.
+pub(crate) fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// `text` as it is to be written over `saved`, the file as last read or saved: with CRLF for each
+/// line end when the file has only those (the editor starts a new line with LF). A file with LF,
+/// or both, is written as typed.
+pub fn with_line_ends_of<'a>(text: &'a str, saved: &str) -> Cow<'a, str> {
+    let ends = saved.matches('\n').count();
+    if ends == 0 || saved.matches("\r\n").count() != ends {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace("\r\n", "\n").replace('\n', "\r\n"))
+}
+
 /// Whether saving over the file would drop changes made outside the viewer: the file read now
 /// (`on_disk`) differs from `saved`, the text last read or saved. A file that can't be read
 /// (deleted, say) has nothing to lose.
@@ -218,6 +236,7 @@ impl fmt::Display for JsonError {
 /// `text` laid out with one member per line, indented by two spaces. Keys keep their order and
 /// strings and numbers stay exactly as written.
 pub fn pretty_json(text: &str) -> Result<String, JsonError> {
+    let text = without_bom(text);
     if let Err(err) = serde_json::from_str::<IgnoredAny>(text) {
         // The message ends with " at line L column C", already given apart.
         let message = err.to_string();

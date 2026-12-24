@@ -167,3 +167,37 @@ fn a_snapshot_under_its_limit_is_whole() {
     let full = snapshot(&original);
     assert_eq!(snapshot_within(&original, full.len()), full);
 }
+
+/// The scrollback and the screen as text, a tab's own cell reading as the blank it shows.
+fn shown_text(term: &Term<VoidListener>) -> Vec<String> {
+    let grid = term.grid();
+    let history = grid.history_size() as i32;
+    (-history..grid.screen_lines() as i32)
+        .map(|line| {
+            let row = &grid[Line(line)];
+            (0..grid.columns())
+                .map(|col| match row[Column(col)].c {
+                    '\t' => ' ',
+                    shown => shown,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn text_after_a_tab_character_keeps_its_column() {
+    let original = fed(b"a\tb\tc\r\n\x1b[41m\tred\x1b[0m\r\nend\t", 30, 4);
+    let replayed = fed(&snapshot(&original), 30, 4);
+    assert_eq!(shown_text(&replayed), shown_text(&original));
+    assert_eq!(replayed.grid().cursor.point, original.grid().cursor.point);
+}
+
+#[test]
+fn keeps_a_blank_row_after_a_wrapped_one() {
+    // The wrapped line's second row is erased: blank, but still its continuation.
+    assert_round_trip(b"abcdefghij\r\x1b[K\r\nnext", 8, 4);
+    assert_round_trip(b"abcdefghij\r\x1b[K\r\n\r\nnext", 8, 4);
+    // Also in the scrollback.
+    assert_round_trip(b"abcdefghij\r\x1b[K\r\n1\r\n2\r\n3\r\n4", 8, 3);
+}

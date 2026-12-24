@@ -9,8 +9,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
@@ -32,7 +31,8 @@ use workspace_model::file_view::{self, JsonError, ViewKind};
 use workspace_model::gherkin;
 use workspace_model::links;
 
-use crate::folder_watcher::{FolderWatcher, WatchesFolders};
+use crate::folder_watcher::{FolderWatcher, WatchesFolders, same_path};
+use crate::renames;
 
 mod search;
 
@@ -131,9 +131,12 @@ pub struct FileViewer {
     place: FilePlace,
     /// The last save started. The next one waits for it, so two saves never write at once.
     saving: Option<Task<()>>,
-    /// Shared with the saves of the file shown: set once it is deleted, so one still running off
-    /// the UI thread doesn't write it back. The next file gets a new one (`close_deleted`).
-    file_deleted: Arc<AtomicBool>,
+    /// Where the file shown is, shared with its saves: one still running off the UI thread
+    /// follows a rename and doesn't write a deleted file (`None`) back. The next file shown gets
+    /// a new one.
+    location: Arc<Mutex<Option<PathBuf>>>,
+    /// The tab's folder, from which nested folders are watched ([`FolderWatcher::watch_only`]).
+    watch_root: Option<PathBuf>,
     /// For shortening the folder to `~` in the header.
     home: Option<PathBuf>,
     /// Ctrl+F in the rendered Markdown view and the feature page.
@@ -158,14 +161,21 @@ enum DiskCheck {
 
 /// The file and the text of one save.
 struct Save {
-    path: PathBuf,
+    /// See [`FileViewer::location`].
+    location: Arc<Mutex<Option<PathBuf>>>,
     text: String,
-    /// See [`FileViewer::file_deleted`].
-    file_deleted: Arc<AtomicBool>,
+}
+
+impl Save {
+    /// Where the file is now; `None` once it is deleted.
+    fn path(&self) -> Option<PathBuf> {
+        self.location.lock().unwrap().clone()
+    }
 }
 
 enum SaveOutcome {
-    Written,
+    /// The file and the text it now holds.
+    Written { path: PathBuf, text: String },
     /// Not written: the file changed on disk since it was read.
     ChangedOnDisk,
     /// Not written: the file was deleted from the explorer meanwhile.
@@ -190,9 +200,14 @@ impl WatchesFolders for FileViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.path.as_ref().is_some_and(|open| paths.contains(open)) {
+        let is_open = |open: &PathBuf| paths.iter().any(|path| same_path(path, open));
+        if self.path.as_ref().is_some_and(is_open) {
             self.reload(window, cx);
         }
+    }
+
+    fn on_changes_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload(window, cx);
     }
 }
 
@@ -206,7 +221,8 @@ impl FileViewer {
             rendering: None,
             place: FilePlace::default(),
             saving: None,
-            file_deleted: Arc::default(),
+            location: Arc::default(),
+            watch_root: None,
             home: std::env::home_dir(),
             search: ViewerSearch::default(),
         }
@@ -281,9 +297,43 @@ impl FileViewer {
         let lost = self.path.clone().filter(|_| self.is_dirty());
         // A save that has not begun to write would bring the file back. It still ends, telling
         // whoever waits for it.
-        std::mem::take(&mut self.file_deleted).store(true, Ordering::Relaxed);
+        *self.location.lock().unwrap() = None;
         self.clear(window, cx);
         lost
+    }
+
+    /// The file shown was renamed to `to`: show it there, unsaved edits included. A new
+    /// extension may show it as another kind of file, but not while edits wait.
+    pub(crate) fn follow_rename(
+        &mut self,
+        to: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = |path: &Path| {
+            let name = entry_name(path);
+            (
+                file_view::view_kind(&name),
+                file_view::editor_language(&name),
+            )
+        };
+        let new_kind = self.path().is_some_and(|from| kind(from) != kind(&to));
+        if new_kind && !self.is_dirty() {
+            self.load(to, FilePlace::default(), window, cx);
+            return;
+        }
+        self.forget_image(window, cx);
+        *self.location.lock().unwrap() = Some(to.clone());
+        self.watch(to.parent(), cx);
+        self.path = Some(to);
+        // A read under way was of the old path.
+        self.reload(window, cx);
+        cx.notify();
+    }
+
+    /// Watch the next file's folder as one in `root`.
+    pub(crate) fn set_watch_root(&mut self, root: Option<PathBuf>) {
+        self.watch_root = root;
     }
 
     /// Show no file.
@@ -492,6 +542,7 @@ impl FileViewer {
         self.rendering = None;
         self.place = place;
         self.watch(path.parent(), cx);
+        self.location = Arc::new(Mutex::new(Some(path.clone())));
         self.path = Some(path);
         self.reload(window, cx);
         cx.emit(ViewerEvent::Opened);
@@ -606,7 +657,7 @@ impl FileViewer {
                 previous.await;
             }
             // Read now: the save waited for has just changed the text last saved.
-            let saved = this.update(cx, |viewer, _| viewer.saved_text(&save.path));
+            let saved = this.update(cx, |viewer, _| viewer.saved_text(&save));
             let Ok(Some(saved)) = saved else {
                 let _ = cx.update(|_, cx| on_fail(cx));
                 return;
@@ -625,19 +676,22 @@ impl FileViewer {
 
     /// What a save writes now: the file shown and the editor's text.
     fn save_request(&self, cx: &App) -> Option<Save> {
-        let path = self.path.clone()?;
         let text = self.open_file()?.editor.read(cx).value().to_string();
         Some(Save {
-            path,
+            location: self.location.clone(),
             text,
-            file_deleted: self.file_deleted.clone(),
         })
     }
 
-    /// The text of `path` as last read or saved, while it is the file shown.
-    fn saved_text(&self, path: &Path) -> Option<String> {
+    /// Whether `save` is of the file shown.
+    fn is_shown(&self, save: &Save) -> bool {
+        Arc::ptr_eq(&self.location, &save.location)
+    }
+
+    /// The text of `save`'s file as last read or saved, while it is the file shown.
+    fn saved_text(&self, save: &Save) -> Option<String> {
         let file = self.open_file()?;
-        (self.path.as_deref() == Some(path)).then(|| file.saved.clone())
+        self.is_shown(save).then(|| file.saved.clone())
     }
 
     fn finish_save(
@@ -649,17 +703,17 @@ impl FileViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.path.as_ref() == Some(&save.path);
+        let shown = self.is_shown(&save);
         match outcome {
-            SaveOutcome::Written => {
+            SaveOutcome::Written { path, text } => {
                 if shown && let Some(file) = self.open_file_mut() {
                     // Edits typed while the file was written are still unsaved.
                     file.dirty = file.editor.read(cx).value().as_str() != save.text;
-                    file.saved = save.text;
+                    file.saved = text;
                     self.refresh_edited_rendered(window, cx);
                     cx.notify();
                 }
-                cx.emit(ViewerEvent::Saved(save.path));
+                cx.emit(ViewerEvent::Saved(path));
                 then(self, window, cx);
             }
             SaveOutcome::ChangedOnDisk if shown => self.ask_overwrite(then, on_fail, window, cx),
@@ -711,8 +765,10 @@ impl FileViewer {
     /// The watch is added off the UI thread (slow on a network or WSL path); one that failed
     /// is tried again at the next file opened.
     fn watch(&self, folder: Option<&Path>, cx: &App) {
+        let folders = folder.map(Path::to_path_buf).into_iter().collect();
         self.watcher
-            .watch_only(folder.map(Path::to_path_buf).into_iter().collect(), cx);
+            .watch_only(folders, self.watch_root.as_deref(), cx)
+            .detach();
     }
 
     /// Read the file shown (again) off the UI thread, replacing (cancelling) a read still
@@ -742,6 +798,8 @@ impl FileViewer {
             return;
         }
         match read {
+            // Renamed to an image's name while edits waited: they stay until saved.
+            FileRead::Image(_) if self.is_dirty() => return,
             FileRead::Image(checked) => {
                 // Decoded again on the next paint: the file may have changed.
                 self.forget_image(window, cx);
@@ -1606,17 +1664,20 @@ fn read_file(path: &Path) -> FileRead {
 /// was read. In place, not through a renamed temporary file: that would replace a symlink with
 /// a file and drop the file's permissions and owner.
 fn write_file(save: &Save, saved: &str, check: DiskCheck) -> SaveOutcome {
-    if check == DiskCheck::KeepChanges && file_view::changed_on_disk(saved, fs::read(&save.path)) {
+    let changed = |path: PathBuf| file_view::changed_on_disk(saved, fs::read(path));
+    if check == DiskCheck::KeepChanges && save.path().is_some_and(changed) {
         return SaveOutcome::ChangedOnDisk;
     }
-    // After the read, which is slow on a network share.
-    if save.file_deleted.load(Ordering::Relaxed) {
-        return SaveOutcome::FileDeleted;
-    }
-    match fs::write(&save.path, &save.text) {
-        Ok(()) => SaveOutcome::Written,
-        Err(err) => SaveOutcome::Failed(err.to_string()),
-    }
+    let text = file_view::with_line_ends_of(&save.text, saved).into_owned();
+    // The path is asked again after the read, which is slow on a network share.
+    let outcome = renames::write_in_place(
+        || save.path(),
+        |path| match fs::write(&path, &text) {
+            Ok(()) => SaveOutcome::Written { path, text },
+            Err(err) => SaveOutcome::Failed(err.to_string()),
+        },
+    );
+    outcome.unwrap_or(SaveOutcome::FileDeleted)
 }
 
 /// The file's text, or why it is not shown.

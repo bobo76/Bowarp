@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
 use term_core::{LaunchSpec, SessionKind};
-use workspace_model::{SavedKind, SavedTab, TabMeta, TabsState, WorkspaceFeatures};
+use workspace_model::{
+    SavedKind, SavedTab, TabMeta, TabsState, WorkspaceFeatures, settings_backup_path,
+};
 
 use crate::launcher;
 use crate::window_bounds::config_file;
@@ -19,17 +21,55 @@ fn state_path() -> Option<PathBuf> {
     config_file("tabs.json")
 }
 
-/// The tabs saved at the last close; `None` when nothing usable was saved, or when
-/// "Restore previous tabs" is off (the file is then left unread and unchanged).
-pub fn load(features: WorkspaceFeatures) -> Option<TabsState> {
-    load_from(&state_path()?, features)
+/// What reading the tabs saved at the last close found.
+#[derive(Debug, PartialEq)]
+pub enum TabsLoad {
+    /// Nothing saved, or "Restore previous tabs" is off (the file is then left unread and
+    /// unchanged).
+    Nothing,
+    Tabs(TabsState),
+    /// The file can't be used.
+    Broken {
+        /// Says so, and where the file is.
+        warning: String,
+        /// It was moved aside: saving replaces nothing. Otherwise nothing may be saved.
+        saves: bool,
+    },
 }
 
-fn load_from(path: &Path, features: WorkspaceFeatures) -> Option<TabsState> {
+pub fn load(features: WorkspaceFeatures) -> TabsLoad {
+    state_path().map_or(TabsLoad::Nothing, |path| load_from(&path, features))
+}
+
+fn load_from(path: &Path, features: WorkspaceFeatures) -> TabsLoad {
     if !features.loads_tabs() {
-        return None;
+        return TabsLoad::Nothing;
     }
-    TabsState::load(path)
+    match TabsState::load(path) {
+        Ok(state) => state.map_or(TabsLoad::Nothing, TabsLoad::Tabs),
+        Err(err) => set_aside(path, &err),
+    }
+}
+
+/// Move the unusable tabs file to its backup, which replaces an older one, so the next save
+/// doesn't lose the tabs in it.
+fn set_aside(path: &Path, reason: &io::Error) -> TabsLoad {
+    let backup = settings_backup_path(path);
+    let problem = format!("Couldn't restore the tabs: {reason}.");
+    match std::fs::rename(path, &backup) {
+        Ok(()) => TabsLoad::Broken {
+            warning: format!("{problem} The file was kept as {}.", backup.display()),
+            saves: true,
+        },
+        Err(err) => TabsLoad::Broken {
+            warning: format!(
+                "{problem} Tabs aren't saved until {} is fixed or removed and the app restarted \
+                 (it couldn't be moved aside: {err}).",
+                path.display()
+            ),
+            saves: false,
+        },
+    }
 }
 
 /// One FIFO writer for the owning instance. Snapshots contain no GPUI entities; serialization

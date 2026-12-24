@@ -807,6 +807,7 @@ impl TerminalView {
         self.visible = false;
         self.history_popup = None;
         self.link_hover = LinkHover::default();
+        self.marked_text = None;
         self.close_context_menu();
         self.release_pointer();
         // A wakeup sent before the next paint would never be acknowledged by `prepaint`.
@@ -1089,6 +1090,7 @@ impl TerminalView {
         self.search.invalidate();
         self.track_activity(cx);
         self.refresh_link_hover(cx);
+        self.put_pick_if_shown(cx);
         if !self.visible {
             // Nothing paints, so re-arm here to keep hearing about output.
             self.session.ack_wakeup();
@@ -1780,7 +1782,9 @@ impl EntityInputHandler for TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.marked_text = None;
+        if self.marked_text.take().is_some() {
+            cx.notify();
+        }
         if !text.is_empty() {
             self.send_input(Cow::Owned(text.as_bytes().to_vec()), cx);
         }

@@ -794,3 +794,43 @@ fn an_accepted_connection_restarts_the_idle_time() {
     server.connection_accepted();
     assert!(server.idle_for().unwrap() < Duration::from_millis(50));
 }
+
+#[test]
+fn a_restarted_server_does_not_give_an_earlier_ones_session_ids() {
+    let (before, _, _) = connect(&Server::new());
+    let old = before.spawn(shell(None), size(40, 6), quiet()).unwrap();
+    let (after, _, _) = connect(&Server::new());
+    let new = after.spawn(shell(None), size(40, 6), quiet()).unwrap();
+    assert_ne!(old.info.id, new.info.id);
+    // So the tab of the session that is gone doesn't take over the new one.
+    let again = after.reattach(old.info.id, size(40, 6), quiet()).unwrap();
+    assert!(again.is_none());
+}
+
+#[test]
+fn a_session_in_a_folder_that_is_not_one_is_refused() {
+    let (client, _, _) = connect(&Server::new());
+    for folder in ["/nonexistent/agentws", "~/nonexistent-agentws"] {
+        let spec = SpawnSpec {
+            cwd: Some(folder.into()),
+            ..shell(None)
+        };
+        let error = client.spawn(spec, size(40, 6), quiet()).err().unwrap();
+        assert!(error.to_string().contains(folder), "{error}");
+    }
+    assert!(client.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_tilde_starts_the_session_in_the_home_folder() {
+    let (client, _, _) = connect(&Server::new());
+    let spec = SpawnSpec {
+        cwd: Some("~".into()),
+        ..shell(Some("pwd -P; read line"))
+    };
+    let remote = client.spawn(spec, size(80, 6), quiet()).unwrap();
+    let home = std::fs::canonicalize(std::env::home_dir().unwrap()).unwrap();
+    wait_until("the folder", || {
+        screen_contains(&remote, home.to_str().unwrap())
+    });
+}

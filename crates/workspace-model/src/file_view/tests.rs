@@ -186,3 +186,20 @@ fn only_a_readable_file_with_other_text_has_changed_on_disk() {
         Err(io::ErrorKind::NotFound.into())
     ));
 }
+
+#[test]
+fn json_after_a_byte_order_mark_is_valid() {
+    assert_eq!(
+        pretty_json("\u{feff}{\"a\":1}").unwrap(),
+        "{\n  \"a\": 1\n}"
+    );
+}
+
+#[test]
+fn only_a_file_with_crlf_alone_gets_it_for_new_lines() {
+    let typed = "a\r\nnew\nb\r\n";
+    assert_eq!(with_line_ends_of(typed, "a\r\nb\r\n"), "a\r\nnew\r\nb\r\n");
+    for saved in ["a\nb\n", "a\r\nb\n", "one line", ""] {
+        assert_eq!(with_line_ends_of(typed, saved), typed, "{saved:?}");
+    }
+}

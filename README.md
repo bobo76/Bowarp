@@ -539,7 +539,7 @@ list keys are fixed (not on the Keyboard settings page).
 F2 in the list renames the selected tab (not while the ring is on the Settings row); Enter or
 Escape in the name editor gives the keyboard back to the list (to the terminal when the rename
 hides the tab from the search), while clicking elsewhere keeps
-the name and leaves the keyboard where the click put it. Its key can be changed ("Rename tab"
+the name (if you changed it) and leaves the keyboard where the click put it. Its key can be changed ("Rename tab"
 on the Keyboard settings page); it only works while the list has the keyboard.
 Selecting a tab the search hides (Ctrl+1..9, Ctrl+Tab, the attention jump) also clears it.
 

@@ -283,3 +283,9 @@ fn page_has_the_markdown_and_the_language() {
     assert_eq!(page.language.as_deref(), Some("Deutsch"));
     assert_eq!(page.markdown, r"# Funktionalität: f");
 }
+
+#[test]
+fn a_byte_order_mark_before_the_feature_is_ignored() {
+    let text = "\u{feff}Feature: Login\n  Scenario: Ok\n    Given a user\n";
+    assert_eq!(parse(text).unwrap(), parse(&text[3..]).unwrap());
+}

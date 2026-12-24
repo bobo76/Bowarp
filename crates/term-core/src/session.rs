@@ -26,6 +26,7 @@ use crate::palette::Palette;
 use crate::prompt::{
     ExecutedCommand, MarkedPty, OutputTap, PromptEvent, PromptInput, PromptTracker,
 };
+use crate::snapshot::shown_char;
 use workspace_model::{AgentId, SessionKind, apply_environment};
 
 /// How long a closed session's child has to exit after SIGHUP before it is killed.
@@ -720,7 +721,7 @@ fn row_text(row: &Row<Cell>) -> String {
         {
             continue;
         }
-        text.push(cell.c);
+        text.push(shown_char(cell));
         if let Some(extra) = cell.zerowidth() {
             text.extend(extra);
         }

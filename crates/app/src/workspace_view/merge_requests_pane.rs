@@ -4,8 +4,10 @@
 //! something new or a reminder not seen on the row and the title-bar button
 //! (docs/ux-decisions.md "Merge Requests page").
 
+use std::collections::HashMap;
 use std::fmt::Display;
 use std::path::PathBuf;
+use std::sync::Weak;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::{Notification, NotificationDelivery};
@@ -55,6 +57,9 @@ pub(super) struct MergeRequestsPane {
     new_count: usize,
     /// [`merge_request_poller::counts_a_reminder`] as last drawn (the tooltip's words).
     counts_reminder: bool,
+    /// The working trees (their top folders) a run checks its branch out in, or asks about it:
+    /// each held by its [`checkout`], so it is free however that ends.
+    checkouts: HashMap<PathBuf, Weak<()>>,
 }
 
 /// Keys the alert toasts: one per merge request, one summary.

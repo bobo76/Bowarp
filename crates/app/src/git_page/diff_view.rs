@@ -54,6 +54,8 @@ const LINE_BAR_WIDTH: f32 = 2.;
 const SCROLLBAR_ROOM: f32 = 16.;
 /// Background alpha of a hunk's header band.
 const HUNK_BG_ALPHA: f32 = 0.08;
+const CONFLICT_TEXT: &str = "This file has merge conflicts, which don't show here. \
+    Resolve them in an editor, then stage the file.";
 const NO_NEWLINE_TEXT: &str = "No newline at end of file";
 /// The diff header's note on a file whose lines can't be staged one by one.
 pub(super) const WHOLE_FILE_NOTE: &str = "Stage the whole file";
@@ -65,6 +67,7 @@ pub(super) struct ShownDiff {
     orig_path: Option<String>,
     /// Lines can be staged one by one: the file can, and its diff shows lines.
     by_line: bool,
+    conflicted: bool,
     result: Result<FileDiff, String>,
     /// The changed parts of its changed lines, as read with `highlight`.
     changed_text: ChangedText,
@@ -97,6 +100,7 @@ impl ShownDiff {
             path: read.path,
             orig_path: read.orig_path,
             by_line: read.by_line && !changed.is_empty(),
+            conflicted: read.conflicted,
             result: read.result,
             changed_text: read.changed_text,
             highlight: read.highlight,
@@ -176,6 +180,9 @@ impl ShownDiff {
                 "This diff is too large to show (over {} MB). The file can be staged whole.",
                 git::MAX_DIFF_BYTES / BYTES_PER_MB
             )),
+            Ok(FileDiff::Text(diff)) if diff.hunks.is_empty() && self.conflicted => {
+                Some(CONFLICT_TEXT.into())
+            }
             Ok(FileDiff::Text(diff)) if diff.hunks.is_empty() => {
                 Some("No changes in the content (mode or rename only).".into())
             }

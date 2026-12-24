@@ -31,6 +31,7 @@ mod processes;
 mod project_folders;
 mod project_picker;
 mod remote_hosts;
+mod renames;
 mod scrollbar;
 mod settings_file;
 mod settings_page;
@@ -61,6 +62,7 @@ use workspace_model::{AgentId, HOOK_PROGRAM_ENV, StartError, agents, folder_fall
 
 use crate::hooks::AgentHooks;
 use crate::instance_lock::InstanceLock;
+use crate::tabs_file::TabsLoad;
 use crate::workspace_view::{TabOwnership, WorkspaceView};
 
 /// Usage: `agent-workspace [--remote <host>] [shell|claude|copilot] [project-dir]`. `None`
@@ -359,8 +361,17 @@ fn restore_or_open_first_tab(
     cx: &mut Context<WorkspaceView>,
 ) {
     let restored = initial.ownership == TabOwnership::Owner
-        && tabs_file::load(settings_file::workspace_features(cx))
-            .is_some_and(|state| workspace.restore(state, window, cx));
+        && match tabs_file::load(settings_file::workspace_features(cx)) {
+            TabsLoad::Nothing => false,
+            TabsLoad::Tabs(state) => workspace.restore(state, window, cx),
+            TabsLoad::Broken { warning, saves } => {
+                workspace.warn_until_dismissed(warning, window, cx);
+                if !saves {
+                    workspace.stop_saving_tabs();
+                }
+                false
+            }
+        };
     let (requested, remote) = match initial.requested {
         Ok(Some(spec)) if spec.host.is_some() => (Ok(None), Some(spec)),
         requested => (requested, None),

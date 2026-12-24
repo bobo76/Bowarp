@@ -181,6 +181,7 @@ fn reads_staged_unstaged_and_untracked_diffs() {
         orig_path: None,
         staged,
         unstaged,
+        repository: false,
     };
     let a = file("a.txt", Some(Change::Modified), Some(Change::Modified));
 
@@ -218,6 +219,7 @@ fn a_diff_over_the_limit_reads_as_too_large() {
         orig_path: None,
         staged: None,
         unstaged: Some(Change::Untracked),
+        repository: false,
     };
 
     assert_eq!(

@@ -12,7 +12,11 @@ use crate::workspace_view::tests::{PanesHarness, wait_for_exit};
 use crate::workspace_view::{RenameOrigin, RenameTarget};
 
 /// `count` tabs, the first selected with the keyboard on its terminal.
-fn harness(name: &str, count: usize, cx: &mut gpui_kit::TestAppContext) -> PanesHarness {
+pub(in crate::workspace_view) fn harness(
+    name: &str,
+    count: usize,
+    cx: &mut gpui_kit::TestAppContext,
+) -> PanesHarness {
     let mut h = PanesHarness::new(name, cx);
     let workspace = h.workspace.clone();
     h.cx.update(|window, cx| {
@@ -30,7 +34,7 @@ fn harness(name: &str, count: usize, cx: &mut gpui_kit::TestAppContext) -> Panes
 }
 
 /// Write `name` in the harness folder and show it in tab `index`.
-fn show(h: &mut PanesHarness, index: usize, name: &str) -> PathBuf {
+pub(in crate::workspace_view) fn show(h: &mut PanesHarness, index: usize, name: &str) -> PathBuf {
     let file = h.folder.join(name);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "text").unwrap();
@@ -38,7 +42,7 @@ fn show(h: &mut PanesHarness, index: usize, name: &str) -> PathBuf {
     file
 }
 
-fn show_path(h: &mut PanesHarness, index: usize, file: PathBuf) {
+pub(in crate::workspace_view) fn show_path(h: &mut PanesHarness, index: usize, file: PathBuf) {
     let workspace = h.workspace.clone();
     h.cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
@@ -49,14 +53,14 @@ fn show_path(h: &mut PanesHarness, index: usize, file: PathBuf) {
     h.cx.run_until_parked();
 }
 
-fn viewer(h: &mut PanesHarness, index: usize) -> Entity<FileViewer> {
+pub(in crate::workspace_view) fn viewer(h: &mut PanesHarness, index: usize) -> Entity<FileViewer> {
     h.workspace.read_with(&h.cx, |workspace, _| {
         let viewer = workspace.tabs[index].viewer.as_ref();
         viewer.expect("the tab has a viewer").view.clone()
     })
 }
 
-fn edit(h: &mut PanesHarness, index: usize) {
+pub(in crate::workspace_view) fn edit(h: &mut PanesHarness, index: usize) {
     let viewer = viewer(h, index);
     h.cx.update(|window, cx| {
         viewer.update(cx, |viewer, cx| viewer.edit_for_test("edited", window, cx))
@@ -97,7 +101,7 @@ fn open_viewers(h: &mut PanesHarness) -> Vec<bool> {
     })
 }
 
-fn toasts(h: &mut PanesHarness) -> usize {
+pub(in crate::workspace_view) fn toasts(h: &mut PanesHarness) -> usize {
     h.cx.update(|window, cx| window.notifications(cx).len())
 }
 
@@ -121,7 +125,7 @@ fn delete(h: &mut PanesHarness, path: PathBuf) {
     settle(h);
 }
 
-fn settle(h: &mut PanesHarness) {
+pub(in crate::workspace_view) fn settle(h: &mut PanesHarness) {
     h.cx.run_until_parked();
     h.cx.executor().advance_clock(Duration::from_secs(1));
     h.cx.run_until_parked();
@@ -199,7 +203,7 @@ fn naming_harness(name: &str, cx: &mut gpui_kit::TestAppContext) -> (PanesHarnes
     (h, file)
 }
 
-fn draw(h: &mut PanesHarness) {
+pub(in crate::workspace_view) fn draw(h: &mut PanesHarness) {
     h.cx.run_until_parked();
     h.cx.update(|window, cx| window.draw(cx).clear(cx));
     h.cx.run_until_parked();
@@ -368,7 +372,7 @@ fn a_save_that_has_not_written_yet_does_not_bring_the_deleted_file_back(
 }
 
 /// Start saving the first tab's file. Returns whether the save has failed.
-fn save(h: &mut PanesHarness) -> Rc<Cell<bool>> {
+pub(in crate::workspace_view) fn save(h: &mut PanesHarness) -> Rc<Cell<bool>> {
     let viewer = viewer(h, 0);
     let failed = Rc::new(Cell::new(false));
     let told = failed.clone();
@@ -383,7 +387,7 @@ fn save(h: &mut PanesHarness) -> Rc<Cell<bool>> {
 /// Delete `file` and report it as the explorer does, with nothing else run in between.
 fn delete_at_once(h: &mut PanesHarness, file: &Path) {
     fs::remove_file(file).unwrap();
-    let (workspace, entry) = (h.workspace.clone(), DeletedEntry::for_test(file.into()));
+    let (workspace, entry) = (h.workspace.clone(), GoneEntry::for_test(file.into()));
     h.cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.close_deleted_viewers(&entry, window, cx)

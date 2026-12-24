@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::file_view::without_bom;
 use crate::layout::{SavedGroup, SavedItem, SavedLayout};
 use crate::window_state::write_private_atomic;
 use crate::{AgentId, TabColor, TabMeta};
@@ -96,11 +97,19 @@ pub struct TabsState {
     pub selected: Option<usize>,
 }
 
+fn invalid_file() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "not a valid tabs file")
+}
+
 impl TabsState {
-    /// The state saved at `path`; `None` when the file is missing, unreadable or not valid
-    /// JSON.
-    pub fn load(path: &Path) -> Option<Self> {
-        Self::from_json(&fs::read_to_string(path).ok()?)
+    /// The state saved at `path`; `None` when there is no file, an error when it can't be
+    /// read or isn't valid (`InvalidData`): it then still holds the user's tabs.
+    pub fn load(path: &Path) -> io::Result<Option<Self>> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::from_json(&text).map(Some).ok_or_else(invalid_file),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     /// Write atomically, creating the folder and using owner-only permissions on Unix. Fails
@@ -142,16 +151,8 @@ impl TabsState {
     /// back only when one was removed. A missing file is nothing to do; a file that exists but
     /// can't be read or parsed is an error and is left untouched.
     pub fn scrub_file(path: &Path, only: Option<&str>) -> io::Result<()> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err),
-        };
-        let Some(mut state) = Self::from_json(&text) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "not a valid tabs file",
-            ));
+        let Some(mut state) = Self::load(path)? else {
+            return Ok(());
         };
         if !state.scrub_last_commands(only) {
             return Ok(());
@@ -168,7 +169,7 @@ impl TabsState {
     /// this version can't read (a kind or a color from a newer version) is dropped, or loses
     /// only its color, so the next save keeps every other tab.
     pub fn from_json(text: &str) -> Option<Self> {
-        let lenient: LenientState = serde_json::from_str(text).ok()?;
+        let lenient: LenientState = serde_json::from_str(without_bom(text)).ok()?;
         let mut tabs = TabReader::new(lenient.selected);
         let pinned = lenient
             .layout

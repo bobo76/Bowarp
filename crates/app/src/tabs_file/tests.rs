@@ -75,7 +75,7 @@ fn started_writer_scrubs_the_file_and_reports_unreadable_files() {
     .unwrap();
     writer.scrub_last_commands(None);
     writer.finish();
-    assert_eq!(TabsState::load(&path), Some(state(None)));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(state(None)));
     assert!(reports.try_recv().is_err());
     std::fs::write(&path, "garbage").unwrap();
     let (reported, reports) = mpsc::channel();
@@ -152,7 +152,7 @@ fn writer_drop_flushes_deletion_and_cannot_overwrite_the_next_owner() {
     writer.save(state(Some("cargo build")));
     writer.save(state(None));
     drop(writer);
-    assert_eq!(TabsState::load(&path), Some(state(None)));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(state(None)));
 
     let writer = TabsWriter::start(path.clone(), |message| panic!("{message}")).unwrap();
     writer.save(state(Some("old owner")));
@@ -161,7 +161,7 @@ fn writer_drop_flushes_deletion_and_cannot_overwrite_the_next_owner() {
     next_owner.save(&path).unwrap();
     writer.save(state(Some("must not resurrect")));
     drop(writer);
-    assert_eq!(TabsState::load(&path), Some(next_owner));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(next_owner));
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn writer_reports_storage_failure_and_keeps_processing() {
     fs::remove_dir(&path).unwrap();
     writer.save(state(None));
     writer.finish();
-    assert_eq!(TabsState::load(&path), Some(state(None)));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(state(None)));
     assert!(errors.try_recv().is_err());
 }
 
@@ -308,10 +308,10 @@ fn restore_off_neither_reads_nor_changes_the_tabs_file() {
             ..Settings::default()
         })
     };
-    assert_eq!(load_from(&path, with(false)), None);
+    assert_eq!(load_from(&path, with(false)), TabsLoad::Nothing);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     // Turned on again: the retained snapshot is restored.
-    assert_eq!(load_from(&path, with(true)), Some(state));
+    assert_eq!(load_from(&path, with(true)), TabsLoad::Tabs(state));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -345,4 +345,42 @@ fn non_utf8_folders_are_not_saved() {
         selected: Some(0),
     };
     assert_eq!(TabsState::from_json(&state.to_json()), Some(state));
+}
+
+#[test]
+fn a_broken_tabs_file_is_moved_aside_and_reported() {
+    let root = TestDir::new("broken");
+    let path = root.0.join("tabs.json");
+    let restoring = WorkspaceFeatures::from_settings(&workspace_model::Settings::default());
+    assert_eq!(
+        load_from(&path, restoring),
+        TabsLoad::Nothing,
+        "no file yet"
+    );
+
+    fs::write(&path, "{ half written").unwrap();
+    let TabsLoad::Broken { warning, saves } = load_from(&path, restoring) else {
+        panic!("not reported");
+    };
+    let backup = root.0.join("tabs.json.bak");
+    assert!(warning.contains(&backup.display().to_string()), "{warning}");
+    assert!(saves, "the next tabs have a file of their own");
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "{ half written");
+}
+
+#[test]
+fn a_broken_tabs_file_that_cannot_be_moved_is_not_saved_over() {
+    let root = TestDir::new("stuck");
+    let path = root.0.join("tabs.json");
+    fs::write(&path, "{ half written").unwrap();
+    // A folder with something in it can't be replaced by the file.
+    fs::create_dir_all(root.0.join("tabs.json.bak").join("kept")).unwrap();
+    let restoring = WorkspaceFeatures::from_settings(&workspace_model::Settings::default());
+    let load = load_from(&path, restoring);
+    assert!(
+        matches!(load, TabsLoad::Broken { saves: false, .. }),
+        "{load:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{ half written");
 }

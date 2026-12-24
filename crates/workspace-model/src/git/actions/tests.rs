@@ -535,6 +535,7 @@ fn unstaged(path: &str, change: Change) -> FileStatus {
         orig_path: None,
         staged: None,
         unstaged: Some(change),
+        repository: false,
     }
 }
 
@@ -596,4 +597,49 @@ fn locates_a_repository_whose_folder_name_ends_in_a_space() {
     }
     let repo = locate(&folder).unwrap();
     assert_eq!(repo.root.file_name().unwrap(), "project ");
+}
+
+#[test]
+fn a_nested_repository_is_not_discardable() {
+    let Some(repo) = committed_repo() else {
+        return;
+    };
+    let nested = repo.0.join("vendor");
+    fs::create_dir(&nested).unwrap();
+    assert!(git(&nested, &["init", "-q"]));
+    fs::write(nested.join("work.txt"), "work\n").unwrap();
+    let status = read_status(&repo.0).unwrap();
+    assert_eq!(status.files[0].path, "vendor/");
+
+    // `git clean` skips it, so discarding it would do nothing.
+    assert!(!status.files[0].discardable());
+    assert_eq!(discard_prompt(&[&status.files[0]]), None);
+}
+
+#[test]
+fn a_moved_submodule_is_not_discardable() {
+    let (Some(repo), Some(library)) = (committed_repo(), committed_repo()) else {
+        return;
+    };
+    let source = library.0.to_str().unwrap();
+    let add = [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        source,
+        "lib",
+    ];
+    assert!(git(&repo.0, &add));
+    assert!(git(&repo.0, &["commit", "-q", "-m", "submodule"]));
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "moved"];
+    assert!(git(&repo.0.join("lib"), &[&identity[..], &commit].concat()));
+    let status = read_status(&repo.0).unwrap();
+    assert_eq!(status.files[0].path, "lib");
+    assert_eq!(status.files[0].unstaged, Some(Change::Modified));
+
+    // `git restore` leaves a submodule's checkout alone.
+    assert!(!status.files[0].discardable());
 }

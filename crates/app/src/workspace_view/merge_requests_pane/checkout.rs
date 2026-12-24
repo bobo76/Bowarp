@@ -4,7 +4,8 @@
 //! it is busy, the fetch and switch off the UI thread under a "Checking out" toast; the tab
 //! opens only once the branch is checked out.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
@@ -18,6 +19,9 @@ use super::super::git_pane::branch_switch::{
 };
 use super::folder_run::Branch;
 
+const TREE_BUSY: &str = "Another merge request's branch is being checked out in this folder. \
+    Run this one once that has ended.";
+
 /// Keys the "Checking out <branch>…" toast, by the working tree's top folder and the branch.
 struct CheckingOut;
 
@@ -26,6 +30,8 @@ struct PendingCheckout {
     run: AgentRun,
     folder: PathBuf,
     top: PathBuf,
+    /// Keeps other runs out of the working tree until this one ended.
+    _claim: Arc<()>,
 }
 
 impl PendingCheckout {
@@ -57,9 +63,16 @@ impl WorkspaceView {
         if let Some(reason) = run.checkout_refusal() {
             return window.push_notification(Notification::error(reason), cx);
         }
+        let Some(claim) = self.claim_working_tree(&top) else {
+            return window.push_notification(Notification::error(TREE_BUSY), cx);
+        };
         let in_use = self.in_use(cx);
-        let run = run.clone();
-        let pending = PendingCheckout { run, folder, top };
+        let pending = PendingCheckout {
+            run: run.clone(),
+            folder,
+            top,
+            _claim: claim,
+        };
         cx.spawn_in(window, async move |workspace, cx| {
             let (pending, before) = cx
                 .background_spawn(async move {
@@ -72,6 +85,19 @@ impl WorkspaceView {
             });
         })
         .detach();
+    }
+
+    /// Take the working tree at `top` for one checkout; `None` while another has it: both would
+    /// succeed, and the first run's agent work on the second's branch.
+    fn claim_working_tree(&mut self, top: &Path) -> Option<Arc<()>> {
+        let checkouts = &mut self.merge_requests.checkouts;
+        checkouts.retain(|_, claim| claim.strong_count() > 0);
+        if checkouts.contains_key(top) {
+            return None;
+        }
+        let claim = Arc::new(());
+        checkouts.insert(top.to_path_buf(), Arc::downgrade(&claim));
+        Some(claim)
     }
 
     /// Say why the working tree can't switch, or ask about what is in use in it, or check out.
@@ -147,7 +173,7 @@ impl WorkspaceView {
 
 /// Why the working tree at `top` can't switch, else what of `in_use` is in it. Runs `git`:
 /// off the UI thread.
-fn before_checkout(top: &std::path::Path, in_use: Vec<(PathBuf, InUse)>) -> BeforeCheckout {
+fn before_checkout(top: &Path, in_use: Vec<(PathBuf, InUse)>) -> BeforeCheckout {
     match git::tree_blocker(top) {
         Some(reason) => BeforeCheckout::Blocked(reason),
         None => BeforeCheckout::InUse(in_working_tree(in_use, top)),

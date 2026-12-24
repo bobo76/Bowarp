@@ -9,11 +9,11 @@ use gpui_kit::{App, Context, Entity, Window};
 use workspace_model::file_tree::entry_name;
 
 use super::WorkspaceView;
-use crate::file_explorer::DeletedEntry;
+use crate::file_explorer::GoneEntry;
 use crate::file_viewer::FileViewer;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 impl WorkspaceView {
     /// Close every tab's viewer showing a file that went with `entry`, without asking about
@@ -21,7 +21,7 @@ impl WorkspaceView {
     /// only when the viewer in sight closed and nothing else is using it.
     pub(super) fn close_deleted_viewers(
         &mut self,
-        entry: &DeletedEntry,
+        entry: &GoneEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -53,7 +53,7 @@ impl WorkspaceView {
             || self.search.has_focus(window, cx)
     }
 
-    fn viewers_of_deleted(&self, entry: &DeletedEntry, cx: &App) -> Vec<Entity<FileViewer>> {
+    fn viewers_of_deleted(&self, entry: &GoneEntry, cx: &App) -> Vec<Entity<FileViewer>> {
         self.tabs
             .iter()
             .filter_map(|tab| Some(tab.viewer.as_ref()?.view.clone()))

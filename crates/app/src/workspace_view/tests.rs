@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use workspace_model::RemoteHosts;
 
+mod keyboard;
 mod terminal_cache;
 
 /// Let the PTY reader finish before GPUI's deterministic executor polls the event receiver; a
@@ -3894,4 +3895,33 @@ fn open_in_folder_offers_the_last_answer_and_cancels_without_opening(
             .cloned();
         assert_eq!(host.unwrap().last_kind(), SessionKind::Agent(CLAUDE));
     });
+}
+
+#[gpui::test]
+fn saving_a_file_with_windows_line_endings_keeps_them(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = PanesHarness::new("viewer-crlf", cx);
+    std::fs::write(&h.file, "one\r\ntwo\r\n").unwrap();
+    h.open_file();
+    let viewer = h.state().2.expect("viewer").upgrade().unwrap();
+    // Enter puts a lone LF in the editor.
+    h.cx.update(|window, cx| {
+        viewer.update(cx, |viewer, cx| {
+            viewer.edit_for_test("one\r\nnew\ntwo\r\n", window, cx);
+            viewer.save_for_test(window, cx);
+        })
+    });
+    h.cx.run_until_parked();
+    let saved = std::fs::read_to_string(&h.file).unwrap();
+    assert_eq!(saved, "one\r\nnew\r\ntwo\r\n");
+    assert!(!h.cx.update(|_, cx| viewer.read(cx).is_dirty()));
+
+    // Saved again: the file on disk is what was last saved.
+    h.cx.update(|window, cx| {
+        viewer.update(cx, |viewer, cx| {
+            viewer.edit_for_test("one\n", window, cx);
+            viewer.save_for_test(window, cx);
+        })
+    });
+    h.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&h.file).unwrap(), "one\r\n");
 }

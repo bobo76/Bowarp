@@ -2,7 +2,8 @@
 //! "Check every" minutes, off the UI thread, independent of the Merge Requests page (which
 //! reads it and redraws on its changes). It starts at launch ([`init`]), reads the URL's token
 //! (off the UI thread) while the page's switch is on and a project is subscribed, and polls only
-//! while the switch is on, a URL and a token are set and a project is subscribed; a change of
+//! while the switch is on, a URL and a token are set and a project is subscribed (a token that
+//! can't be read for now is tried again at each poll); a change of
 //! those restarts it at once, dropping a poll under way. After each good poll the alerts are
 //! checked against `merge_requests.json` off the UI thread (`workspace_model::gitlab::seen`)
 //! and handed to the workspace's observer ([`alerts`]), which shows them as toasts; the state
@@ -36,7 +37,7 @@ use workspace_model::gitlab::merge_requests::{
     Sections,
 };
 use workspace_model::gitlab::pipelines::{self, Pipeline};
-use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::projects::{Project, Subscriptions};
 use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
@@ -273,6 +274,39 @@ fn choose_reminders(
     });
 }
 
+/// The user subscribes to `project` of the GitLab at `url`.
+pub fn subscribe(url: &str, project: Project, cx: &mut App) {
+    let id = project.id;
+    change_subscription(url, id, cx, |subscriptions| {
+        subscriptions.subscribe(url, project)
+    });
+}
+
+/// The user unsubscribes from project `id` of the GitLab at `url`.
+pub fn unsubscribe(url: &str, id: u64, cx: &mut App) {
+    change_subscription(url, id, cx, |subscriptions| subscriptions.remove(url, id));
+}
+
+/// Change the subscription to project `id` and forget what `merge_requests.json` holds of it:
+/// unsubscribed, it goes (no check does it: another instance may have subscribed since this one
+/// read the settings); subscribed, it starts anew (an instance that didn't know it went may have
+/// put it back). Only for the user's own change: one read from the settings file was made in
+/// another instance, whose marks and snoozes stay.
+fn change_subscription(url: &str, id: u64, cx: &mut App, change: impl FnOnce(&mut Subscriptions)) {
+    let mut changed = false;
+    settings_file::update(cx, |settings| {
+        let subscriptions = &mut settings.gitlab_subscriptions;
+        let before = subscriptions.is_subscribed(url, id);
+        change(subscriptions);
+        changed = subscriptions.is_subscribed(url, id) != before;
+    });
+    if changed {
+        change_seen_on(url.into(), cx, move |seen, url| {
+            seen.forget_projects(url, &[id])
+        });
+    }
+}
+
 /// The local time in seconds since 1970.
 fn now() -> i64 {
     jiff::Timestamp::now().as_second()
@@ -284,13 +318,27 @@ fn change_seen(
     cx: &mut App,
     change: impl FnOnce(&SeenFile, &str) -> Changed<bool> + Send + 'static,
 ) {
-    let Some(poller) = cx.try_global::<MergeRequestPoller>() else {
+    let Some(url) = cx
+        .try_global::<MergeRequestPoller>()
+        .map(|poller| poller.board_url.clone())
+    else {
         return;
     };
-    let Some(seen) = poller.seen.clone() else {
+    change_seen_on(url, cx, change);
+}
+
+/// [`change_seen`] for `url`.
+fn change_seen_on(
+    url: Arc<str>,
+    cx: &mut App,
+    change: impl FnOnce(&SeenFile, &str) -> Changed<bool> + Send + 'static,
+) {
+    let Some(seen) = cx
+        .try_global::<MergeRequestPoller>()
+        .and_then(|poller| poller.seen.clone())
+    else {
         return;
     };
-    let url = poller.board_url.clone();
     cx.spawn(async move |cx| {
         let changed = cx
             .background_spawn(async move { change(&seen, &url) })
@@ -356,13 +404,19 @@ fn poller_mut(cx: &mut App) -> &mut MergeRequestPoller {
 }
 
 /// What to poll now, and every how long: none while the switch is off, no URL or token is
-/// set, or nothing is subscribed.
+/// set, the token was not read yet, or nothing is subscribed.
 fn wanted(cx: &App) -> Option<(Target, Duration)> {
     let settings = settings_file::settings(cx);
     let url = settings.gitlab_url.as_str();
     let projects = settings.gitlab_subscriptions.projects(url);
     let on = settings.merge_requests_page.is_on() && !projects.is_empty();
-    if !on || gitlab_token::token_state(url, cx) != TokenState::Stored {
+    // A token that can't be read now (a locked keyring) is read again by each poll, which says
+    // so on the page meanwhile.
+    let readable = matches!(
+        gitlab_token::token_state(url, cx),
+        TokenState::Stored | TokenState::Unavailable(_)
+    );
+    if !on || !readable {
         return None;
     }
     let target = Target {
@@ -447,14 +501,25 @@ fn follow_review_order(cx: &mut App) {
     }
 }
 
-/// Stop polling; the lists stay, unless they are another URL's than the one set.
+/// Stop polling; the lists stay, but those of another URL than the one set, of projects no
+/// longer subscribed, and all of them once the token is gone: no poll would clear their count.
 fn stop(cx: &mut App) {
-    let url: Arc<str> = settings_file::settings(cx).gitlab_url.as_str().into();
+    let settings = settings_file::settings(cx);
+    let url: Arc<str> = settings.gitlab_url.as_str().into();
+    let subscribed = settings.gitlab_subscriptions.projects(&url);
+    let ids: Vec<u64> = subscribed.iter().map(|project| project.id).collect();
+    let token_gone = gitlab_token::token_state(&url, cx) == TokenState::Missing;
     let poller = poller_mut(cx);
     poller.polling = None;
     poller.task = None;
     poller.busy = Busy::Idle;
     poller.forget_other_url(url);
+    if token_gone {
+        poller.forget_lists();
+    } else {
+        poller.board.retain_projects(&ids);
+        poller.list_sections();
+    }
     poller.find_new();
 }
 
@@ -560,11 +625,15 @@ impl MergeRequestPoller {
     /// Another URL's lists go.
     fn forget_other_url(&mut self, url: Arc<str>) {
         if self.board_url != url {
-            self.board = Board::default();
-            self.sections = Arc::default();
-            self.updated = None;
+            self.forget_lists();
             self.board_url = url;
         }
+    }
+
+    fn forget_lists(&mut self) {
+        self.board = Board::default();
+        self.sections = Arc::default();
+        self.updated = None;
     }
 }
 
@@ -706,7 +775,7 @@ async fn check_alerts(
     let Some(inputs) = cx.update(|cx| check_inputs(user_id, cx)) else {
         return (outcome, SeenCheck::default());
     };
-    let (url, projects) = (target.url.clone(), target.projects.clone());
+    let url = target.url.clone();
     cx.background_spawn(async move {
         let checked = outcome.as_ref().map_or_else(
             |_| SeenCheck::default(),
@@ -717,7 +786,7 @@ async fn check_alerts(
                     now: now(),
                     reminders: reminders::poll_reminders(polled, &inputs.kept),
                 };
-                check_seen(&inputs.seen, &url, &projects, polled, &reminding)
+                check_seen(&inputs.seen, &url, polled, &reminding)
             },
         );
         (outcome, checked)
@@ -747,17 +816,10 @@ fn check_inputs(user_id: u64, cx: &App) -> Option<CheckInputs> {
     })
 }
 
-/// [`SeenFile::check`] for the subscribed `projects`; a failed read or write is only logged
+/// [`SeenFile::check`]; a failed read or write is only logged
 /// (a file that cannot be read is left alone).
-fn check_seen(
-    seen: &SeenFile,
-    url: &str,
-    projects: &[Project],
-    polled: &Polled,
-    reminding: &Reminding,
-) -> SeenCheck {
-    let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
-    let changed = seen.check(url, polled, &ids, reminding);
+fn check_seen(seen: &SeenFile, url: &str, polled: &Polled, reminding: &Reminding) -> SeenCheck {
+    let changed = seen.check(url, polled, reminding);
     if let Err(error) = changed.written {
         log::warn!("failed to update merge_requests.json: {error}");
     }

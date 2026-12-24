@@ -1,11 +1,14 @@
 //! Where the window was when it closed (position, size, maximized) and the size its terminal
 //! had, saved as a small JSON file so the next start reopens it there.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use crate::Platform;
 
 /// Narrowest and shortest saved window size taken as real; anything smaller is treated as a
 /// damaged file.
@@ -121,14 +124,16 @@ impl WindowState {
     /// window keeps the saved bounds and changes only the mode: some platforms (X11) report the
     /// maximized size for it, which would leave a screen-sized window after un-maximizing at
     /// the next start. A maximized window can't move, so the saved restore bounds are still
-    /// the right ones. Without saved bounds, the reported ones are used. Full screen is saved
+    /// the right ones. Windows reports the restore bounds, right also when the window moved since
+    /// they were saved. Without saved bounds, the reported ones are used. Full screen is saved
     /// as maximized, so the next start is not full screen (without a window manager's title
     /// bar, only F11 would leave it). The terminal size is always the closing window's.
-    pub fn keeping_saved_bounds(self, saved: Option<WindowState>) -> Self {
+    pub fn keeping_saved_bounds(self, saved: Option<WindowState>, platform: Platform) -> Self {
         let mode = match self.mode {
             WindowMode::Fullscreen => WindowMode::Maximized,
             mode => mode,
         };
+        let saved = saved.filter(|_| platform != Platform::Windows);
         match (mode, saved) {
             (WindowMode::Windowed, _) => self,
             (mode, None) => Self { mode, ..self },
@@ -150,9 +155,20 @@ impl WindowState {
     }
 }
 
-/// Write `text` to `path`, creating its folder, through a temporary file next to it so a crash
-/// mid-write never leaves a truncated file.
+/// The file a write to `path` goes to: a symlink's target (a config file kept in a dotfiles
+/// folder), as renaming over the link would replace it with a file.
+fn write_target(path: &Path) -> Cow<'_, Path> {
+    let linked = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink());
+    match fs::canonicalize(path) {
+        Ok(target) if linked => target.into(),
+        _ => path.into(),
+    }
+}
+
+/// Write `text` to `path` (through a symlink), creating its folder, through a temporary file next
+/// to it so a crash mid-write never leaves a truncated file.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    let path = &*write_target(path);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -188,6 +204,7 @@ pub(crate) fn write_private_atomic(path: &Path, text: &str) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
+    let path = &*write_target(path);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }

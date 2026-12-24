@@ -154,6 +154,15 @@ fn paste_uses_brackets_when_enabled() {
 }
 
 #[test]
+fn a_bracketed_paste_drops_the_control_characters_that_would_end_it() {
+    // Readline ends the paste at ^C, and the lines after it would run.
+    assert_eq!(
+        paste_bytes("a\x03\nb\x1a\nc\x1c\td", TermMode::BRACKETED_PASTE),
+        b"\x1b[200~a\nb\nc\td\x1b[201~"
+    );
+}
+
+#[test]
 fn paste_converts_newlines_without_brackets() {
     assert_eq!(paste_bytes("a\r\nb\nc", TermMode::empty()), b"a\rb\rc");
 }

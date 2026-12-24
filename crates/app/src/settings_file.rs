@@ -98,6 +98,15 @@ pub fn init_in_memory(cx: &mut App) {
     cx.set_global(AppSettings(SettingsFile::default()));
 }
 
+/// The settings held now, saved to `path` from now on, for tests of two app instances.
+#[cfg(test)]
+pub fn save_to_for_test(path: PathBuf, cx: &mut App) {
+    let current = settings(cx).clone();
+    let mut file = SettingsFile::load(path);
+    file.update(|settings| *settings = current).unwrap();
+    cx.set_global(AppSettings(file));
+}
+
 /// Which history features are active (the "Command history", "History popup" and "Inline
 /// suggestions" switches). All on while settings aren't loaded (unit tests).
 pub fn history_features(cx: &App) -> HistoryFeatures {

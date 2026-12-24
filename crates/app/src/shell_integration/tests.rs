@@ -280,6 +280,55 @@ fn bash_script_marks_the_prompt() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The commands bash reports for `input` with `bashrc` as the user's settings; `None` for one
+/// it leaves out. No answer without bash.
+#[cfg(unix)]
+fn bash_commands(name: &str, bashrc: &str, input: &str) -> Option<Vec<Option<String>>> {
+    let dir = scratch(name);
+    let home = dir.join("home");
+    fs::write(home.join(".bashrc"), bashrc).unwrap();
+    let script = dir.join("scripts").join(BASH_FILE);
+    let args = ["--rcfile", script.to_str().unwrap(), "-i"];
+    let (marks, _) = run_shell("bash", &args, &[("HOME", &home)], input)?;
+    fs::remove_dir_all(&dir).unwrap();
+    let commands = marks.into_iter().filter_map(|mark| match mark {
+        workspace_model::PromptMark::CommandExecuted(command) => Some(command),
+        _ => None,
+    });
+    Some(commands.collect())
+}
+
+/// Each repeats an earlier command, starts with a space (left out by `ignorespace`) or is new.
+#[cfg(unix)]
+const REPEATED_INPUT: &str = "true a\ntrue b\n true secret\ntrue a\ntrue c\ntrue b\n";
+
+#[cfg(unix)]
+#[test]
+fn bash_reports_repeated_commands_with_erasedups() {
+    let bashrc = "HISTCONTROL=ignorespace:erasedups\n";
+    if let Some(commands) = bash_commands("bash-erasedups", bashrc, REPEATED_INPUT) {
+        let commands: Vec<_> = commands.iter().map(Option::as_deref).collect();
+        let (a, b, c) = (Some("true a"), Some("true b"), Some("true c"));
+        assert_eq!(commands, [a, b, None, a, c, b]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_reports_commands_with_a_history_shared_between_terminals() {
+    // Another terminal's commands come in at each prompt.
+    let bashrc = concat!(
+        "HISTCONTROL=ignorespace\n",
+        "share() { history -a; echo 'true elsewhere' >> \"$HISTFILE\"; history -c; history -r; }\n",
+        "PROMPT_COMMAND=share\n",
+    );
+    if let Some(commands) = bash_commands("bash-shared", bashrc, REPEATED_INPUT) {
+        let commands: Vec<_> = commands.iter().map(Option::as_deref).collect();
+        let (a, b, c) = (Some("true a"), Some("true b"), Some("true c"));
+        assert_eq!(commands, [a, b, None, a, c, b]);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn zsh_script_marks_the_prompt_and_restores_zdotdir() {

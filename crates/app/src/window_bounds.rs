@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use directories::ProjectDirs;
 use gpui_kit::{App, Bounds, Pixels, Window, WindowBounds, point, px, size};
-use workspace_model::{GridSize, Rect, WindowMode, WindowState};
+use workspace_model::{GridSize, Platform, Rect, WindowMode, WindowState};
 
 use crate::terminal_size;
 
@@ -52,15 +52,15 @@ pub fn saved_terminal() -> Option<GridSize> {
 }
 
 /// Save `bounds` and the terminal size for the next start. A maximized or fullscreen window
-/// keeps the bounds already saved and updates only the mode, full screen being saved as
-/// maximized (see `WindowState::keeping_saved_bounds`). A failure is only reported: it costs
-/// the user nothing but the default window position next time.
+/// keeps the bounds already saved (but on Windows) and updates only the mode, full screen being
+/// saved as maximized (see `WindowState::keeping_saved_bounds`). A failure is only reported: it
+/// costs the user nothing but the default window position next time.
 pub fn save(bounds: WindowBounds, cx: &App) {
     let Some(path) = state_path() else {
         return;
     };
-    let state =
-        to_state(bounds, terminal_size::to_save(cx)).keeping_saved_bounds(WindowState::load(&path));
+    let state = to_state(bounds, terminal_size::to_save(cx))
+        .keeping_saved_bounds(WindowState::load(&path), Platform::CURRENT);
     if let Err(err) = state.save(&path) {
         eprintln!(
             "agent-workspace: failed to save window bounds to {}: {err}",
