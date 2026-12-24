@@ -91,6 +91,8 @@ pub struct FileStatus {
     pub orig_path: Option<String>,
     pub staged: Option<Change>,
     pub unstaged: Option<Change>,
+    /// A repository of its own: a submodule, or an untracked folder holding one.
+    pub repository: bool,
 }
 
 impl FileStatus {
@@ -103,9 +105,10 @@ impl FileStatus {
     }
 
     /// Whether its unstaged change can be discarded: any but a merge conflict, which needs
-    /// resolving rather than throwing away.
+    /// resolving rather than throwing away, and a repository's, which `git restore` and
+    /// `git clean` leave alone.
     pub fn discardable(&self) -> bool {
-        !matches!(self.unstaged, None | Some(Change::Conflicted))
+        !self.repository && !matches!(self.unstaged, None | Some(Change::Conflicted))
     }
 
     /// Its full path as its row on `side` names it: the path, then `from <orig>` for a staged
@@ -272,13 +275,17 @@ fn changed_entry(record: &str) -> Option<FileStatus> {
     } else {
         CHANGED_FIELDS
     };
-    let xy = record.split(' ').nth(1)?.as_bytes();
+    let mut leading = record.split(' ').skip(1);
+    let xy = leading.next()?.as_bytes();
+    // `N...` for a file, `S<c><m><u>` for a submodule.
+    let repository = leading.next()?.starts_with('S');
     let path = last_field(record, fields)?;
     Some(FileStatus {
         path: path.to_string(),
         orig_path: None,
         staged: Change::from_code(*xy.first()?),
         unstaged: Change::from_code(*xy.get(1)?),
+        repository,
     })
 }
 
@@ -290,6 +297,7 @@ fn unmerged_entry(record: &str) -> Option<FileStatus> {
         orig_path: None,
         staged: None,
         unstaged: Some(Change::Conflicted),
+        repository: false,
     })
 }
 
@@ -304,6 +312,8 @@ fn untracked_entry(path: &str) -> FileStatus {
         orig_path: None,
         staged: None,
         unstaged: Some(Change::Untracked),
+        // Every untracked file is listed on its own, but a repository is one entry: its folder.
+        repository: path.ends_with('/'),
     }
 }
 

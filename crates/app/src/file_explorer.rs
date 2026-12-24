@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
@@ -17,9 +18,10 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, WeakEntity, Window, div, px, uniform_list,
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Focusable,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div, px,
+    uniform_list,
 };
 use notify::event::ModifyKind;
 use notify::{Event, EventKind};
@@ -36,6 +38,7 @@ use crate::assets::{
 use crate::folder_watcher::{FolderWatcher, WatchedFolders, WatchesFolders};
 use crate::launcher::Launcher;
 use crate::open_menu::OpenMenu;
+use crate::renames::RenamedEntry;
 use crate::settings_file::{self, AppSettings};
 use crate::sidebar;
 
@@ -70,20 +73,22 @@ pub enum ExplorerEvent {
     /// A folder asked to be revealed is not under the root shown.
     RevealOutside(PathBuf),
     /// The entry is gone: moved to the trash or deleted for good.
-    Deleted(DeletedEntry),
+    Deleted(GoneEntry),
+    /// The entry has another name.
+    Renamed(Arc<RenamedEntry>),
 }
 
-/// An entry deleted from the explorer.
-pub struct DeletedEntry {
+/// An entry deleted or renamed from the explorer, at the path it had.
+pub struct GoneEntry {
     /// As the tree names it.
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     /// With the links on the way to it resolved, as git and compilers name it.
-    real_path: Option<PathBuf>,
+    pub(crate) real_path: Option<PathBuf>,
 }
 
-impl DeletedEntry {
+impl GoneEntry {
     /// Resolves links on disk: call it off the UI thread, before the entry goes.
-    fn resolve(path: PathBuf) -> Self {
+    pub(crate) fn resolve(path: PathBuf) -> Self {
         let real_folder = path
             .parent()
             .and_then(|folder| fs::canonicalize(folder).ok());
@@ -218,6 +223,11 @@ impl WatchesFolders for FileExplorer {
         }
         self.reread(folders, &paths, cx);
     }
+
+    fn on_changes_lost(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.unchecked.extend(self.listings.keys().cloned());
+        self.reread(self.listings.keys().cloned().collect(), &[], cx);
+    }
 }
 
 impl FileExplorer {
@@ -334,6 +344,21 @@ impl FileExplorer {
         cx: &mut Context<Self>,
     ) {
         self.start_edit(EditTarget::Rename(path), window, cx);
+    }
+
+    /// Rename `path` to `name`, as typed in its name editor.
+    #[cfg(test)]
+    pub(crate) fn rename_to_for_test(
+        &mut self,
+        path: PathBuf,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_edit(EditTarget::Rename(path), window, cx);
+        let input = self.editing.as_ref().unwrap().input.clone();
+        input.update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+        self.commit_edit(window, cx);
     }
 
     /// The name being typed, while its editor is open and has the keyboard.
@@ -458,7 +483,7 @@ impl FileExplorer {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else {
             self.rows = Rc::new([]);
-            self.watches.sync(HashSet::new());
+            self.watches.sync(HashSet::new(), None, cx);
             cx.notify();
             return;
         };
@@ -489,7 +514,7 @@ impl FileExplorer {
             self.check_ignored(folder, cx);
         }
         self.rows = self.list_rows(rows).into();
-        self.watches.sync(open);
+        self.watches.sync(open, Some(&root), cx);
         self.check_changes(cx);
         cx.notify();
     }
@@ -555,11 +580,12 @@ impl FileExplorer {
                 let real = cx
                     .background_spawn(async move { fs::canonicalize(&asked).ok() })
                     .await;
-                let watching = this.update(cx, |explorer, _| {
-                    explorer.watches.set_real_path(&path, real);
+                let watching = this.update(cx, |explorer, cx| {
+                    explorer.watches.set_real_path(&path, real, cx)
                 });
-                if watching.is_err() {
-                    return;
+                match watching {
+                    Ok(watched) => watched.await,
+                    Err(_) => return,
                 }
             }
             let read = path.clone();
@@ -760,8 +786,12 @@ impl FileExplorer {
             input.focus(window, cx);
         });
         let events = cx.subscribe_in(&input, window, |explorer, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                explorer.commit_edit(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => explorer.commit_edit(window, cx),
+                // Switching to another window is not clicking elsewhere: the editor stays (see
+                // `left_editor` for coming back).
+                InputEvent::Blur if window.is_window_active() => explorer.commit_edit(window, cx),
+                _ => {}
             }
         });
         self.editing = Some(NameEdit {
@@ -791,19 +821,29 @@ impl FileExplorer {
         };
         let target = edit.target;
         cx.spawn_in(window, async move |this, cx| {
-            let edited = target.clone();
-            let result = cx
+            let (renamed, result) = cx
                 .background_spawn(async move {
-                    match &edited {
-                        EditTarget::NewFile(folder) => create_file(folder, &name),
-                        EditTarget::Rename(path) => rename_entry(path, &name),
+                    match target {
+                        EditTarget::NewFile(folder) => (None, create_file(&folder, &name)),
+                        EditTarget::Rename(path) => {
+                            let from = GoneEntry::resolve(path);
+                            match RenamedEntry::rename(from, |path| rename_entry(path, &name)) {
+                                Ok(Some(entry)) => {
+                                    let to = entry.path().to_path_buf();
+                                    (Some(entry), Ok(Some(to)))
+                                }
+                                Ok(None) => (None, Ok(None)),
+                                Err(message) => (None, Err(message)),
+                            }
+                        }
                     }
                 })
                 .await;
             let _ = this.update_in(cx, |explorer, window, cx| match result {
                 Ok(Some(path)) => {
-                    if let EditTarget::Rename(from) = &target {
-                        explorer.expanded.rename(from, &path);
+                    if let Some(entry) = renamed {
+                        explorer.expanded.rename(entry.old_path(), &path);
+                        cx.emit(ExplorerEvent::Renamed(entry));
                     }
                     if let Some(folder) = path.parent() {
                         explorer.read_listing(folder.to_path_buf(), cx);
@@ -816,6 +856,16 @@ impl FileExplorer {
             });
         })
         .detach();
+    }
+
+    /// Whether the name editor lost the keyboard in the active window. A click elsewhere that also
+    /// brings the window back moves it before a frame is drawn, and the editor gets no Blur.
+    fn left_editor(&self, window: &Window, cx: &App) -> bool {
+        window.is_window_active()
+            && self.editing.as_ref().is_some_and(|edit| {
+                let focus = edit.input.read(cx).focus_handle(cx);
+                !focus.is_focused(window)
+            })
     }
 
     fn cancel_edit(&mut self, cx: &mut Context<Self>) {
@@ -871,7 +921,7 @@ impl FileExplorer {
         cx.spawn_in(window, async move |this, cx| {
             let (entry, result) = cx
                 .background_spawn(async move {
-                    let entry = DeletedEntry::resolve(path);
+                    let entry = GoneEntry::resolve(path);
                     let result = move_to_trash(&entry.path);
                     (entry, result)
                 })
@@ -935,7 +985,7 @@ impl FileExplorer {
         cx.spawn_in(window, async move |this, cx| {
             let (entry, result) = cx
                 .background_spawn(async move {
-                    let entry = DeletedEntry::resolve(path);
+                    let entry = GoneEntry::resolve(path);
                     let result = remove_entry(&entry.path);
                     (entry, result)
                 })
@@ -956,7 +1006,7 @@ impl FileExplorer {
     }
 
     /// `entry` is gone: update the tree and tell the workspace.
-    fn removed(&mut self, entry: DeletedEntry, cx: &mut Context<Self>) {
+    fn removed(&mut self, entry: GoneEntry, cx: &mut Context<Self>) {
         self.show_without(&entry.path, cx);
         cx.emit(ExplorerEvent::Deleted(entry));
     }
@@ -1203,7 +1253,14 @@ impl FileExplorer {
 }
 
 impl Render for FileExplorer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.left_editor(window, cx) {
+            cx.defer_in(window, |explorer, window, cx| {
+                if explorer.left_editor(window, cx) {
+                    explorer.commit_edit(window, cx);
+                }
+            });
+        }
         let theme = cx.theme();
         let (background, border, muted) = (
             crate::window_background::panel_background(theme.sidebar, cx),
@@ -1637,6 +1694,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn changes_the_watcher_lost_are_read_again(cx: &mut gpui_kit::TestAppContext) {
+        let folder = temp_folder("lost");
+        let (explorer, mut cx) = open_explorer(cx);
+        explorer.update(&mut cx, |explorer, cx| {
+            explorer.set_root(Some(folder.clone()), CdAvailability::Unavailable, cx)
+        });
+        cx.run_until_parked();
+        fs::write(folder.join("new.txt"), "").unwrap();
+        explorer.update_in(&mut cx, |explorer, window, cx| {
+            explorer.on_changes_lost(window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            rows(&explorer, &mut cx),
+            [entry_name(&folder), "new.txt".into()]
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
     fn a_fast_first_read_never_shows_loading(cx: &mut gpui_kit::TestAppContext) {
         let folder = temp_folder("fast");
         fs::write(folder.join("a.txt"), "a").unwrap();
@@ -1873,6 +1950,78 @@ mod tests {
         // An existing name is refused, and nothing is replaced.
         edit(&mut cx, EditTarget::Rename(folder.join("b.txt")), "c.txt");
         assert_eq!(fs::read_to_string(folder.join("b.txt")).unwrap(), "a");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn switching_windows_keeps_the_name_being_typed(cx: &mut gpui_kit::TestAppContext) {
+        let folder = temp_folder("edit-switch");
+        fs::write(folder.join("a.txt"), "a").unwrap();
+        let (explorer, mut cx) = open_explorer(cx);
+        explorer.update(&mut cx, |explorer, cx| {
+            explorer.set_root(Some(folder.clone()), CdAvailability::Unavailable, cx)
+        });
+        let draw = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            explorer.update(cx, |explorer, cx| {
+                explorer.rename_for_test(folder.join("a.txt"), window, cx)
+            })
+        });
+        draw(&mut cx);
+        cx.simulate_input("half");
+        draw(&mut cx);
+        cx.deactivate_window();
+        draw(&mut cx);
+        assert!(folder.join("a.txt").exists(), "not renamed");
+        cx.update(|window, _| window.activate_window());
+        draw(&mut cx);
+        let typed = cx.update(|window, cx| explorer.read(cx).typed_name_for_test(window, cx));
+        assert_eq!(typed.as_deref(), Some("half"));
+
+        // Clicking elsewhere in the window still applies it.
+        cx.update(|window, cx| window.blur(cx));
+        draw(&mut cx);
+        assert!(folder.join("half").exists());
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn coming_back_with_a_click_elsewhere_applies_the_name(cx: &mut gpui_kit::TestAppContext) {
+        let folder = temp_folder("edit-return");
+        fs::write(folder.join("a.txt"), "a").unwrap();
+        let (explorer, mut cx) = open_explorer(cx);
+        explorer.update(&mut cx, |explorer, cx| {
+            explorer.set_root(Some(folder.clone()), CdAvailability::Unavailable, cx)
+        });
+        let draw = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            explorer.update(cx, |explorer, cx| {
+                explorer.rename_for_test(folder.join("a.txt"), window, cx)
+            })
+        });
+        draw(&mut cx);
+        cx.simulate_input("typed");
+        draw(&mut cx);
+        cx.deactivate_window();
+        draw(&mut cx);
+        // The click that activates the window moves the keyboard before a frame is drawn.
+        cx.update(|window, cx| {
+            window.activate_window();
+            window.blur(cx);
+        });
+        draw(&mut cx);
+        assert!(explorer.read_with(&cx, |explorer, _| explorer.editing.is_none()));
+        assert!(folder.join("typed").exists());
         let _ = fs::remove_dir_all(&folder);
     }
 

@@ -10,6 +10,7 @@
 //! [`Session`] that locks its terminal (`resize`, ...).
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -46,7 +47,7 @@ pub struct Server {
 #[derive(Default)]
 struct Inner {
     sessions: Mutex<HashMap<u64, Arc<Hosted>>>,
-    next_session: AtomicU64,
+    session_ids: SessionIds,
     next_client: AtomicU64,
     connections: AtomicUsize,
     /// When the last connection ended or the last session was closed.
@@ -54,6 +55,30 @@ struct Inner {
     ping: PingTimes,
     /// A client asked the server to stop: it starts no session any more.
     stopping: AtomicBool,
+}
+
+/// Gives each session its id. A client that lost its connection asks for its session by id, maybe
+/// from a server started since: the ids start at a random place, so that they are not those of
+/// another session there.
+struct SessionIds(AtomicU64);
+
+impl SessionIds {
+    /// How many places there are to start at, and how far apart: short enough to be typed in
+    /// `agentws-server show <id>`.
+    const STARTS: u64 = 1_000_000;
+    const SPACING: u64 = 1_000;
+
+    fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::AcqRel) + 1
+    }
+}
+
+impl Default for SessionIds {
+    fn default() -> Self {
+        // The standard library's only source of randomness: each state has its own keys.
+        let random = RandomState::new().build_hasher().finish();
+        Self(AtomicU64::new((random % Self::STARTS) * Self::SPACING))
+    }
 }
 
 /// Counts a connection while it lives, also when its thread panics: otherwise the daemon
@@ -550,7 +575,7 @@ impl Server {
             return Err(io::Error::other("the server is stopping"));
         }
         let launch = launch_spec(spec)?;
-        let id = self.inner.next_session.fetch_add(1, Ordering::AcqRel) + 1;
+        let id = self.inner.session_ids.next();
         let fanout = Arc::new(Mutex::new(Fanout {
             mirror: Mirror::new(size, Arc::new(|_| {})),
             clients: HashMap::new(),
@@ -756,6 +781,25 @@ fn drop_oldest_to_fit(lines: &mut Vec<String>, keep: usize, max_bytes: usize) {
     lines.drain(..dropped);
 }
 
+/// The folder a client asked for, with `~` standing for `home`. An error when it isn't a folder:
+/// the program would start in the server's own folder without a word.
+fn session_folder(asked: &str, home: Option<PathBuf>) -> io::Result<PathBuf> {
+    let in_home = asked
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with(std::path::is_separator));
+    let folder = match (in_home, home) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches(std::path::is_separator)),
+        _ => PathBuf::from(asked),
+    };
+    if !folder.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            format!("not a folder on the server: {asked}"),
+        ));
+    }
+    Ok(folder)
+}
+
 fn launch_spec(spec: &SpawnSpec) -> io::Result<LaunchSpec> {
     let kind = if spec.kind.is_empty() {
         SessionKind::Shell
@@ -768,12 +812,12 @@ fn launch_spec(spec: &SpawnSpec) -> io::Result<LaunchSpec> {
         })?;
         SessionKind::Agent(agent)
     };
-    let mut launch = LaunchSpec::new(
-        kind,
-        spec.program.clone(),
-        spec.args.clone(),
-        spec.cwd.as_ref().map(PathBuf::from),
-    );
+    let folder = spec
+        .cwd
+        .as_deref()
+        .map(|asked| session_folder(asked, std::env::home_dir()))
+        .transpose()?;
+    let mut launch = LaunchSpec::new(kind, spec.program.clone(), spec.args.clone(), folder);
     launch.env = spec.env.iter().cloned().collect();
     Ok(launch)
 }

@@ -5,6 +5,46 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- File viewer: a file renamed in the explorer stays open under its new name, unsaved edits
+  included; saving no longer brings the old file back. New lines in a file with Windows line
+  endings are saved with them. JSON and Gherkin files starting with a byte order mark are shown
+  like the others.
+
+- File explorer and viewer: on Windows, an expanded folder or an open file no longer keeps the
+  folders above it, within the tab's folder, from being renamed. Both catch up when the system
+  drops file changes, and the explorer no longer waits on slow folders to watch them. Switching to
+  another window while typing a name keeps the editor open.
+
+- Tabs: a `tabs.json` that can't be read is moved aside with a warning instead of being
+  overwritten. Closing a tab behind the selected one leaves the search, the groups and the
+  keyboard as they are; closing several asks about unsaved edits last. A tab's name editor left
+  without typing no longer turns the program's title into the tab's own name. A restarted tab gets
+  the keyboard back from its find bar and from the command palette.
+
+- Terminal: a multi-line paste can no longer run its lines through a pasted Ctrl+C, Ctrl+Z or
+  Ctrl+\. Text of a cancelled input method composition is no longer left drawn. Ctrl+click on a
+  file path opens it also when Ctrl is released right after the click. A command picked in the
+  history popup waits (up to half a second) for what you typed before it to show.
+
+- bash tabs: with `erasedups` in `HISTCONTROL`, a command run before is reported again (but not
+  one repeated straight away), and so are commands with a history shared between terminals.
+
+- Remote tabs: reconnecting keeps tab characters, wrapped lines and half-received output in place,
+  and never attaches to another session after the server restarted. A folder can start with `~`,
+  and one that isn't there gives an error instead of starting in the server's own. A server of
+  another version says so also when ssh prints a banner.
+
+- Merge Requests: checks go on after the access token couldn't be read once; removing it, or
+  unsubscribing from every project, clears the count; subscriptions made in another window of the
+  app are kept. "Ready for review" always comes with the green dot. A second run in a folder whose
+  branch is being checked out is refused.
+
+- Git page: a conflicted file says so instead of "No changes", and Discard isn't offered for
+  submodules and nested repositories, which it left as they were.
+
+- Settings: `settings.json` may start with a byte order mark and may be a symbolic link, which
+  saving keeps. On Windows, a window moved while maximized opens again on the right screen.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

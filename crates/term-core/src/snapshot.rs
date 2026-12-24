@@ -40,6 +40,7 @@ pub fn snapshot_within<L>(term: &Term<L>, max_bytes: usize) -> Vec<u8> {
     let history = grid.history_size() as i32;
     let screen = grid.screen_lines() as i32;
     let columns = grid.columns();
+    let mut continues = false;
     for line in -history..screen {
         let row = &grid[Line(line)];
         let wraps = columns > 0 && row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
@@ -50,7 +51,11 @@ pub fn snapshot_within<L>(term: &Term<L>, max_bytes: usize) -> Vec<u8> {
                 .rev()
                 .find(|&col| !is_blank(&row[Column(col)]))
                 .map_or(0, |col| col + 1)
+                // The row before wrapped: only a cell written here moves the cursor to this
+                // row, so that the line end below leaves it.
+                .max(usize::from(continues && columns > 0))
         };
+        continues = wraps;
         for col in 0..end {
             let cell = &row[Column(col)];
             if cell
@@ -60,7 +65,7 @@ pub fn snapshot_within<L>(term: &Term<L>, max_bytes: usize) -> Vec<u8> {
                 continue;
             }
             pen.apply(cell, &mut out);
-            out.push(cell.c);
+            out.push(shown_char(cell));
             if let Some(zerowidth) = cell.zerowidth() {
                 out.extend(zerowidth);
             }
@@ -92,7 +97,7 @@ pub fn snapshot_within<L>(term: &Term<L>, max_bytes: usize) -> Vec<u8> {
         let cell = &grid[cursor.point];
         if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
             pen.apply(cell, &mut out);
-            out.push(cell.c);
+            out.push(shown_char(cell));
         }
     }
     pen.apply(&cursor.template, &mut out);
@@ -112,8 +117,17 @@ pub fn snapshot_within<L>(term: &Term<L>, max_bytes: usize) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The character `cell` shows. A tab character stays in the first cell it skipped, which is
+/// blank: written again it would skip cells a second time.
+pub(crate) fn shown_char(cell: &Cell) -> char {
+    match cell.c {
+        '\t' => ' ',
+        shown => shown,
+    }
+}
+
 fn is_blank(cell: &Cell) -> bool {
-    cell.c == ' '
+    shown_char(cell) == ' '
         && cell.bg == Color::Named(NamedColor::Background)
         && !cell
             .flags

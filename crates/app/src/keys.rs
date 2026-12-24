@@ -63,11 +63,14 @@ pub fn key_to_bytes(
     None
 }
 
+/// Control characters taken out of a bracketed paste: ESC could end the bracket early, and shells
+/// act on ^C, ^Z and ^\ even inside it, running the lines that follow.
+const UNSAFE_IN_PASTE: [char; 4] = ['\x1b', '\x03', '\x1a', '\x1c'];
+
 /// Text to send for a paste, honoring bracketed paste mode.
 pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
-        // Strip ESC so pasted content cannot terminate the bracket early.
-        let body = text.replace('\x1b', "");
+        let body = text.replace(UNSAFE_IN_PASTE, "");
         return format!("\x1b[200~{body}\x1b[201~").into_bytes();
     }
     text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()

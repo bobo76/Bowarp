@@ -8,6 +8,7 @@ use std::fmt;
 mod dialect;
 mod markdown;
 
+use crate::file_view::without_bom;
 use dialect::{DEFAULT_LANGUAGE, Dialect};
 pub use markdown::{BACKGROUND_CARD, SCENARIO_CARD, page_markdown};
 
@@ -95,6 +96,7 @@ pub fn page(text: &str) -> Result<Page, Unreadable> {
 
 /// Read the feature file `text`.
 pub fn parse(text: &str) -> Result<Feature, Unreadable> {
+    let text = without_bom(text);
     let code = header_language(text).unwrap_or(DEFAULT_LANGUAGE);
     let dialect =
         dialect::dialect(code).ok_or_else(|| Unreadable::UnknownLanguage(code.to_owned()))?;

@@ -120,9 +120,9 @@ fn scrub_file_rewrites_only_when_a_command_goes() {
     let path = dir.0.join("tabs.json");
     with_commands().save(&path).unwrap();
     TabsState::scrub_file(&path, Some("nothing")).unwrap();
-    assert_eq!(TabsState::load(&path), Some(with_commands()));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(with_commands()));
     TabsState::scrub_file(&path, None).unwrap();
-    assert_eq!(TabsState::load(&path), Some(sample()));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(sample()));
 }
 
 #[test]
@@ -338,11 +338,13 @@ fn save_then_load() {
     let path = root.0.join("nested").join("tabs.json");
     let state = sample();
     state.save(&path).unwrap();
-    assert_eq!(TabsState::load(&path), Some(state));
+    assert_eq!(TabsState::load(&path).unwrap(), Some(state));
     assert!(!temp_path(&path).exists());
     fs::write(&path, "{").unwrap();
-    assert_eq!(TabsState::load(&path), None);
-    assert_eq!(TabsState::load(&root.0.join("missing.json")), None);
+    let broken = TabsState::load(&path).unwrap_err();
+    assert_eq!(broken.kind(), io::ErrorKind::InvalidData);
+    let missing = TabsState::load(&root.0.join("missing.json"));
+    assert_eq!(missing.unwrap(), None);
 }
 
 #[cfg(unix)]

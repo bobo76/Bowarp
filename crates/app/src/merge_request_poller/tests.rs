@@ -133,6 +133,13 @@ const BOB_THREAD: &str = r#"[{"notes":[{"author":{"id":2},"created_at":"2026-12-
 /// Settings with `URL`, the switch on and `projects` subscribed; the token stored and read;
 /// GitLab answering the user and an empty list for each project.
 fn setup(cx: &mut TestAppContext, projects: &[u64]) -> Server {
+    setup_with_store(cx, projects).0
+}
+
+/// [`setup`], with the token's store too.
+fn setup_with_store(cx: &mut TestAppContext, projects: &[u64]) -> (Server, Arc<MemoryStore>) {
+    let store = Arc::new(MemoryStore::default());
+    store.write(URL, TOKEN).unwrap();
     let server = Server::default();
     server.reply(connection::USER_PATH, ok(USER));
     for &id in projects {
@@ -146,14 +153,12 @@ fn setup(cx: &mut TestAppContext, projects: &[u64]) -> Server {
                 settings.gitlab_subscriptions.subscribe(URL, project(id));
             }
         });
-        let store = Arc::new(MemoryStore::default());
-        store.write(URL, TOKEN).unwrap();
-        cx.set_global(GitLabTokens::with_store(store));
+        cx.set_global(GitLabTokens::with_store(store.clone()));
         cx.set_global(GitLabFetch(server.fetch()));
         gitlab_token::read_once(URL, cx);
     });
     cx.run_until_parked();
-    server
+    (server, store)
 }
 
 fn start_polling(cx: &mut TestAppContext) {
@@ -1204,5 +1209,82 @@ fn clocks_follow_notify_my_reviews_only_at_once_without_a_poll(cx: &mut TestAppC
     assert_eq!((count(cx), reminder_keys(cx)), (1, vec![(3, 1)]));
     assert_eq!(holds(cx), before);
     assert!(server.take_all().is_empty(), "nothing asked");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn polling_goes_on_after_a_token_read_that_failed(cx: &mut TestAppContext) {
+    let (server, store) = setup_with_store(cx, &[3]);
+    start_polling(cx);
+    server.take();
+    store.set_broken(Some("locked"));
+    advance(cx, FIVE_MINUTES);
+    assert!(server.take().is_empty(), "nothing to ask with");
+    assert!(shown(cx).banner[0].contains("locked"));
+    store.set_broken(None);
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(server.take().len(), 2, "tried again at the next interval");
+    assert!(shown(cx).banner.is_empty());
+}
+
+/// Bob's new merge request in project 3, counted: the state kept in the returned folder.
+fn count_one(cx: &mut TestAppContext, server: &Server, name: &str) -> std::path::PathBuf {
+    let dir = seen_dir(name);
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    start_polling(cx);
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(count(cx), 1);
+    dir
+}
+
+#[gpui::test]
+fn removing_the_token_leaves_no_count(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = count_one(cx, &server, "count-no-token");
+    cx.update(|cx| gitlab_token::remove(URL, cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn unsubscribing_leaves_no_count_and_forgets_what_was_seen(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = count_one(cx, &server, "count-unsubscribed");
+    update_settings(cx, |settings| settings.gitlab_subscriptions.remove(URL, 3));
+    assert_eq!(count(cx), 0);
+
+    // Subscribed again: listed as at first sight, not as news since.
+    server.reply(
+        &path(3),
+        list(&[merge_request(1, 2, false), merge_request(2, 2, false)]),
+    );
+    update_settings(cx, |settings| {
+        settings.gitlab_subscriptions.subscribe(URL, project(3))
+    });
+    assert_eq!(shown(cx).sections.to_review.len(), 2);
+    assert_eq!((raised(cx).0, count(cx)), (1, 0), "only the first alert");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn subscribing_forgets_what_another_instance_kept_of_the_project(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = count_one(cx, &server, "count-resubscribed");
+    let file = dir.join("merge_requests.json");
+    let kept = std::fs::read(&file).unwrap();
+    update_settings(cx, |settings| settings.gitlab_subscriptions.remove(URL, 3));
+    // The other instance, still with the old settings, checks and saves the project again.
+    std::fs::write(&file, kept).unwrap();
+
+    server.reply(
+        &path(3),
+        list(&[merge_request(1, 2, false), merge_request(2, 2, false)]),
+    );
+    update_settings(cx, |settings| {
+        settings.gitlab_subscriptions.subscribe(URL, project(3))
+    });
+    assert_eq!((raised(cx).0, count(cx)), (1, 0), "only the first alert");
     let _ = std::fs::remove_dir_all(&dir);
 }

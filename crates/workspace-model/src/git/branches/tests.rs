@@ -160,6 +160,7 @@ fn read_files(count: usize) -> Vec<crate::git::FileStatus> {
             orig_path: None,
             staged: None,
             unstaged: Some(crate::git::Change::Untracked),
+            repository: false,
         })
         .collect()
 }

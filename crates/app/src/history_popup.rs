@@ -5,13 +5,14 @@
 //! or "All".
 
 use std::path::Path;
+use std::time::Duration;
 
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{Anchor, SharedString};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, Keystroke, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Styled, anchored, deferred, div, point, px,
+    MouseDownEvent, ParentElement, Pixels, Styled, Task, anchored, deferred, div, point, px,
 };
 use term_core::{PromptInput, SessionKind};
 use workspace_model::{
@@ -43,6 +44,9 @@ const CHIP_NAME_MIN_WIDTH: f32 = 10.;
 const CHIP_MIN_WIDTH: f32 = 8. + 12.;
 const CHIP_ICON_WIDTH: f32 = 12. + 4.;
 
+/// How long a pick waits for the keys before it to show: longer than a remote shell usually takes.
+const ECHO_WAIT: Duration = Duration::from_millis(500);
+
 /// The open popup.
 pub(crate) struct HistoryPopup {
     selection: HistorySelection,
@@ -50,6 +54,14 @@ pub(crate) struct HistoryPopup {
     query: Option<String>,
     /// The selected chip: the tab's own shell when the popup opens.
     scope: HistoryScope,
+    waiting: Option<WaitingPick>,
+}
+
+/// A command picked while the last keys typed don't show yet: put on the prompt at the next
+/// output, or after `ECHO_WAIT` if they change nothing the shell shows.
+struct WaitingPick {
+    command: String,
+    _timeout: Task<()>,
 }
 
 impl HistoryPopup {
@@ -58,6 +70,7 @@ impl HistoryPopup {
             selection: HistorySelection::default(),
             query: None,
             scope: HistoryScope::Shell(shell.into()),
+            waiting: None,
         }
     }
 
@@ -238,6 +251,7 @@ impl TerminalView {
         let Some(popup) = self.history_popup.as_mut() else {
             return false;
         };
+        popup.waiting = None;
         popup.selection.keep_in_view(total, rows);
         let by = |step: Rows| match step {
             Rows::One => 1,
@@ -246,13 +260,10 @@ impl TerminalView {
         match popup_key(keystroke) {
             PopupKey::Older(step) => popup.selection.older(by(step), total, rows),
             PopupKey::Newer(step) => popup.selection.newer(by(step), total, rows),
-            PopupKey::Pick => {
-                let index = popup.selection.index(total);
-                self.close_history_popup(cx);
-                if let Some(index) = index {
-                    self.put_history_command(&input, &scope, index, cx);
-                }
-            }
+            PopupKey::Pick => match popup.selection.index(total) {
+                Some(index) => self.pick_history_command(&input, &scope, index, cx),
+                None => self.close_history_popup(cx),
+            },
             PopupKey::Forget => {
                 let command = popup.selection.index(total).and_then(|index| {
                     let history = cx.global::<History>().commands();
@@ -315,9 +326,10 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Replace the command line with the `index`th (oldest first) command of `scope` matching
-    /// `input`.
-    fn put_history_command(
+    /// Close the popup and replace the command line with the `index`th (oldest first) command of
+    /// `scope` matching `input`; first wait until the last keys show, or they would stay before
+    /// the command.
+    fn pick_history_command(
         &mut self,
         input: &PromptInput,
         scope: &HistoryScope,
@@ -326,11 +338,46 @@ impl TerminalView {
     ) {
         let history = cx.global::<History>().commands();
         let matches = history.matching(&input.text, scope, self.history_folder());
-        let Some(entry) = matches.get(index) else {
-            return;
+        let Some(command) = matches.get(index).map(|entry| entry.command.clone()) else {
+            return self.close_history_popup(cx);
         };
-        // Entries hold no control characters (`workspace_model::is_recordable`).
-        self.type_text(input.replace_keys(&entry.command, self.shell), cx);
+        if !self.session.awaiting_echo() {
+            self.put_history_command(&command, cx);
+            return;
+        }
+        let timeout = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ECHO_WAIT).await;
+            let _ = this.update(cx, |view, cx| view.put_waiting_pick(cx));
+        });
+        if let Some(popup) = &mut self.history_popup {
+            popup.waiting = Some(WaitingPick {
+                command,
+                _timeout: timeout,
+            });
+        }
+    }
+
+    /// Output came: what was typed before a pick shows now.
+    pub(crate) fn put_pick_if_shown(&mut self, cx: &mut Context<Self>) {
+        if self.history_popup.is_some() && !self.session.awaiting_echo() {
+            self.put_waiting_pick(cx);
+        }
+    }
+
+    fn put_waiting_pick(&mut self, cx: &mut Context<Self>) {
+        let popup = self.history_popup.as_mut();
+        if let Some(pick) = popup.and_then(|popup| popup.waiting.take()) {
+            self.put_history_command(&pick.command, cx);
+        }
+    }
+
+    /// Close the popup and replace the command line with `command`.
+    fn put_history_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        self.close_history_popup(cx);
+        if let Some(input) = self.prompt_input() {
+            // Entries hold no control characters (`workspace_model::is_recordable`).
+            self.type_text(input.replace_keys(command, self.shell), cx);
+        }
     }
 
     fn accept_suggestion(&mut self, cx: &mut Context<Self>) -> bool {
@@ -791,9 +838,9 @@ impl TerminalView {
     /// A click on a row puts its command on the prompt.
     fn pick_history_row(&mut self, index: usize, cx: &mut Context<Self>) {
         let scope = self.history_scope(&self.history_chips(cx));
-        self.close_history_popup(cx);
-        if let Some(input) = self.prompt_input() {
-            self.put_history_command(&input, &scope, index, cx);
+        match self.prompt_input() {
+            Some(input) => self.pick_history_command(&input, &scope, index, cx),
+            None => self.close_history_popup(cx),
         }
     }
 }

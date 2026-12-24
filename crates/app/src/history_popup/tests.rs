@@ -367,6 +367,7 @@ fn rendering_new_prompt_text_resets_only_the_presented_selection() {
         },
         query: Some("old".into()),
         scope: HistoryScope::All,
+        waiting: None,
     };
     assert_eq!(
         popup.visible_selection("new", 12, 3),
@@ -391,6 +392,7 @@ fn resizing_keeps_the_selection_visible_without_mutating_navigation() {
         },
         query: Some("same".into()),
         scope: HistoryScope::All,
+        waiting: None,
     };
     assert_eq!(
         popup.visible_selection("same", 12, 1),
@@ -845,4 +847,111 @@ fn commands_run_in_the_tab_folder_rank_first_in_suggestion_and_popup(
         );
     });
     assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// A character typed but not on screen yet isn't in the command line the popup replaces.
+/// A shell tab at its prompt with the popup open after "x" was typed, which doesn't show: the
+/// shell runs `script` then.
+#[cfg(unix)]
+fn popup_over_unshown_text(
+    script: &str,
+    cx: &mut gpui_kit::TestAppContext,
+) -> gpui_kit::Entity<TerminalView> {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::AppContext;
+    use term_core::{ExecutedCommand, LaunchSpec, Palette, Session, TermDimensions};
+
+    cx.update(|cx| {
+        crate::settings_file::init_in_memory(cx);
+        history::init_in_memory(cx);
+        let command = ExecutedCommand {
+            command: "cargo test".into(),
+            folder: None,
+        };
+        history::record(command, "sh", cx);
+    });
+    let prompt = r"stty -echo -icanon; printf '\033]133;A;aw=tok\007$ \033]133;B;aw=tok\007'; ";
+    let mut spec = LaunchSpec::new(
+        SessionKind::Shell,
+        Some("sh".into()),
+        vec!["-c".into(), format!("{prompt}{script}")],
+        None,
+    );
+    spec.mark_token = Some("tok".into());
+    let size = TermDimensions::new(80, 24);
+    let session = Session::spawn(1, &spec, size, Palette::default(), Arc::new(|_| {})).unwrap();
+    let view = cx.new(|cx| TerminalView::from_test_session(session, &spec, cx));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !view.read_with(cx, |view, _| view.prompt_input().is_some()) {
+        assert!(Instant::now() < deadline, "the prompt did not arrive");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    view.update(cx, |view, cx| {
+        assert!(view.handle_history_key(&Keystroke::parse("up").unwrap(), cx));
+        view.type_text("x".into(), cx);
+        assert!(view.session.awaiting_echo());
+    });
+    view
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_pick_waits_until_what_was_typed_shows(cx: &mut gpui_kit::TestAppContext) {
+    use std::time::{Duration, Instant};
+    use term_core::SessionEvent;
+
+    let view = popup_over_unshown_text("head -c1 >/dev/null; sleep 0.2; printf x; sleep 5", cx);
+    view.update(cx, |view, cx| {
+        assert!(
+            view.handle_history_key(&Keystroke::parse("enter").unwrap(), cx),
+            "not for the shell"
+        );
+        assert!(view.history_popup.is_some(), "nothing picked yet");
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while view.read_with(cx, |view, _| view.session.awaiting_echo()) {
+        assert!(Instant::now() < deadline, "no echo");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    view.update(cx, |view, cx| {
+        view.dispatch_test_event(SessionEvent::Wakeup, cx);
+        assert!(view.history_popup.is_none(), "picked");
+        assert!(view.session.awaiting_echo(), "typed");
+    });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_pick_does_not_wait_forever_for_a_key_the_shell_ignores(cx: &mut gpui_kit::TestAppContext) {
+    for click in [false, true] {
+        let view = popup_over_unshown_text("sleep 5", cx);
+        view.update(cx, |view, cx| {
+            if click {
+                view.pick_history_row(0, cx);
+            } else {
+                view.handle_history_key(&Keystroke::parse("enter").unwrap(), cx);
+            }
+            assert!(view.history_popup.is_some(), "nothing picked yet");
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.history_popup.is_none()));
+    }
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_key_after_a_pick_that_waits_drops_it(cx: &mut gpui_kit::TestAppContext) {
+    let view = popup_over_unshown_text("sleep 5", cx);
+    view.update(cx, |view, cx| {
+        view.handle_history_key(&Keystroke::parse("enter").unwrap(), cx);
+        view.handle_history_key(&Keystroke::parse("up").unwrap(), cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.history_popup.is_some()));
 }

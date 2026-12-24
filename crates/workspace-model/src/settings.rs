@@ -19,6 +19,7 @@ use crate::agents::CLAUDE;
 use crate::clipboard_guard::ClipboardPolicy;
 use crate::diff_colors::DiffColors;
 use crate::file_tree::WslStart;
+use crate::file_view::without_bom;
 use crate::git::DiffHighlight;
 use crate::gitlab::agent_prompt::PromptSlot;
 use crate::gitlab::merge_requests::{CheckInterval, ReviewOrder};
@@ -461,7 +462,7 @@ impl Settings {
     }
 
     pub fn from_json(text: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(text)
+        serde_json::from_str(without_bom(text))
     }
 
     /// Pretty JSON. Fails only for a value JSON can't hold (a non-UTF-8 path).

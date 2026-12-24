@@ -122,14 +122,37 @@ fn maximized_and_full_screen_keep_the_saved_bounds_and_save_as_maximized() {
             mode: WindowMode::Maximized,
             terminal: closing.terminal,
         };
-        assert_eq!(closing.keeping_saved_bounds(Some(saved)), expected);
+        assert_eq!(
+            closing.keeping_saved_bounds(Some(saved), Platform::Linux),
+            expected
+        );
         // Nothing saved yet: what the platform reports is all there is.
         let reported = WindowState {
             bounds: screen,
             mode: WindowMode::Maximized,
             terminal: closing.terminal,
         };
-        assert_eq!(closing.keeping_saved_bounds(None), reported);
+        assert_eq!(
+            closing.keeping_saved_bounds(None, Platform::Linux),
+            reported
+        );
+    }
+}
+
+#[test]
+fn maximized_on_windows_takes_the_reported_restore_bounds() {
+    let saved = windowed(rect(30., 40., 900., 700.));
+    // Moved to the monitor on the right, then maximized there.
+    let restore = rect(1950., 40., 900., 700.);
+    for mode in [WindowMode::Maximized, WindowMode::Fullscreen] {
+        let closing = WindowState {
+            bounds: restore,
+            mode,
+            terminal: None,
+        };
+        let kept = closing.keeping_saved_bounds(Some(saved), Platform::Windows);
+        assert_eq!(kept.bounds, restore);
+        assert_eq!(kept.mode, WindowMode::Maximized);
     }
 }
 
@@ -141,8 +164,11 @@ fn windowed_replaces_the_saved_bounds() {
         terminal: Some(grid(200, 55)),
     };
     let closing = windowed(rect(200., 100., 1200., 800.));
-    assert_eq!(closing.keeping_saved_bounds(Some(saved)), closing);
-    assert_eq!(closing.keeping_saved_bounds(None), closing);
+    assert_eq!(
+        closing.keeping_saved_bounds(Some(saved), Platform::Linux),
+        closing
+    );
+    assert_eq!(closing.keeping_saved_bounds(None, Platform::Linux), closing);
 }
 
 #[test]
@@ -169,4 +195,32 @@ fn a_failed_atomic_write_leaves_no_temporary_file() {
     assert!(write_atomic(&path, "{}").is_err());
     assert!(write_private_atomic(&path, "{}").is_err());
     assert!(!temp_path(&path).exists());
+}
+
+/// A symlink at `link` to `target`; false where the system doesn't let the test make one.
+fn symlink(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link);
+    made.is_ok()
+}
+
+#[test]
+fn an_atomic_write_goes_through_a_symlink() {
+    let dir = crate::git::tests::TempDir::new();
+    let target = dir.0.join("dotfiles.json");
+    let link = dir.0.join("settings.json");
+    fs::write(&target, "old").unwrap();
+    if !symlink(&target, &link) {
+        return;
+    }
+    for (write, text) in [
+        (write_atomic as fn(&Path, &str) -> io::Result<()>, "new"),
+        (write_private_atomic, "newer"),
+    ] {
+        write(&link, text).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&target).unwrap(), text);
+    }
 }

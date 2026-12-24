@@ -553,7 +553,7 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   version's file, not read yet) records it silently too [pipeline]. Being offline or closed is not a
   baseline: what changed meanwhile alerts at the next poll. [UX agent]
 - **Alerts**: someone else's merge request appearing not a Draft ("Opened by <author>"), one seen as
-  a Draft no longer being one ("Ready for review, out of Draft"), and on the user's own merge
+  a Draft no longer being one ("Ready for review, out of Draft", with the dot until opened), and on the user's own merge
   requests, Drafts included, any non-system note by someone else, replies included ("<name>
   commented", or "N new comments" since the user last read it). A review moving on alerts too:
   someone else approved the user's ("Approved by <name>", "Approved by 2" for several new ones) or

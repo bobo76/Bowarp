@@ -942,6 +942,46 @@ fn with_checkout_on_the_branch_is_checked_out_before_the_tab_opens(
 }
 
 #[gpui::test]
+fn a_second_run_in_a_folder_being_checked_out_is_refused(cx: &mut gpui_kit::TestAppContext) {
+    let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
+    let mut h = PanesHarness::with_launchers("mr-run-checkout-twice", launchers, cx);
+    let Some(repo) = clone_with_review_branch(&h.folder) else {
+        return;
+    };
+    assert!(git_in(
+        &h.folder.join("origin"),
+        &["branch", "other", "main"]
+    ));
+    subscribe_with_folder(&mut h, &repo);
+    set_checkout(&mut h, true);
+    open(&mut h);
+    let other = AgentRun {
+        branch: "other".to_owned(),
+        ..review_run()
+    };
+    let workspace = h.workspace.clone();
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.run_agent(&review_run(), window, cx);
+            workspace.run_agent(&other, window, cx);
+        })
+    });
+    h.cx.run_until_parked();
+    h.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    h.cx.run_until_parked();
+    let tabs = workspace.read_with(&h.cx, |workspace, _| workspace.tabs.len());
+    assert_eq!(tabs, 2, "one agent");
+    assert_eq!(toasts(&mut h), 1, "the refusal");
+
+    // Once the first ended, the folder is free again, whichever run that was.
+    open(&mut h);
+    let (tabs, _) = run_and_count(&mut h, &other);
+    assert_eq!(tabs, 3);
+    assert_eq!(current_branch(&repo).as_deref(), Some("other"));
+}
+
+#[gpui::test]
 fn with_checkout_on_a_failed_fetch_leaves_only_the_error(cx: &mut gpui_kit::TestAppContext) {
     let launchers = std::rc::Rc::from([claude_at("/opt/claude")]);
     let mut h = PanesHarness::with_launchers("mr-run-checkout-gone", launchers, cx);

@@ -34,6 +34,7 @@ fn parses_branch_files_and_both_sides() {
         orig_path: None,
         staged,
         unstaged,
+        repository: false,
     };
     assert_eq!(
         status.files,
@@ -78,6 +79,7 @@ fn full_path_label_names_a_staged_renames_origin_only() {
         orig_path: Some("src/old.rs".into()),
         staged: Some(Change::Renamed),
         unstaged: Some(Change::Modified),
+        repository: false,
     };
     assert_eq!(
         renamed.full_path_label(DiffSide::Staged),
@@ -101,6 +103,7 @@ fn only_text_changes_stage_by_line() {
         orig_path: None,
         staged: Some(Change::Added),
         unstaged: Some(Change::Untracked),
+        repository: false,
     };
     assert!(file.stages_by_line(DiffSide::Staged));
     assert!(!file.stages_by_line(DiffSide::Unstaged));
@@ -152,6 +155,7 @@ fn rows_group_staged_then_unstaged_files() {
         orig_path: None,
         staged,
         unstaged,
+        repository: false,
     };
     let status = RepoStatus {
         files: vec![

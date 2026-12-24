@@ -63,8 +63,8 @@ pub struct Seen {
     /// Everything up to this time was read by the user.
     #[serde(default)]
     pub read: i64,
-    /// Someone else's merge request that appeared after its project's baseline and that the
-    /// user hasn't opened yet.
+    /// Someone else's merge request that appeared, or left Draft, after its project's baseline
+    /// and that the user hasn't opened since.
     #[serde(default)]
     pub unopened: bool,
     /// Someone else's: whether the user was an assigned reviewer at the last check, recorded
@@ -282,19 +282,13 @@ pub fn summary_text(alerts: &[Alert]) -> String {
 }
 
 impl SeenState {
-    /// Take a good poll of instance `url` whose subscribed projects are `subscribed`: the
-    /// alerts and reminders it raises. A project with no entry yet is recorded without alerts
-    /// (its reminders due still come); unsubscribed projects and merge requests no longer open
-    /// go; a project whose list failed stays.
-    pub fn check(
-        &mut self,
-        url: &str,
-        polled: &Polled,
-        subscribed: &[u64],
-        reminding: &Reminding,
-    ) -> Vec<Alert> {
+    /// Take a good poll of instance `url`: the alerts and reminders it raises. A project with no
+    /// entry yet is recorded without alerts (its reminders due still come); merge requests no
+    /// longer open go; a project whose list failed stays, and so does one not polled: another app
+    /// instance may have subscribed to it since this one read the settings
+    /// ([`Self::forget_projects`]).
+    pub fn check(&mut self, url: &str, polled: &Polled, reminding: &Reminding) -> Vec<Alert> {
         let instance = self.instances.entry(url.to_owned()).or_default();
-        instance.projects.retain(|id, _| subscribed.contains(id));
         let poll = PollCheck::new(polled, reminding);
         let mut alerts = Vec::new();
         for (project, list) in &polled.projects {
@@ -303,6 +297,17 @@ impl SeenState {
             }
         }
         alerts
+    }
+
+    /// The user unsubscribed from `projects` of instance `url`: subscribed again later, each is
+    /// recorded without alerts, like a new one. Whether anything changed.
+    pub fn forget_projects(&mut self, url: &str, projects: &[u64]) -> bool {
+        let Some(instance) = self.instances.get_mut(url) else {
+            return false;
+        };
+        let before = instance.projects.len();
+        instance.projects.retain(|id, _| !projects.contains(id));
+        instance.projects.len() != before
     }
 
     /// The user opened merge request `key` of instance `url`, last updated at `time`:
@@ -608,6 +613,10 @@ impl<'a> PollCheck<'a> {
     ) -> Vec<AlertKind> {
         let asked = self.asked_to_review(request, seen);
         let review = self.review_news(request, seen);
+        if status == Some(AlertKind::ReadyForReview) {
+            // The Draft was hidden: what the user opens or not starts now.
+            seen.unopened = true;
+        }
         if !self.notifies(request) {
             return Vec::new();
         }
@@ -820,14 +829,13 @@ impl SeenFile {
     }
 
     /// [`SeenState::check`] on the file; its result is the alerts and reminders.
-    pub fn check(
-        &self,
-        url: &str,
-        polled: &Polled,
-        subscribed: &[u64],
-        reminding: &Reminding,
-    ) -> Changed<Vec<Alert>> {
-        self.change(|state| state.check(url, polled, subscribed, reminding))
+    pub fn check(&self, url: &str, polled: &Polled, reminding: &Reminding) -> Changed<Vec<Alert>> {
+        self.change(|state| state.check(url, polled, reminding))
+    }
+
+    /// [`SeenState::forget_projects`] on the file.
+    pub fn forget_projects(&self, url: &str, projects: &[u64]) -> Changed<bool> {
+        self.change(|state| state.forget_projects(url, projects))
     }
 
     /// [`SeenState::mark_read`] on the file.

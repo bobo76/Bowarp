@@ -18,6 +18,7 @@ mod prompt;
 mod search;
 mod session;
 mod snapshot;
+mod unfinished;
 
 pub use alacritty_terminal;
 pub use launch::LaunchSpec;

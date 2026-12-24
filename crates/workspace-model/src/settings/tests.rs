@@ -1446,3 +1446,13 @@ fn terminal_colors_default_to_the_ui_theme_and_round_trip() {
         assert_eq!(json, format!("\"{}\"", colors.as_str()));
     }
 }
+
+#[test]
+fn a_file_with_a_byte_order_mark_loads() {
+    let settings = Settings {
+        font_size: FontSize::new(17.),
+        ..Settings::default()
+    };
+    let text = format!("\u{feff}{}", settings.to_json().unwrap());
+    assert_eq!(Settings::from_json(&text).unwrap(), settings);
+}

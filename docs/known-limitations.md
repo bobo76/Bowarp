@@ -363,6 +363,16 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
 - Git page refresh: the page watches the git folder (`index`, `HEAD`), the top folder and the
   folders of the changed files (up to 256). An edit elsewhere, such as a new file in a folder
   with no change yet, shows on Refresh or the next watched change.
+- Folder renames on Windows: a watched folder keeps those above it from being renamed. Within the
+  tab's folder (the repository, on the Git page) the watch is on the folder directly in it, with
+  all it holds, so everything there can be renamed; the tab's folder itself and those above it,
+  or above an open file outside it, can't be until the tab, page or file closes. In a tab on a
+  very large folder (the home folder, a drive), showing a nested folder or file watches all of
+  the folder directly in it: its changes elsewhere are dropped, but not for free, and a burst too
+  big for Windows to report reads the open folders again, at most once a second.
+- bash with `erasedups` in `HISTCONTROL`: a command repeated straight away is reported without its
+  text, as bash's history then looks the same as when `ignorespace` or `HISTIGNORE` left one out,
+  which must stay hidden.
 - Git page sizes: at most 10,000 changed files are listed, and a diff over 8 MB isn't shown
   (the file can still be staged whole). The diff has no syntax highlighting.
 - Git page changed-text highlight: removed and added lines are paired in order within a block,
@@ -453,8 +463,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   `GIT_SSH_COMMAND` or `core.sshCommand`) keeps ssh as configured, without batch mode; PuTTY's
   `plink` gets `-batch` and TortoisePlink nothing (an `ssh.variant` override isn't read). A
   branch whose local copy has diverged from `origin` is refused before switching (an error
-  toast says so, nothing changes, no tab opens): reconcile it yourself. Two runs started at
-  once in the same folder can make git refuse the second (its lock is taken).
+  toast says so, nothing changes, no tab opens): reconcile it yourself. A second
+  run in the same folder is refused while the first checks out or asks, but only within one app
+  instance.
 - Merge request count: it shows only after the first check of each run, and a merge request opened
   in another instance leaves this one's count at the next check. Your own new merge requests never
   count until someone else comments or their pipeline fails. Merge requests first seen by a version

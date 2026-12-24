@@ -121,7 +121,9 @@ impl TerminalView {
         if !is_link_modifier(modifiers, cx) || !self.visible {
             self.link_hover.pointer = None;
             self.link_hover.cell = None;
-            self.link_hover.check = None;
+            // A clicked link still opens once its slow lookup answers.
+            let clicked = |check: &LinkCheck| check.open && check.task.is_some();
+            self.link_hover.check = self.link_hover.check.take().filter(clicked);
             self.set_hovered_link(None, cx);
             return;
         }
@@ -214,3 +216,6 @@ impl TerminalView {
 fn is_link_modifier(modifiers: &Modifiers, cx: &App) -> bool {
     modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt
 }
+
+#[cfg(test)]
+mod tests;

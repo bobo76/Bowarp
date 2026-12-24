@@ -46,7 +46,8 @@ impl WorkspaceView {
     }
 
     /// Close several tabs (a group's, other tabs, tabs below) after one question listing the
-    /// busy ones. Unsaved edits are still asked about tab by tab.
+    /// busy ones. Unsaved edits are still asked about tab by tab, once the other tabs closed: each
+    /// question then opens over a tab that stays until it is answered.
     pub(super) fn close_tabs(
         &mut self,
         ids: Vec<u64>,
@@ -60,7 +61,10 @@ impl WorkspaceView {
             window,
             cx,
             move |workspace, window, cx| {
-                for &id in &ids {
+                let unsaved = workspace.unsaved_viewer_tabs(cx);
+                let (last, first): (Vec<u64>, Vec<u64>) =
+                    ids.iter().partition(|id| unsaved.contains(id));
+                for id in first.into_iter().chain(last) {
                     workspace.close_tab_id_checking_edits(id, window, cx);
                 }
             },
@@ -205,7 +209,13 @@ impl WorkspaceView {
                     // one has closed, or that one would be taken for it.
                     let (workspace, close) = (workspace.clone(), close.clone());
                     window.defer(cx, move |window, cx| {
-                        let _ = workspace.update(cx, |workspace, cx| close(workspace, window, cx));
+                        let _ = workspace.update(cx, |workspace, cx| {
+                            let tabs = workspace.tabs.len();
+                            close(workspace, window, cx);
+                            if workspace.tabs.len() < tabs {
+                                workspace.expect_lost_focus(cx);
+                            }
+                        });
                     });
                     true
                 })

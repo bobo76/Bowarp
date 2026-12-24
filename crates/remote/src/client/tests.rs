@@ -85,3 +85,22 @@ fn an_attach_answered_after_its_timeout_only_detaches() {
         [ClientMessage::Detach { session: 9 }]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_refusal_by_the_server_is_not_hidden_by_what_ssh_printed() {
+    let dir = std::env::temp_dir().join(format!("agentws-refusal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let answer = dir.join("answer");
+    let mut frame = Vec::new();
+    let refusal = ServerMessage::Failed {
+        request: 0,
+        message: "the server speaks version 1".into(),
+    };
+    write_frame(&mut frame, &refusal.encode()).unwrap();
+    std::fs::write(&answer, frame).unwrap();
+    let script = format!("echo 'Welcome to box' >&2; cat '{}'", answer.display());
+    let err = over_shell(&script).err().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(err.to_string(), "the server speaks version 1");
+}

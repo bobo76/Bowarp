@@ -4,8 +4,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, IconName, Sizable};
 use gpui_kit::{
-    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Styled, Subscription, Window, div,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Styled, Subscription, Window, div,
 };
 use term_core::TerminalSearch;
 use workspace_model::layout::Direction;
@@ -75,6 +75,12 @@ impl TerminalView {
         } else {
             cx.propagate();
         }
+    }
+
+    /// Whether `focus` is the terminal's or its find bar's.
+    pub(crate) fn owns_focus(&self, focus: &FocusHandle, cx: &App) -> bool {
+        let is_bar = |bar: &SearchBar| bar.input.read(cx).focus_handle(cx) == *focus;
+        self.focus_handle == *focus || self.search_bar.as_ref().is_some_and(is_bar)
     }
 
     fn close_terminal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {

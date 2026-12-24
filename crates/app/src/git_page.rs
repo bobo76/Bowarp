@@ -194,6 +194,8 @@ struct DiffRead {
     orig_path: Option<String>,
     /// Whether the file's lines can be staged one by one ([`FileStatus::stages_by_line`]).
     by_line: bool,
+    /// A merge conflict: git's combined diff has no hunks the page can show.
+    conflicted: bool,
     result: Result<FileDiff, String>,
     /// The changed parts of its changed lines, worked out with `highlight`.
     changed_text: ChangedText,
@@ -276,6 +278,12 @@ impl WatchesFolders for GitPage {
             return;
         };
         if self.shown && paths.iter().any(|path| changes_status(path, &repo.git_dir)) {
+            self.enqueue(Op::Refresh, window, cx);
+        }
+    }
+
+    fn on_changes_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown && self.repo.is_some() {
             self.enqueue(Op::Refresh, window, cx);
         }
     }
@@ -617,7 +625,8 @@ impl GitPage {
         } else {
             HashSet::new()
         };
-        self.watcher.watch_only(wanted, cx);
+        let root = self.repo.as_ref().map(|repo| repo.root.as_path());
+        self.watcher.watch_only(wanted, root, cx).detach();
     }
 
     fn select(&mut self, file: (DiffSide, String), window: &mut Window, cx: &mut Context<Self>) {
@@ -1428,6 +1437,7 @@ fn read_selection_diff(repo: Option<RepoEntry>, selection: Option<Selection>) ->
             path,
             orig_path: None,
             by_line: false,
+            conflicted: false,
             result: Err(NO_LONGER_CHANGED.to_string()),
             changed_text: ChangedText::default(),
             highlight,
@@ -1451,6 +1461,7 @@ fn read_file_diff(
         path: file.path.clone(),
         orig_path: file.orig_path.clone().filter(|_| side == DiffSide::Staged),
         by_line: file.stages_by_line(side),
+        conflicted: file.unstaged == Some(Change::Conflicted),
         result,
         changed_text,
         highlight,

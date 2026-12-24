@@ -6,6 +6,7 @@ mod merge_requests_pane;
 mod open_in_folder;
 mod palette;
 mod reconnect;
+mod renamed_files;
 mod restart;
 mod settings_pane;
 mod sidebar_rows;
@@ -19,7 +20,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use agent_status::{HookMessage, WaitReason};
 use futures::StreamExt;
@@ -86,6 +87,8 @@ use crate::terminal_view::{
 use crate::window_bounds;
 
 const NEW_GROUP_NAME: &str = "New group";
+/// Longer than a dialog takes to close and give the keyboard back.
+const DIALOG_CLOSE_TIME: Duration = Duration::from_secs(1);
 const KEY_CONTEXT: &str = "Workspace";
 
 actions!(
@@ -299,6 +302,8 @@ enum RenameOrigin {
 struct Rename {
     target: RenameTarget,
     origin: RenameOrigin,
+    /// The name the editor started with.
+    shown: String,
     input: Entity<InputState>,
     /// Where a rename the palette started gives the keyboard back (`None`: the selected tab).
     return_focus: Option<FocusHandle>,
@@ -328,6 +333,10 @@ pub struct WorkspaceView {
     explorer: Entity<FileExplorer>,
     /// The "close busy tabs?" question is open (it is never asked twice at once).
     close_question_open: bool,
+    /// A tab closed after its question, whose dialog may still give the keyboard back: ends after
+    /// `DIALOG_CLOSE_TIME`.
+    dialog_closing: Option<Task<()>>,
+    _focus_lost: Subscription,
     /// The explorer is on (remembered while a page hides it: `explorer_shown`).
     explorer_visible: bool,
     /// Whether the file explorer and viewer panes work: the "File explorer and viewer" switch
@@ -504,6 +513,8 @@ impl WorkspaceView {
             folded_subagents: HashSet::new(),
             explorer,
             close_question_open: false,
+            dialog_closing: None,
+            _focus_lost: cx.on_focus_lost(window, Self::on_focus_lost),
             explorer_visible: false,
             file_panes_on: settings_file::file_panes(cx).panes_enabled(),
             file_panes_off_pending: false,
@@ -1031,11 +1042,11 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let tab_id = self.tabs[index].id;
-        let had_focus = self.tabs[index]
-            .view
-            .read(cx)
-            .focus_handle
-            .is_focused(window);
+        let old = self.tabs[index].view.clone();
+        let had_focus = window
+            .focused(cx)
+            .is_some_and(|focus| old.read(cx).owns_focus(&focus, cx));
+        self.move_palette_return(&old, &view, cx);
         // "Always for this tab" lasts until the tab closes, across its sessions.
         let clipboard = self.tabs[index].view.read(cx).clipboard_carry_over();
         view.update(cx, |view, _| view.set_clipboard_guard(clipboard));
@@ -1098,7 +1109,11 @@ impl WorkspaceView {
                 view
             }
         };
-        viewer.update(cx, |viewer, cx| viewer.open_at(path, place, window, cx));
+        let folder = self.tabs[index].view.read(cx).current_folder();
+        viewer.update(cx, |viewer, cx| {
+            viewer.set_watch_root(folder);
+            viewer.open_at(path, place, window, cx);
+        });
         cx.notify();
     }
 
@@ -1198,6 +1213,11 @@ impl WorkspaceView {
             Some(saved)
         });
         self.tabs_writer.save(TabsState { layout, selected });
+    }
+
+    /// Save no tabs from now on: the tabs file holds tabs that couldn't be read or moved aside.
+    pub fn stop_saving_tabs(&self) {
+        self.tabs_writer.finish();
     }
 
     /// Queue the final UI snapshot behind earlier saves, then wait for the worker to stop.
@@ -1590,12 +1610,33 @@ impl WorkspaceView {
             let _ = workspace.update(cx, |workspace, cx| {
                 if let Some(index) = workspace.tab_index(tab_id) {
                     workspace.remove_tab(index, window, cx);
+                    workspace.expect_lost_focus(cx);
                 }
             });
         });
     }
 
+    /// A tab closed once its question was answered. The dialog gives the keyboard back a moment
+    /// later to what had it before, gone when that was in the tab (see `on_focus_lost`).
+    fn expect_lost_focus(&mut self, cx: &mut Context<Self>) {
+        self.dialog_closing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DIALOG_CLOSE_TIME).await;
+            let _ = this.update(cx, |workspace, _| workspace.dialog_closing = None);
+        }));
+    }
+
+    /// What had the keyboard is not drawn anymore. Only after `expect_lost_focus`: any other
+    /// dialog's closing passes here too, before it gives the keyboard back.
+    fn on_focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_closing.is_some() {
+            self.focus_after_close(window, cx);
+        }
+    }
+
+    /// Take a tab out; one behind the selected tab leaves the keyboard, the groups and the
+    /// search as they are.
     fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let was_selected = index == self.active;
         let tab = self.tabs.remove(index);
         self.folded_subagents.remove(&tab.id);
         if let Some(hooks) = &self.hooks {
@@ -1616,22 +1657,39 @@ impl WorkspaceView {
             // page, still open); the next new tab starts where this one was.
             self.last_closed_folder = tab.view.read(cx).current_folder();
             self.active = 0;
-            self.focus_active(window, cx);
+            self.focus_after_close(window, cx);
             cx.notify();
             return;
         }
         if index < self.active || self.active == self.tabs.len() {
             self.active -= 1;
         }
+        if !was_selected {
+            // The keyboard was in the tab that went (in its question's dialog, say).
+            if window.focused(cx).is_none() {
+                self.focus_after_close(window, cx);
+            }
+            cx.notify();
+            return;
+        }
         if self.shows_page() {
             // The page stays; the tab now selected under it (hidden, as every other tab) shows
             // when the page goes.
             self.sync_explorer(cx);
-            self.focus_active(window, cx);
+            self.focus_after_close(window, cx);
             cx.notify();
             return;
         }
-        self.activate(self.active, window, cx);
+        self.select_tab(self.active, window, cx);
+        self.focus_after_close(window, cx);
+    }
+
+    /// Give the keyboard to what shows once a tab closed, unless a dialog has it: the question
+    /// about another closing tab's unsaved edits.
+    fn focus_after_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            self.focus_active(window, cx);
+        }
     }
 
     fn active_tab(&self) -> Option<&Tab> {
@@ -1873,7 +1931,8 @@ impl WorkspaceView {
         }
     }
 
-    /// Edit a name in place: Enter or clicking elsewhere keeps it, Escape cancels. `origin`:
+    /// Edit a name in place: Enter keeps it, so does clicking elsewhere once it was changed,
+    /// Escape cancels. `origin`:
     /// where the keyboard goes afterwards (see `end_rename`).
     fn start_rename(
         &mut self,
@@ -1891,24 +1950,43 @@ impl WorkspaceView {
         let Some(name) = name else {
             return;
         };
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
         input.update(cx, |input, cx| {
             input.select_all(window, cx);
             input.focus(window, cx);
         });
-        let events = cx.subscribe_in(&input, window, |workspace, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                workspace.commit_rename(window, cx);
-            }
-        });
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            |workspace, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => workspace.commit_rename(window, cx),
+                InputEvent::Blur => workspace.leave_rename(window, cx),
+                _ => {}
+            },
+        );
         self.renaming = Some(Rename {
             target,
             origin,
+            shown: name,
             input,
             return_focus: None,
             _events: events,
         });
         cx.notify();
+    }
+
+    /// The editor lost the keyboard: keep the name typed. Nothing typed is no rename: it would
+    /// make the program's title of the moment the tab's own name.
+    fn leave_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unchanged = self
+            .renaming
+            .as_ref()
+            .is_some_and(|rename| rename.input.read(cx).value().as_str() == rename.shown);
+        if unchanged {
+            self.cancel_rename(window, cx);
+        } else {
+            self.commit_rename(window, cx);
+        }
     }
 
     fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2398,6 +2476,7 @@ impl WorkspaceView {
             }
             ExplorerEvent::EditEnded => self.focus_active(window, cx),
             ExplorerEvent::Deleted(entry) => self.close_deleted_viewers(entry, window, cx),
+            ExplorerEvent::Renamed(entry) => self.follow_renamed_viewers(entry, window, cx),
             ExplorerEvent::RevealOutside(folder) => {
                 let message = format!("{} is outside the explorer's folder", folder.display());
                 window.push_notification(Notification::info(message), cx);

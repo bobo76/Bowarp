@@ -87,7 +87,7 @@ fn polled(requests: Vec<MergeRequest>, reviews: Vec<(Key, Activity)>) -> Polled 
 
 fn check(state: &mut SeenState, polled: &Polled) -> Vec<AlertKind> {
     state
-        .check(URL, polled, &[APP, LIB], &Reminding::default())
+        .check(URL, polled, &Reminding::default())
         .into_iter()
         .flat_map(|alert| alert.news)
         .collect()
@@ -128,12 +128,7 @@ fn a_project_seen_for_the_first_time_is_recorded_without_alerts() {
     let polled = polled(vec![request(APP, 3, BOB, false)], Vec::new());
     assert!(
         state
-            .check(
-                "https://other.example.com",
-                &polled,
-                &[APP],
-                &Reminding::default()
-            )
+            .check("https://other.example.com", &polled, &Reminding::default())
             .is_empty()
     );
 }
@@ -231,7 +226,7 @@ fn opening_a_merge_request_marks_it_read_so_only_later_comments_count() {
 }
 
 #[test]
-fn closed_merge_requests_and_unsubscribed_projects_go_and_failed_lists_stay() {
+fn closed_merge_requests_go_and_failed_or_unpolled_lists_stay_until_unsubscribed() {
     let mut state = known(vec![request(APP, 1, BOB, false)], Vec::new());
     let lib = Polled {
         user_id: ADA,
@@ -252,13 +247,14 @@ fn closed_merge_requests_and_unsubscribed_projects_go_and_failed_lists_stay() {
     );
     assert!(check(&mut state, &polled(Vec::new(), Vec::new())).is_empty());
     assert!(state.seen(URL, (APP, 1)).is_none(), "merged or closed");
-    state.check(
-        URL,
-        &polled(Vec::new(), Vec::new()),
-        &[APP],
-        &Reminding::default(),
+    state.check(URL, &polled(Vec::new(), Vec::new()), &Reminding::default());
+    assert!(
+        state.seen(URL, (LIB, 5)).is_some(),
+        "polled by another app instance only"
     );
+    assert!(state.forget_projects(URL, &[LIB]));
     assert!(state.seen(URL, (LIB, 5)).is_none(), "unsubscribed");
+    assert!(!state.forget_projects(URL, &[LIB]), "already gone");
 }
 
 #[test]
@@ -431,17 +427,11 @@ fn each_change_of_the_file_gives_a_newer_snapshot() {
     let file = SeenFile::new(dir.join("merge_requests.json"));
     let theirs = request(APP, 1, BOB, false);
     let first = file
-        .check(
-            URL,
-            &polled(Vec::new(), Vec::new()),
-            &[APP],
-            &Reminding::default(),
-        )
+        .check(URL, &polled(Vec::new(), Vec::new()), &Reminding::default())
         .snapshot;
     let second = file.check(
         URL,
         &polled(vec![theirs.clone()], Vec::new()),
-        &[APP],
         &Reminding::default(),
     );
     let (first, second) = (first.unwrap(), second.snapshot.unwrap());
@@ -476,7 +466,7 @@ fn the_file_is_read_before_each_change_and_written_when_it_changed() {
     let path = dir.join("merge_requests.json");
     let file = SeenFile::new(path.clone());
     let first = polled(vec![request(APP, 1, BOB, true)], Vec::new());
-    let changed = file.check(URL, &first, &[APP], &Reminding::default());
+    let changed = file.check(URL, &first, &Reminding::default());
     assert!(changed.result.is_empty() && changed.written.is_ok());
     assert!(file.load().unwrap().seen(URL, (APP, 1)).unwrap().draft);
     // Another instance recorded the merge request out of Draft (and alerted it).
@@ -484,13 +474,12 @@ fn the_file_is_read_before_each_change_and_written_when_it_changed() {
     other.check(
         URL,
         &polled(vec![request(APP, 1, BOB, false)], Vec::new()),
-        &[APP],
         &Reminding::default(),
     );
     fs::write(&path, serde_json::to_string(&other).unwrap()).unwrap();
     let ready = polled(vec![request(APP, 1, BOB, false)], Vec::new());
     assert!(
-        file.check(URL, &ready, &[APP], &Reminding::default())
+        file.check(URL, &ready, &Reminding::default())
             .result
             .is_empty(),
         "taken by the other instance"
@@ -500,7 +489,7 @@ fn the_file_is_read_before_each_change_and_written_when_it_changed() {
     // A broken file is nothing seen: the project is recorded again, silently.
     fs::write(&path, "{not json").unwrap();
     assert!(
-        file.check(URL, &ready, &[APP], &Reminding::default())
+        file.check(URL, &ready, &Reminding::default())
             .result
             .is_empty()
     );
@@ -517,7 +506,7 @@ fn a_read_error_other_than_a_missing_file_changes_nothing() {
     let file = SeenFile::new(path.clone());
     assert!(file.load().is_err());
     let first = polled(vec![request(APP, 1, BOB, true)], Vec::new());
-    let changed = file.check(URL, &first, &[APP], &Reminding::default());
+    let changed = file.check(URL, &first, &Reminding::default());
     assert!(changed.result.is_empty() && changed.written.is_err());
     assert!(changed.snapshot.is_none(), "nothing read, no state");
     assert!(file.mark_read(URL, (APP, 1), 700).written.is_err());
@@ -557,7 +546,7 @@ fn reminding_since(now: i64, since: i64, keys: &[Key]) -> Reminding {
 
 fn remind(state: &mut SeenState, polled: &Polled, reminding: &Reminding) -> Vec<AlertKind> {
     state
-        .check(URL, polled, &[APP], reminding)
+        .check(URL, polled, reminding)
         .into_iter()
         .flat_map(|alert| alert.news)
         .collect()
@@ -955,7 +944,7 @@ fn known_one(author_id: u64, activity: Activity) -> SeenState {
 /// What each toast of a check of merge request !1 says after its project and !iid.
 fn toasts(state: &mut SeenState, author_id: u64, activity: Activity) -> Vec<String> {
     let poll = poll_one(author_id, activity);
-    let alerts = state.check(URL, &poll, &[APP], &Reminding::default());
+    let alerts = state.check(URL, &poll, &Reminding::default());
     let words = |alert: Alert| alert.text().replace("group/p10 !1 · ", "");
     alerts.into_iter().map(words).collect()
 }
@@ -1299,7 +1288,6 @@ fn a_failed_pipeline_joins_the_other_news_last_and_beats_a_reminder() {
     let alerts = state.check(
         URL,
         &pipeline_poll(Some(news.clone()), 31, true),
-        &[APP],
         &Reminding::default(),
     );
     let texts: Vec<String> = alerts.iter().map(Alert::text).collect();
@@ -1555,7 +1543,20 @@ fn a_projects_first_check_reminds_only_of_the_users_own_and_their_reviews() {
         bobs(3, false, &[CAROL]),
     ];
     let poll = polled(requests, Vec::new());
-    let alerts = state.check(URL, &poll, &[APP], &reminding_my_reviews(200 + DAY));
+    let alerts = state.check(URL, &poll, &reminding_my_reviews(200 + DAY));
     let keys: Vec<Key> = alerts.iter().map(|alert| alert.key).collect();
     assert_eq!(keys, [(APP, 1), (APP, 2)]);
+}
+
+#[test]
+fn a_draft_known_from_the_first_check_leaving_draft_is_new_until_opened() {
+    let mut state = known(vec![request(APP, 1, BOB, true)], Vec::new());
+    let ready = request(APP, 1, BOB, false);
+    assert_eq!(
+        check(&mut state, &polled(vec![ready.clone()], Vec::new())),
+        [AlertKind::ReadyForReview]
+    );
+    assert!(is_new(&state, &ready, None), "the alert comes with its dot");
+    state.mark_read(URL, (APP, 1), ready.updated);
+    assert!(!is_new(&state, &ready, None));
 }

@@ -34,12 +34,14 @@ fn watches_the_git_and_top_folders_and_those_of_changed_files() {
                 orig_path: None,
                 staged: None,
                 unstaged: Some(Change::Modified),
+                repository: false,
             },
             FileStatus {
                 path: missing.into(),
                 orig_path: None,
                 staged: Some(Change::Deleted),
                 unstaged: None,
+                repository: false,
             },
         ],
         ..RepoStatus::default()
@@ -997,4 +999,69 @@ fn the_diff_scroll_bars_scroll_a_long_file_both_ways(cx: &mut gpui_kit::TestAppC
     cx.run_until_parked();
     let (offset, _, _) = scroll(&mut cx);
     assert_eq!(offset, point(px(0.), px(0.)));
+}
+
+#[gpui::test]
+fn a_conflicted_file_says_so_instead_of_no_changes(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext, VisualTestContext};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let Some(folder) = temp_repo("conflict") else {
+        eprintln!("git not available, skipping");
+        return;
+    };
+    let commit = |text: &str| {
+        std::fs::write(folder.join("note.txt"), text).unwrap();
+        run_git(&folder, &["add", "."]);
+        run_git(&folder, &["commit", "-q", "-m", text]);
+    };
+    commit("base");
+    run_git(&folder, &["switch", "-q", "-c", "theirs"]);
+    commit("theirs");
+    run_git(&folder, &["switch", "-q", "main"]);
+    commit("ours");
+    let merge = std::process::Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(["merge", "-q", "theirs"])
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "a conflict");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::settings_file::init_in_memory(cx);
+        init(cx);
+    });
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let window = cx.add_window(move |window, cx| {
+        let page = cx.new(|cx| GitPage::new(window, cx));
+        *capture.borrow_mut() = Some(page.clone());
+        Root::new(page, window, cx)
+    });
+    let page = captured.borrow().clone().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.show(vec![folder.clone()], None, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.select((DiffSide::Unstaged, "note.txt".to_owned()), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let message = cx.update(|_, cx| page.read(cx).diff.as_ref().unwrap().message());
+    assert!(
+        message
+            .as_ref()
+            .is_some_and(|text| text.contains("conflict")),
+        "{message:?}"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
 }

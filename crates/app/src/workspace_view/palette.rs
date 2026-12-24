@@ -3,7 +3,9 @@
 //! action or tab menu command there.
 
 use gpui_kit::component::WindowExt;
-use gpui_kit::{Action, AppContext, Context, Entity, FocusHandle, Focusable, Subscription, Window};
+use gpui_kit::{
+    Action, App, AppContext, Context, Entity, FocusHandle, Focusable, Subscription, Window,
+};
 use workspace_model::{PaletteState, action_label, palette_lists};
 
 use super::{RenameOrigin, RenameTab, RenameTarget, WorkspaceView};
@@ -12,7 +14,7 @@ use crate::keymap;
 use crate::settings_file;
 use crate::sidebar::TabStatus;
 use crate::tab_menu::{TabCommand, TabMenuState};
-use crate::terminal_view;
+use crate::terminal_view::{self, TerminalView};
 
 /// Tab menu commands the palette lists as actions already (Duplicate tab, Rename tab, Close
 /// tab), so not twice.
@@ -102,6 +104,24 @@ impl WorkspaceView {
             }
         }
         open.return_focus
+    }
+
+    /// Terminal `old` is replaced by `new` under the open palette, which gives the keyboard back
+    /// to the new one.
+    pub(super) fn move_palette_return(
+        &mut self,
+        old: &Entity<TerminalView>,
+        new: &Entity<TerminalView>,
+        cx: &App,
+    ) {
+        if let Some(back) = self
+            .palette
+            .as_mut()
+            .and_then(|palette| palette.return_focus.as_mut())
+            && old.read(cx).owns_focus(back, cx)
+        {
+            *back = new.focus_handle(cx);
+        }
     }
 
     /// The other popups the palette would cover: the Git page's branch picker and the
