@@ -768,12 +768,14 @@ you" isn't repeated there when the review state says it and nobody else approved
 States in Mine: "N threads to address" (open threads where you didn't write last),
 "Waiting for review" (nobody else commented or approved yet), "Waiting on reviewers" (you answered
 in every open thread), "No open threads". In To review: "Waiting for review" (nobody but the author
-commented or approved yet), "To re-check" (since your last comment, the author pushed or answered in
-a thread you wrote in, or all the threads you wrote in were resolved, by anyone, or answered by the
+commented or approved yet, or you are one of its reviewers on GitLab and didn't, whoever else did),
+"To re-check" (since your last comment, the author pushed or answered in a thread you wrote in, or
+all the threads you wrote in were resolved, by anyone, or answered by the
 author; when you approved since that comment, only a push counts), "Waiting on author" (you
-commented, nothing since), "Reviewed by others" (others commented or approved, you didn't),
-"Approved by you" (your approval stands and nothing calls you back). Withdrawing your approval
-counts as never having given it; one that a push removed leaves "To re-check".
+commented, nothing since), "Reviewed by others" (others commented or approved, you didn't and
+aren't one of its reviewers), "Approved by you" (your approval stands and nothing calls you back).
+Withdrawing your approval counts as never having given it; one that a push removed leaves
+"To re-check".
 "To re-check" and "Waiting on author" are followed by how many of the threads you wrote in are
 resolved ("To re-check · 3 of 5 resolved"), when you wrote in one that can be resolved; so is
 "Approved by you" while one of them is open.
@@ -829,11 +831,12 @@ The lists are checked every few minutes (**Check every**, Settings → Merge Req
 thread, from the app's start, whether the page shows or not; never while the switch is off, no URL
 or token is set, or no project is subscribed. Refresh restarts the interval, and when GitLab answers
 "too many requests" the next check waits as long as it asks. A merge request's comments, pushes (for
-its state) and approvals are read again only once it was updated since the last check; those where a
-thread you wrote in is open are read at every check, and so are your own merge requests, with their
-pipeline. The stored token is read once per run: at the app's start while the switch is on and a
-project is subscribed (on Linux a locked keyring
-asks to unlock then), else the first time the page or the Merge Requests settings page shows.
+its state) and approvals are read again only once it was updated since the last check, or once you
+became or stopped being one of its reviewers; those where a thread you wrote in is open are read at
+every check, and so are your own merge requests, with their pipeline. The stored token is read once
+per run: at the app's start while the switch is on and a project is subscribed (on Linux a locked
+keyring asks to unlock then), else the first time the page or the Merge Requests settings page
+shows.
 
 Checks alert you with a toast (title: the merge request's title; text: its project and !iid and what
 happened): someone else opened a merge request, not a Draft ("Opened by Name"), or moved one out of
@@ -870,21 +873,23 @@ check.
 
 Checks also remind you of merge requests stuck on someone (Reminders, Settings → Merge Requests):
 someone else's that nobody commented on or approved since it was opened or marked ready ("Reminder:
-no review yet, ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name
-commented 2 d ago"); someone else's where you wrote in a thread still open and its author replied or
-pushed since your last comment (only a push counts once you approved; "Reminder: Name replied 1 d
-ago, 2 threads still open"), counted from the first such reply or push: later ones don't put it off,
-nor end its snooze or stop. A reminder comes once the reason has lasted **Remind after**, then again
-every **Remind again every** while it holds, unless snoozed or stopped; Drafts never remind.
-Reminders are toasts like alerts, after the project and !iid, sharing their merge request's toast,
-click and the summary ("N merge requests have news or reminders"); in one check an alert wins over a
-reminder for the same merge request. A reminder held back (page showing, In-app notifications off)
-still counts as given. A reminder you haven't seen puts an alarm clock where the green dot goes (the
-dot wins when both apply), and on its project header when no row there has a dot; opening the merge
-request, Mark as read or M clears it until the next repeat, and snoozing or stopping clears it. A
-project seen for the first time reminds too (in the summary toast past three), and one that fell due
-while the app was closed comes once at the next check. When each merge request was last reminded,
-and its snooze or stop, is kept in `merge_requests.json`.
+no review yet, ready for 3 d"), or, when you are one of its reviewers on GitLab, that you didn't,
+whoever else did ("Reminder: not reviewed by you yet, ready for 3 d", counted from the same time: a
+review by others doesn't end its snooze or stop); one of yours with threads to address ("Reminder:
+your turn, Name commented 2 d ago"); someone else's where you wrote in a thread still open and its
+author replied or pushed since your last comment (only a push counts once you approved; "Reminder:
+Name replied 1 d ago, 2 threads still open"), counted from the first such reply or push: later ones
+don't put it off, nor end its snooze or stop. A reminder comes once the reason has lasted **Remind
+after**, then again every **Remind again every** while it holds, unless snoozed or stopped; Drafts
+never remind. Reminders are toasts like alerts, after the project and !iid, sharing their merge
+request's toast, click and the summary ("N merge requests have news or reminders"); in one check an
+alert wins over a reminder for the same merge request. A reminder held back (page showing, In-app
+notifications off) still counts as given. A reminder you haven't seen puts an alarm clock where the
+green dot goes (the dot wins when both apply), and on its project header when no row there has a
+dot; opening the merge request, Mark as read or M clears it until the next repeat, and snoozing or
+stopping clears it. A project seen for the first time reminds too (in the summary toast past three),
+and one that fell due while the app was closed comes once at the next check. When each merge request
+was last reminded, and its snooze or stop, is kept in `merge_requests.json`.
 
 A merge request reminded of at least once for its current reason offers, on right-click, a
 **Snooze** submenu (1 hour, 4 hours, 1 day, 1 week) and **Stop reminding**; with it selected,

@@ -20,7 +20,8 @@ const SECONDS_PER_HOUR: i64 = 3600;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReminderReason {
-    /// Someone else's, ready for review, and nobody reviewed it yet.
+    /// Someone else's, ready for review, and nobody reviewed it yet, or the user didn't and is an
+    /// assigned reviewer.
     NoReviewYet,
     /// The user's own, with threads to address: open threads whose last note isn't the user's.
     YourTurn,
@@ -49,12 +50,18 @@ pub fn reminder_state(
     if request.author_id == user_id {
         return your_turn(request, activity, user_id);
     }
-    no_review_yet(request, activity).or_else(|| threads_open(activity, request.author_id, user_id))
+    no_review_yet(request, activity, user_id)
+        .or_else(|| threads_open(activity, request.author_id, user_id))
 }
 
-/// Nobody but the author wrote or approved yet: since it was opened or last marked ready.
-fn no_review_yet(request: &MergeRequest, activity: &Activity) -> Option<ReminderState> {
-    if activity.reviewed(request.author_id) {
+/// It still waits for a first review ([`Activity::waits_for_review_by`]): since it was opened or
+/// last marked ready, so others' reviews don't restart it for an assigned reviewer.
+fn no_review_yet(
+    request: &MergeRequest,
+    activity: &Activity,
+    user_id: u64,
+) -> Option<ReminderState> {
+    if !activity.waits_for_review_by(request, user_id) {
         return None;
     }
     let since = activity
@@ -119,11 +126,12 @@ pub struct Reminder {
 /// What a reminder's text names beyond its reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReminderDetail {
+    /// Nobody reviewed it.
     NoReviewYet,
+    /// Others reviewed it, not the user, an assigned reviewer.
+    NotReviewedByYou,
     /// Who wrote the earliest unanswered note.
-    YourTurn {
-        name: String,
-    },
+    YourTurn { name: String },
     /// The author, whether their first move after the user's last review was a push (not a reply),
     /// and the open threads the user wrote in.
     ThreadsOpen {
@@ -140,13 +148,20 @@ pub type Reminders = BTreeMap<Key, Arc<Reminder>>;
 pub fn reminder(request: &MergeRequest, activity: &Activity, user_id: u64) -> Option<Reminder> {
     let state = reminder_state(request, activity, user_id)?;
     let detail = match state.reason {
-        ReminderReason::NoReviewYet => ReminderDetail::NoReviewYet,
+        ReminderReason::NoReviewYet => no_review_detail(request, activity),
         ReminderReason::YourTurn => ReminderDetail::YourTurn {
             name: note_author_at(activity, state.since),
         },
         ReminderReason::ThreadsOpen => threads_open_detail(request, activity, user_id, state),
     };
     Some(Reminder { state, detail })
+}
+
+fn no_review_detail(request: &MergeRequest, activity: &Activity) -> ReminderDetail {
+    if activity.reviewed(request.author_id) {
+        return ReminderDetail::NotReviewedByYou;
+    }
+    ReminderDetail::NoReviewYet
 }
 
 /// Who wrote the note made at `time` (the earliest unanswered one).
@@ -182,6 +197,9 @@ impl Reminder {
         let age = merge_requests::age(self.state.since, now);
         let reason = match &self.detail {
             ReminderDetail::NoReviewYet => format!("no review yet, ready for {age}"),
+            ReminderDetail::NotReviewedByYou => {
+                format!("not reviewed by you yet, ready for {age}")
+            }
             ReminderDetail::YourTurn { name } => format!("your turn, {name} commented {age} ago"),
             ReminderDetail::ThreadsOpen {
                 author,

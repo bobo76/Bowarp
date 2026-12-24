@@ -16,8 +16,6 @@ A (the review loop), B (merging), C (reacting to alerts).
 
 #### A. Review loop
 
-- **Keep the "no review yet" reminder until you reviewed, when you are an assigned reviewer.**
-  Today anyone's first comment ends it for everybody (`no_review_yet` in `gitlab/reminders.rs`).
 - **Add a setting listing whose comments to ignore** (bots such as SonarQube or CI), by username.
   "Ignore comments from" (empty by default): their notes count in no state, alert, dot or
   reminder.

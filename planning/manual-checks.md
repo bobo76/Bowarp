@@ -165,6 +165,14 @@ not what was already tested. Remove an entry once checked; a failed check become
   toast, no clock, no count. Restart the app: a reminder already given doesn't come again
   before its repeat; `merge_requests.json` holds `reminded` and `reminder_unseen`.
 
+- Reminder kept for an assigned reviewer (a real GitLab with a second and a third account; tests
+  used canned answers): on the second account's merge request you are a reviewer of, a comment by
+  the third keeps "Waiting for review" in color with its eye icon, place and Run prompt, and the
+  reminder then says "not reviewed by you yet, ready for N h"; a snooze or stop set before
+  that comment stays. Your own comment or approval ends it. Being added or removed as a
+  reviewer, nothing else changing, switches between "Reviewed by others" and "Waiting for review"
+  at the next check.
+
 - Merge request snooze and stop (Windows and Linux against a real GitLab; gpui tests used
   canned answers, not driven in Xvfb, no GitLab stand-in): on a row with a reminder,
   right-click shows a separator, "Snooze ▸" (1 hour, 4 hours, 1 day, 1 week; the submenu opens
@@ -239,7 +247,8 @@ not what was already tested. Remove an entry once checked; a failed check become
   requests in each state: yours with no comment (Waiting for review), with a reviewer's open
   thread (1 thread to address), after replying in it (Waiting on reviewers), after it is
   resolved (No open threads); someone else's with no comment (Waiting for review), commented by
-  another reviewer only (Reviewed by others), after your comment (Waiting on author), after the
+  another reviewer only (Reviewed by others, or Waiting for review when you are an assigned
+  reviewer), after your comment (Waiting on author), after the
   author pushes or answers your thread (To re-check). A comment or push shows the new state at
   the next check; a check with nothing changed asks no discussions or versions for others' merge
   requests (proxy or GitLab access log; yours are read every check). Each section lists the

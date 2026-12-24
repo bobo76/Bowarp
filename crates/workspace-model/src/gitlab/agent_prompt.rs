@@ -70,11 +70,15 @@ impl PromptSlot {
     pub fn description(self) -> &'static str {
         match self {
             Self::MineThreads => "Mine: your merge requests with threads to address.",
-            Self::ReviewWaiting => "To review: merge requests nobody reviewed yet.",
+            Self::ReviewWaiting => {
+                "To review: merge requests nobody reviewed yet, or waiting on you as a reviewer."
+            }
             Self::ReviewRecheck => {
                 "To review: merge requests whose author moved since your review."
             }
-            Self::ReviewOthers => "To review: merge requests others reviewed, you didn't.",
+            Self::ReviewOthers => {
+                "To review: merge requests others reviewed, you didn't and aren't a reviewer of."
+            }
         }
     }
 
