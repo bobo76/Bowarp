@@ -39,7 +39,7 @@ impl Server {
     }
 
     /// The paths asked since the last call, but the merge requests' discussions, versions,
-    /// approvals and pipelines.
+    /// approvals and merge checks.
     fn take(&self) -> Vec<String> {
         self.take_all()
             .into_iter()
@@ -123,7 +123,7 @@ fn reply_review(server: &Server, iid: u64, discussions: &str) {
 /// Merge request `iid` of project 3's pipeline is `id`, with that status.
 fn reply_pipeline(server: &Server, iid: u64, id: u64, status: &str) {
     let body = format!(r#"{{"iid":{iid},"head_pipeline":{{"id":{id},"status":"{status}"}}}}"#);
-    server.reply(&pipelines::pipeline_path((3, iid)), ok(&body));
+    server.reply(&pipelines::checks_path((3, iid)), ok(&body));
 }
 
 /// Bob's open thread on a merge request.
@@ -649,7 +649,7 @@ fn review_states_are_read_only_for_merge_requests_that_changed(cx: &mut TestAppC
     let mut asked = server.take_all()[2..].to_vec();
     asked.sort();
     let mut expected = [review_paths(1), review_paths(2)].concat();
-    expected.push(pipelines::pipeline_path((3, 1)));
+    expected.push(pipelines::checks_path((3, 1)));
     expected.sort();
     assert_eq!(
         asked, expected,
@@ -661,7 +661,7 @@ fn review_states_are_read_only_for_merge_requests_that_changed(cx: &mut TestAppC
     advance(cx, FIVE_MINUTES);
     assert_eq!(
         server.take_all()[2..],
-        [&review_paths(1)[..], &[pipelines::pipeline_path((3, 1))]].concat(),
+        [&review_paths(1)[..], &[pipelines::checks_path((3, 1))]].concat(),
         "nothing changed: only my own merge request (1) is read again"
     );
     server.reply(&path(3), lists("2026-12-09T10:00:00Z"));
@@ -1018,7 +1018,7 @@ fn a_failed_pipeline_alerts_and_counts_even_when_the_review_read_fails(cx: &mut 
 
     server.reply(&notes, ok("[]"));
     advance(cx, FIVE_MINUTES);
-    server.reply(&pipelines::pipeline_path((3, 1)), status(500));
+    server.reply(&pipelines::checks_path((3, 1)), status(500));
     advance(cx, FIVE_MINUTES);
     let view = shown(cx);
     assert_eq!((raised(cx).0, count(cx)), (1, 1), "once, until read");
@@ -1045,11 +1045,45 @@ fn limited() -> HttpOutcome {
 }
 
 #[gpui::test]
+fn becoming_ready_to_merge_alerts_counts_and_shows_on_the_row(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("ready");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 1, false)]));
+    reply_review(&server, 1, "[]");
+    server.reply(&review_paths(1)[2], ok(r#"{"approvals_left":1}"#));
+    let reply = |status: &str| {
+        let body = format!(r#"{{"detailed_merge_status":"{status}","has_conflicts":false}}"#);
+        server.reply(&pipelines::checks_path((3, 1)), ok(&body));
+    };
+    let words = |cx: &mut TestAppContext| {
+        let merge = shown(cx).sections.mine[0].merge.clone();
+        merge.map(|merge| merge.text.clone())
+    };
+    reply("not_approved");
+    start_polling(cx);
+    assert_eq!(words(cx).as_deref(), Some("1 approval missing"));
+    assert_eq!((raised(cx).0, count(cx)), (0, 0));
+    reply("mergeable");
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(words(cx).as_deref(), Some("Ready to merge"));
+    let ready = (1, vec![((3, 1), AlertKind::ReadyToMerge)]);
+    assert_eq!((raised(cx), count(cx)), (ready, 1));
+    reply("unchecked");
+    advance(cx, FIVE_MINUTES);
+    reply("mergeable");
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(words(cx).as_deref(), Some("Ready to merge"));
+    assert_eq!((raised(cx).0, count(cx)), (1, 1), "once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
 fn a_429_on_a_pipeline_waits_and_one_on_a_review_asks_no_pipeline(cx: &mut TestAppContext) {
     let server = setup(cx, &[3]);
     server.reply(&path(3), list(&[merge_request(1, 1, false)]));
     reply_review(&server, 1, "[]");
-    let pipeline = pipelines::pipeline_path((3, 1));
+    let pipeline = pipelines::checks_path((3, 1));
     server.reply(&pipeline, limited());
     start_polling(cx);
     assert!(server.take_all().contains(&pipeline));

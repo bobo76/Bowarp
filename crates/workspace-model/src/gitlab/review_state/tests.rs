@@ -38,6 +38,7 @@ fn request(author_id: u64, draft: bool, updated_at: &str) -> MergeRequest {
         approval: None,
         resolved_threads: None,
         reviewer_words: None,
+        merge: None,
     }
 }
 

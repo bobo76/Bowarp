@@ -30,6 +30,7 @@ use gpui_kit::{
 use jiff::tz::TimeZone;
 use workspace_model::gitlab::approvals::Approval;
 use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
+use workspace_model::gitlab::merge_status::MergeWords;
 use workspace_model::gitlab::reminder_hold::ReminderHold;
 use workspace_model::gitlab::resolved_threads::ResolvedThreads;
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
@@ -448,7 +449,7 @@ fn open_button(
 }
 
 /// The "Open in browser" button, the title, cut with an ellipsis, then in Mine a Draft's label,
-/// and the review state's label with the user's resolved threads.
+/// and the review state's label with the user's resolved threads or what blocks the merge.
 fn title_line(
     index: usize,
     request: &MergeRequest,
@@ -484,18 +485,45 @@ fn title_line(
         .child(state_part(index, request, section, cx))
 }
 
-/// The review state's label, then how many of the user's threads are resolved when the row says
-/// it: never cut, the title gives way.
+/// The review state's label, then, when the row says it, how many of the user's threads are
+/// resolved or, in Mine, what blocks the merge: never cut, the title gives way.
 fn state_part(index: usize, request: &MergeRequest, section: Section, cx: &App) -> Div {
     let resolved = request
         .resolved_threads
         .map(|threads| resolved_words(index, threads, cx));
+    let merge = request
+        .merge
+        .as_ref()
+        .map(|merge| merge_words(index, merge, cx));
     div()
         .flex_none()
         .flex()
         .items_center()
         .child(state_label(index, request.review, section, cx))
         .children(resolved)
+        .children(merge)
+}
+
+/// What blocks the merge, or that it is ready (`merge-request-merge-<index>`): accented when it
+/// waits on the user, every known reason in its tooltip.
+fn merge_words(index: usize, merge: &Arc<MergeWords>, cx: &App) -> Stateful<Div> {
+    let tooltip = merge.tooltip.clone();
+    div()
+        .id(("merge-request-merge", index))
+        .debug_selector(move || format!("merge-request-merge-{index}"))
+        .flex_none()
+        .text_xs()
+        .text_color(label_color(merge.accented, cx))
+        .child(format!(" · {}", merge.text))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+}
+
+/// A label's color in a row: accented when it waits on the user, else muted.
+fn label_color(accented: bool, cx: &App) -> Hsla {
+    if accented {
+        return cx.theme().info;
+    }
+    cx.theme().muted_foreground
 }
 
 /// How many of the user's threads are resolved (`merge-request-resolved-<index>`), muted whatever
@@ -514,16 +542,11 @@ fn resolved_words(index: usize, threads: ResolvedThreads, cx: &App) -> Stateful<
 /// The review state's icon and text, a plain label (a border or background would read as a
 /// button): accented when it waits on the user, else muted.
 fn state_label(index: usize, state: ReviewState, section: Section, cx: &App) -> Div {
-    let theme = cx.theme();
     let accented = match section {
         Section::Mine => state.accented_in_mine(),
         Section::ToReview => state.accented_in_to_review(),
     };
-    let color = if accented {
-        theme.info
-    } else {
-        theme.muted_foreground
-    };
+    let color = label_color(accented, cx);
     div()
         .debug_selector(move || format!("merge-request-state-{index}"))
         .flex_none()

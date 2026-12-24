@@ -443,6 +443,13 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   restarted. A missing or broken file counts as nothing seen. Once all your threads are resolved,
   one reopened shows only when the merge request's update time changes. Threads dealt with need
   GitLab to say who resolved them and when.
+- What blocks a merge, and "Ready to merge": before GitLab 15.6 only conflicts and the pipeline
+  show, never "Ready to merge" nor its alert. GitLab gives one reason at a time, so another may
+  follow once it is fixed. It works the status out when asked, so what shows can be one check late:
+  until then the last words stay, or nothing shows once a pipeline they were about has passed. One
+  that became ready and was blocked again between two checks doesn't alert, nor does a push whose
+  pipeline started and passed between two checks. Without the number of missing approvals (Community
+  Edition) it says "Approval missing".
 - Only notify me of merge requests I review: GitLab doesn't say who assigned a reviewer, so making
   yourself one also alerts "You were asked to review". Being removed and asked again between two
   checks, or asked for a new review while still a reviewer, doesn't alert. On a server that sends no
@@ -473,9 +480,9 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   instance.
 - Merge request count: it shows only after the first check of each run, and a merge request opened
   in another instance leaves this one's count at the next check. Your own new merge requests never
-  count until someone else comments or their pipeline fails. Merge requests first seen by a version
-  without the count count as opened. A comment counts once the merge request's comments are read
-  (the check after its update).
+  count until someone else comments, their pipeline fails or they become ready to merge. Merge
+  requests first seen by a version without the count count as opened. A comment counts once the
+  merge request's comments are read (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
   bots and CI included unless listed in "Ignore comments from" (a bot's comment moves a merge
   request out of "Waiting for review", unless you are one of its assigned reviewers).

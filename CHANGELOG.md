@@ -76,6 +76,11 @@ omitted unless they affect how the app is used.
   usernames of bots such as SonarQube or CI, whose comments then count in no state, alert, dot or
   reminder.
 
+- Merge Requests: your own merge requests say what blocks their merge after their review state
+  ("Conflicts", "Rebase needed", "Pipeline failed", "2 approvals missing"…), or "Ready to merge", with
+  every known reason in the tooltip; the ones you can act on come right after those with threads to
+  address. An alert says when one becomes ready (GitLab 15.6 or later).
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

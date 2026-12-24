@@ -19,7 +19,7 @@
 //! discussions, diff versions and approvals of the merge requests whose `updated_at` changed
 //! since they were read, of those the user became or stopped being a reviewer of, of the user's
 //! own and of those where a thread the user wrote in is open (their review states and approvers),
-//! a few at a time, then the pipeline of each of the user's own (for its alert only); a failed read
+//! a few at a time, then the pipeline and merge status of each of the user's own; a failed read
 //! keeps what was last read.
 //! The comments of "Ignore comments from" are left out of what was read before anything uses it
 //! (`workspace_model::gitlab::ignored_users`); a change of it reads every merge request again.
@@ -34,14 +34,15 @@ use futures::future::join_all;
 use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Task};
 use jiff::tz::TimeZone;
 use workspace_model::gitlab::TokenState;
-use workspace_model::gitlab::approvals::{self, Approver};
+use workspace_model::gitlab::approvals::{self, Approvals};
 use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::ignored_users::IgnoredUsers;
 use workspace_model::gitlab::merge_requests::{
     self, Board, CONCURRENT_PROJECTS, Failure, MergeRequest, PollOutcome, Polled, ReviewOrder,
     Sections,
 };
-use workspace_model::gitlab::pipelines::{self, Pipeline};
+use workspace_model::gitlab::merge_status::MergeChecks;
+use workspace_model::gitlab::pipelines;
 use workspace_model::gitlab::projects::{Project, Subscriptions};
 use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
@@ -871,13 +872,12 @@ async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcom
     } else {
         merge_requests::own_requests(user_id, &projects)
     };
-    let pipelines =
-        read_requests(target, &token, own, fetch, ReviewRequest::read_pipeline, cx).await;
+    let checks = read_requests(target, &token, own, fetch, ReviewRequest::read_checks, cx).await;
     let polled = Polled {
         user_id,
         projects,
         reviews,
-        pipelines,
+        checks,
     };
     let ignored = target.ignored_users.clone();
     let filtered = cx.background_spawn(async move { polled.without_ignored(&ignored) });
@@ -895,7 +895,7 @@ fn stale_reviews(
         .unwrap_or_default()
 }
 
-/// What `read` gives of each merge request of `keys` (its activity, or its pipeline),
+/// What `read` gives of each merge request of `keys` (its activity, or its merge checks),
 /// [`CONCURRENT_REVIEWS`] at a time; none after a batch that hit a 429.
 async fn read_requests<T: Send + 'static>(
     target: &Target,
@@ -977,7 +977,7 @@ struct ProjectRequest {
 }
 
 /// Reads one merge request, off the UI thread: its discussions then diff versions, page by page,
-/// then its approvals ([`Self::read`]), or its pipeline.
+/// then its approvals ([`Self::read`]), or its merge checks.
 struct ReviewRequest {
     url: Arc<str>,
     key: Key,
@@ -996,22 +996,24 @@ impl ReviewRequest {
             review_state::discussions_answer,
         )?;
         let pushes = self.read_pages(review_state::versions_path, review_state::versions_answer)?;
+        let approvals = self.read_approvals()?;
         Ok(Activity {
-            approvers: self.read_approvers()?,
+            approvers: approvals.approvers,
+            approvals_left: approvals.left,
             ..Activity::new(discussions, pushes)
         })
     }
 
-    fn read_approvers(&self) -> Result<Vec<Approver>, Failure> {
+    fn read_approvals(&self) -> Result<Approvals, Failure> {
         let path = approvals::approvals_path(self.key);
         let outcome = (self.fetch)(&self.url, &path, &self.token);
         approvals::approvals_answer(outcome, &self.url)
     }
 
-    fn read_pipeline(&self) -> Result<Option<Pipeline>, Failure> {
-        let path = pipelines::pipeline_path(self.key);
+    fn read_checks(&self) -> Result<MergeChecks, Failure> {
+        let path = pipelines::checks_path(self.key);
         let outcome = (self.fetch)(&self.url, &path, &self.token);
-        pipelines::pipeline_answer(outcome, &self.url)
+        pipelines::checks_answer(outcome, &self.url)
     }
 
     fn read_pages<T>(

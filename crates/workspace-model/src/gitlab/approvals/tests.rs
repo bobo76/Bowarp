@@ -30,9 +30,9 @@ const APPROVALS: &str = r#"{"id":900,"iid":7,"approved":true,"approvals_required
 
 #[test]
 fn approvers_read_with_their_names_or_usernames() {
-    let approvers = approvals_answer(answer(200, APPROVALS), URL).unwrap();
+    let read = approvals_answer(answer(200, APPROVALS), URL).unwrap();
     assert_eq!(
-        approvers,
+        read.approvers,
         vec![
             Approver {
                 username: "bob".to_owned(),
@@ -45,15 +45,27 @@ fn approvers_read_with_their_names_or_usernames() {
         ]
     );
     let nobody = approvals_answer(answer(200, r#"{"approved_by":[]}"#), URL).unwrap();
-    assert!(nobody.is_empty());
+    assert!(nobody.approvers.is_empty());
+}
+
+#[test]
+fn how_many_approvals_are_missing_reads_only_when_gitlab_says_it() {
+    let left = |sent: &str| {
+        let body = format!(r#"{{"approved":false{sent}}}"#);
+        approvals_answer(answer(200, &body), URL).unwrap().left
+    };
+    assert_eq!(left(r#","approvals_left":2"#), Some(2));
+    for none in ["", r#","approvals_left":null"#, r#","approvals_left":"x""#] {
+        assert_eq!(left(none), None, "{none}");
+    }
 }
 
 #[test]
 fn an_approvals_time_reads_when_gitlab_sends_one() {
     let times = |approved_at: &str| {
         let body = format!(r#"{{"approved_by":[{{"user":{{"id":2}}{approved_at}}}]}}"#);
-        let approvers = approvals_answer(answer(200, &body), URL).unwrap();
-        approvers[0].approved_at
+        let read = approvals_answer(answer(200, &body), URL).unwrap();
+        read.approvers[0].approved_at
     };
     let sent = "2026-12-01T10:00:00.120Z";
     assert_eq!(
@@ -90,7 +102,8 @@ fn a_row_leaves_out_who_approved_only_when_its_state_says_it() {
 #[test]
 fn no_approvals_on_the_instance_reads_as_nobody_and_other_failures_say_why() {
     for status in [403, 404] {
-        assert_eq!(approvals_answer(answer(status, ""), URL), Ok(Vec::new()));
+        let nobody = Ok(Approvals::default());
+        assert_eq!(approvals_answer(answer(status, ""), URL), nobody);
     }
     assert!(matches!(
         approvals_answer(answer(429, ""), URL),

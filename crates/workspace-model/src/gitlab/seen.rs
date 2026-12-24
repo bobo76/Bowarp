@@ -2,8 +2,9 @@
 //! "Seen state" and "Alerts"): `merge_requests.json` in the config folder, per instance URL,
 //! per subscribed project, per open merge request: whether it was a Draft and the user its
 //! reviewer, the newest note alerted, where its review stood (approvers, open threads, To
-//! re-check, the user's threads dealt with), its last failed pipeline alerted and the time up to
-//! which the user read it (GitLab's times in seconds since 1970, never the local clock).
+//! re-check, the user's threads dealt with), its last failed pipeline alerted, whether it was ready
+//! to merge and the time up to which the user read it (GitLab's times in seconds since 1970, never
+//! the local clock).
 //! [`SeenState::check`] turns a good poll into alerts and moves the marks. [`SeenFile`] reads the
 //! file again before each change and writes it back (read-modify-write: a write racing another
 //! instance may lose an entry, accepted). [`SeenState::is_new`] says which merge requests have
@@ -21,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use super::approvals::Approver;
 use super::merge_requests::{MergeRequest, Polled};
-use super::pipelines::Pipeline;
+use super::merge_status::{self, MergeChecks};
+use super::pipelines::PipelineStage;
 use super::reminder_hold::{ReminderChoice, ReminderHold, Snooze};
 use super::reminders::{Reminder, ReminderDelays, ReminderState, Reminders};
 use super::review_state::{Activity, Key, Note, NoteTimes, ReviewState, review_state};
@@ -95,6 +97,11 @@ pub struct Seen {
     #[serde(default, deserialize_with = "crate::settings::lenient")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_pipeline: Option<u64>,
+    /// The user's merge request: whether it was ready to merge when GitLab last said. None until
+    /// recorded, also for one that just appeared: opened ready, it is no news.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready_to_merge: Option<bool>,
     /// News other than a note that the user hasn't seen, for the dot: the time of the user's last
     /// review when it came (0: none; or a time no older), as a newer one clears it.
     #[serde(default, deserialize_with = "crate::settings::lenient")]
@@ -230,6 +237,8 @@ pub enum AlertKind {
     ThreadsDealtWith(usize),
     /// A pipeline of the user's merge request failed.
     PipelineFailed,
+    /// The user's merge request became ready to merge.
+    ReadyToMerge,
     /// A reminder fell due: its words ([`Reminder::text`]).
     Reminder(String),
 }
@@ -249,6 +258,7 @@ impl AlertKind {
             Self::ThreadsDealtWith(1) => "Your thread is dealt with".to_owned(),
             Self::ThreadsDealtWith(_) => "All your threads are dealt with".to_owned(),
             Self::PipelineFailed => "Pipeline failed".to_owned(),
+            Self::ReadyToMerge => merge_status::READY.to_owned(),
             Self::Reminder(text) => text.clone(),
         }
     }
@@ -475,13 +485,13 @@ impl Instance {
     }
 }
 
-/// A poll's user, the activities and pipelines it read, by merge request, and what reminding
+/// A poll's user, the activities and merge checks it read, by merge request, and what reminding
 /// needs.
 struct PollCheck<'a> {
     user_id: u64,
     activities: BTreeMap<Key, &'a Activity>,
-    /// A pipeline that couldn't be read isn't there; none: the merge request has none.
-    pipelines: BTreeMap<Key, Option<Pipeline>>,
+    /// The user's own merge requests' only; one that couldn't be read isn't there.
+    checks: BTreeMap<Key, &'a MergeChecks>,
     reminding: &'a Reminding,
 }
 
@@ -492,15 +502,15 @@ impl<'a> PollCheck<'a> {
             .iter()
             .filter_map(|(key, read)| Some((*key, read.as_ref().ok()?)))
             .collect();
-        let pipelines = polled
-            .pipelines
+        let checks = polled
+            .checks
             .iter()
-            .filter_map(|(key, read)| Some((*key, *read.as_ref().ok()?)))
+            .filter_map(|(key, read)| Some((*key, read.as_ref().ok()?)))
             .collect();
         Self {
             user_id: polled.user_id,
             activities,
-            pipelines,
+            checks,
             reminding,
         }
     }
@@ -533,6 +543,7 @@ impl<'a> PollCheck<'a> {
             self.asked_to_review(request, &mut seen);
             self.review_news(request, &mut seen);
             self.pipeline_failed(request, &mut seen);
+            self.became_ready(request, &mut seen);
             self.pass_ignored(request, &mut seen);
             let reminder = self.remind(request, &mut seen);
             reminders.extend(reminder.map(|kind| alert(request, vec![kind])));
@@ -604,8 +615,8 @@ impl<'a> PollCheck<'a> {
         (seen, news)
     }
 
-    /// The user's merge request: the comments, how its review moved on, then its pipeline. A
-    /// comment's toast covers the threads closed with it.
+    /// The user's merge request: the comments, how its review moved on, its pipeline, then its
+    /// merge. A comment's toast covers the threads closed with it.
     fn news_on_mine(&self, request: &MergeRequest, seen: &mut Seen) -> Vec<AlertKind> {
         let comments = self.comments(request, seen);
         self.pass_ignored(request, seen);
@@ -614,7 +625,9 @@ impl<'a> PollCheck<'a> {
             review.retain(|news| *news != AlertKind::NoOpenThreads);
         }
         let pipeline = self.pipeline_failed(request, seen);
-        comments.into_iter().chain(review).chain(pipeline).collect()
+        let ready = self.became_ready(request, seen);
+        let merge = pipeline.into_iter().chain(ready);
+        comments.into_iter().chain(review).chain(merge).collect()
     }
 
     /// Someone else's merge request: its `status` change, the user asked to review it, then how
@@ -655,9 +668,10 @@ impl<'a> PollCheck<'a> {
     /// read changes nothing. The highest id is kept: going back to an older commit, whose
     /// pipeline failed before, doesn't alert again.
     fn pipeline_failed(&self, request: &MergeRequest, seen: &mut Seen) -> Option<AlertKind> {
-        let pipeline = self.pipelines.get(&(request.project_id, request.iid))?;
-        let failed = pipeline
-            .filter(|pipeline| pipeline.failed)
+        let checks = self.checks.get(&(request.project_id, request.iid))?;
+        let failed = checks
+            .pipeline
+            .filter(|pipeline| pipeline.stage == PipelineStage::Failed)
             .map_or(0, |pipeline| pipeline.id);
         let before = seen.failed_pipeline;
         seen.failed_pipeline = before.max(Some(failed));
@@ -666,6 +680,19 @@ impl<'a> PollCheck<'a> {
         }
         seen.unseen_news = Some(self.own_review_until(request, seen));
         Some(AlertKind::PipelineFailed)
+    }
+
+    /// The user's merge request can be merged now and couldn't before, with the dot, whoever made
+    /// it so. While GitLab hasn't computed it, or doesn't say, nothing changes.
+    fn became_ready(&self, request: &MergeRequest, seen: &mut Seen) -> Option<AlertKind> {
+        let checks = self.checks.get(&(request.project_id, request.iid))?;
+        let ready = checks.status.ready(request)?;
+        let was_ready = seen.ready_to_merge.replace(ready)?;
+        if !ready || was_ready {
+            return None;
+        }
+        seen.unseen_news = Some(self.own_review_until(request, seen));
+        Some(AlertKind::ReadyToMerge)
     }
 
     /// A time no older than the user's last review of `request`, and older than their next one.

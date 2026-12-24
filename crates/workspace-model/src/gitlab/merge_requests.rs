@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::approvals::Approval;
 use super::connection::{self, Headers, HttpOutcome, TestResult};
-use super::pipelines::Pipeline;
+use super::merge_status::{MergeChecks, MergeStatus, MergeWords};
 use super::projects::Project;
 use super::reminders::{Reminder, Reminders};
 use super::resolved_threads::ResolvedThreads;
@@ -77,6 +77,9 @@ pub struct MergeRequest {
     /// Who its reviewers are, as its row says it, set by [`Board::sections`] (none when nobody
     /// is assigned).
     pub reviewer_words: Option<Arc<ReviewerWords>>,
+    /// What its row says of its merge, set by [`Board::sections`] (none until read, when there is
+    /// nothing to say, or when someone else wrote it).
+    pub merge: Option<Arc<MergeWords>>,
 }
 
 impl MergeRequest {
@@ -149,6 +152,7 @@ impl MergeRequestJson {
             approval: None,
             resolved_threads: None,
             reviewer_words: None,
+            merge: None,
         }
     }
 }
@@ -313,8 +317,8 @@ pub fn wants_page(next: Option<u32>, pages: u32) -> Option<u32> {
 }
 
 /// What one poll gave: the user, each subscribed project's list, the activity read of the
-/// merge requests that changed and the pipelines of the user's own, or a failure of the poll as
-/// a whole (the token, the user, the network).
+/// merge requests that changed and the merge checks of the user's own, or a failure of the poll
+/// as a whole (the token, the user, the network).
 pub type PollOutcome = Result<Polled, Failure>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,8 +327,9 @@ pub struct Polled {
     pub projects: Vec<(Project, Result<Vec<MergeRequest>, Failure>)>,
     /// The discussions, versions and approvals read, by merge request ([`Board::stale_reviews`]).
     pub reviews: Vec<(Key, Result<Activity, Failure>)>,
-    /// The pipeline of each of the user's own merge requests ([`own_requests`]).
-    pub pipelines: Vec<(Key, Result<Option<Pipeline>, Failure>)>,
+    /// The pipeline and merge status of each of the user's own merge requests
+    /// ([`own_requests`]).
+    pub checks: Vec<(Key, Result<MergeChecks, Failure>)>,
 }
 
 /// Whether one of `answers` (lists or merge requests read) hit a 429: nothing more is asked.
@@ -346,8 +351,8 @@ fn readable(
         .flatten()
 }
 
-/// The merge requests of a poll's lists that `user_id` wrote, Drafts included: their pipelines
-/// are read at every poll, as one ending may not change `updated_at`.
+/// The merge requests of a poll's lists that `user_id` wrote, Drafts included: their checks are
+/// read at every poll, as one ending may not change `updated_at`.
 pub fn own_requests(
     user_id: u64,
     projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],
@@ -366,9 +371,12 @@ pub struct Board {
     lists: BTreeMap<u64, Vec<MergeRequest>>,
     /// The projects whose last list failed: (path, error).
     project_errors: Vec<(String, String)>,
-    /// The last poll's failure, as a whole or a 429 on a project, a merge request or a pipeline.
+    /// The last poll's failure, as a whole or a 429 on a project or a merge request.
     failure: Option<Failure>,
     reviews: ReviewStates,
+    /// The merge status that the row of each of the user's own merge requests says
+    /// ([`MergeStatus::after`]).
+    merge_statuses: BTreeMap<Key, MergeStatus>,
 }
 
 impl Board {
@@ -387,6 +395,9 @@ impl Board {
     }
 
     fn apply_polled(&mut self, polled: Polled) {
+        if self.user_id != Some(polled.user_id) {
+            self.merge_statuses.clear();
+        }
         self.user_id = Some(polled.user_id);
         self.failure = None;
         self.project_errors.clear();
@@ -399,18 +410,30 @@ impl Board {
             }
         }
         self.apply_reviews(polled.user_id, polled.reviews);
-        self.apply_pipelines(polled.pipelines);
+        self.apply_checks(polled.checks);
     }
 
-    /// The board shows no pipeline: only a 429 on one counts, it delays the next poll.
-    fn apply_pipelines(&mut self, read: Vec<(Key, Result<Option<Pipeline>, Failure>)>) {
-        let limited = read
-            .into_iter()
-            .filter_map(|(_, pipeline)| pipeline.err())
-            .find(|failure| matches!(failure, Failure::RateLimited(_)));
-        if let Some(limited) = limited {
-            self.failure.get_or_insert(limited);
+    /// Take the merge statuses read: a failed read keeps the last one, as mostly does one GitLab
+    /// hasn't computed ([`MergeStatus::after`]); a 429 delays the next poll; merge requests no
+    /// longer listed lose theirs.
+    fn apply_checks(&mut self, read: Vec<(Key, Result<MergeChecks, Failure>)>) {
+        for (key, checks) in read {
+            match checks {
+                Ok(checks) => {
+                    let last = self.merge_statuses.remove(&key);
+                    let status = checks.status.after(last);
+                    self.merge_statuses
+                        .extend(status.map(|status| (key, status)));
+                }
+                Err(limited @ Failure::RateLimited(_)) => {
+                    self.failure.get_or_insert(limited);
+                }
+                Err(_) => {}
+            }
         }
+        let lists = &self.lists;
+        self.merge_statuses
+            .retain(|&key, _| find(lists, key).is_some());
     }
 
     /// Take the activities read: a 429 delays the next poll; merge requests no longer listed
@@ -455,6 +478,8 @@ impl Board {
         self.lists.retain(|id, _| ids.contains(id));
         self.reviews
             .retain(|(project_id, _)| ids.contains(&project_id));
+        self.merge_statuses
+            .retain(|(project_id, _), _| ids.contains(project_id));
     }
 
     /// The newest notes of merge request `key` as last read ([`ReviewStates::note_times`]).
@@ -529,6 +554,7 @@ impl Board {
             request.resolved_threads = self.reviews.resolved_threads(key);
             request.reviewer_words =
                 reviewers::reviewer_words(&request.reviewers, user_id).map(Arc::new);
+            request.merge = self.merge_words(&request).map(Arc::new);
             sections.add(request, user_id);
         }
         group_by_project(&mut sections.mine, Urgency::by_state);
@@ -536,6 +562,13 @@ impl Board {
             review_order.urgency(request, user_id)
         });
         sections
+    }
+
+    /// What `request`'s row says of its merge, its review state being set.
+    fn merge_words(&self, request: &MergeRequest) -> Option<MergeWords> {
+        let key = (request.project_id, request.iid);
+        let status = self.merge_statuses.get(&key)?;
+        status.words(request, self.reviews.approvals_left(key))
     }
 }
 
@@ -583,7 +616,7 @@ impl ReviewOrder {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Urgency {
     after_my_reviews: bool,
-    /// [`ReviewState::rank`].
+    /// [`state_rank`].
     state_rank: u8,
 }
 
@@ -591,7 +624,7 @@ impl Urgency {
     fn by_state(request: &MergeRequest) -> Self {
         Self {
             after_my_reviews: false,
-            state_rank: request.review.rank(),
+            state_rank: state_rank(request),
         }
     }
 
@@ -603,6 +636,20 @@ impl Urgency {
             state_rank: self.state_rank.min(other.state_rank),
         }
     }
+}
+
+/// The threads to address first, then a merge waiting on the user (Mine only), then the other
+/// states in the order of [`ReviewState::rank`].
+fn state_rank(request: &MergeRequest) -> u8 {
+    const THREADS: u8 = 0;
+    const MERGE: u8 = 1;
+    if matches!(request.review, ReviewState::ThreadsToAddress(_)) {
+        return THREADS;
+    }
+    if request.merge.as_ref().is_some_and(|merge| merge.accented) {
+        return MERGE;
+    }
+    MERGE + request.review.rank()
 }
 
 /// Each project's merge requests together, by `urgency` then the longest waiting; the projects

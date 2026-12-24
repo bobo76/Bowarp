@@ -146,6 +146,16 @@ not what was already tested. Remove an entry once checked; a failed check become
   clears the dot. Restart: nothing re-toasts; the first start after updating toasts none of the
   pipelines already failed. Merge requests without a pipeline show no error or banner.
 
+- Merge status in Mine and its toast (Windows and Linux against a real GitLab 15.6+ with CI,
+  required approvals and a second account; tests used canned answers, nothing drove GitLab): a real
+  conflict shows "· Conflicts" in the info color after the state within one or two checks, its
+  tooltip listing every reason; an approval still required shows "· 1 approval missing", muted; a
+  running pipeline "· Pipeline running". With the page closed, the last approval given and the
+  pipeline passed: a toast ends "Ready to merge", once, with the green dot and the count; another
+  merge into the target branch toasts nothing and the words stay. Pushing again, once its pipeline
+  passed: a second toast. A Draft never says it. The words read well in Light, Sepia and Dark, and
+  only the title is cut in a narrow window.
+
 - Merge request count (Windows and Linux against a real GitLab with a second account; tests
   used canned answers and an injected count): restart with projects subscribed: no chip. The
   other account opens a merge request: after one check the title bar button shows a green check

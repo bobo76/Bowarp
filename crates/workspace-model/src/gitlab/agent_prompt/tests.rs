@@ -21,6 +21,7 @@ fn request() -> MergeRequest {
         approval: None,
         resolved_threads: None,
         reviewer_words: None,
+        merge: None,
     }
 }
 

@@ -29,6 +29,7 @@ fn request(author_id: u64, draft: bool) -> MergeRequest {
         approval: None,
         resolved_threads: None,
         reviewer_words: None,
+        merge: None,
     }
 }
 
@@ -466,7 +467,7 @@ fn a_poll_takes_the_reminders_it_read_and_keeps_the_others() {
             Ok(listed(draft)),
         )],
         reviews: vec![((3, 7), Ok(activity(vec![comment(CAROL, 150)], &[100])))],
-        pipelines: Vec::new(),
+        checks: Vec::new(),
     };
     let found = poll_reminders(&polled(false), &kept);
     assert!(!found.contains_key(&(3, 7)), "read: reviewed, no reminder");

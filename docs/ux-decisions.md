@@ -535,6 +535,15 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   "Approved by you" only while one is open; nothing without such a thread. The title is cut before
   it. Tooltip "Threads you wrote in: 3 of 5 resolved". Not in toasts, whose reminder already says
   how many are open. [UX agent]
+- **What blocks the merge follows the state in Mine**, after " · ", as "3 of 5 resolved" does in To
+  review: one text, what to fix first ("Conflicts", "Rebase needed", "Pipeline failed"…), else
+  "Ready to merge". In the info color when the user can act, muted when it waits on others; the
+  tooltip lists every known reason. Rejected: replacing the state, which would hide the threads to
+  address. A failed or running pipeline wins over GitLab's "mergeable", and a Draft is never ready.
+  While GitLab hasn't computed it the last text stays, but one about the pipeline goes once the
+  pipeline as read now contradicts it; before GitLab 15.6 only conflicts and the pipeline show,
+  never a guessed "Ready to merge". Rows the user can act on sort right after the threads to
+  address. [UX agent]
 - **Approvals count as reviews**: "Approved by you" while GitLab lists the user's approval and
   nothing calls them back, a check icon, muted, sorted after "Reviewed by others", with no agent
   prompt. After an approval only a push makes it "To re-check": replies and resolved threads are
@@ -560,22 +569,22 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   and approvals only for merge requests whose update time changed since the last poll (a note or a
   push changes it) and, at every poll, for the user's own and for others' where a thread the user
   wrote in is open (resolving one may not change the update time; Drafts excepted) [UX agent], then
-  one more request for each of the user's own, its pipeline (one ending may not change the update
-  time) [pipeline], a few requests at a time. A 429 waits for its Retry-After; a network error keeps
-  the lists and retries at the next interval. [UX agent]
+  one more request for each of the user's own, its pipeline and merge status (one ending may not
+  change the update time) [pipeline], a few requests at a time. A 429 waits for its Retry-After; a
+  network error keeps the lists and retries at the next interval. [UX agent]
 - **Seen state** (merge_requests.json, per instance URL, by GitLab timestamps, never the local
   clock): per merge request, whether it is known and was a Draft, what was already alerted, where
   its review stood (whether the user was an assigned reviewer, who else approved, whether a thread
   was open, the user's review "To re-check" was last alerted after, and the one "threads dealt with"
-  was), the last failed pipeline alerted, and what the user has read. Alerting never marks read: the
-  read mark moves only when the user opens the merge request (click, Enter), uses Mark as read,
-  writes a note or approves (everything before it). A project with no entry yet (first run, no or
-  unreadable file, newly subscribed, new instance URL) is recorded silently as alerted and read: no
-  toast, no dot, as a first day of all-green rows would teach users to ignore the dot. An entry
-  without the review or the pipeline (an older version's file, not read yet) records it silently too
-  [pipeline], as does one without the "threads dealt with" mark, along with a "To re-check" due to
-  nothing but that [UX agent]. Being offline or closed is not a baseline: what changed meanwhile
-  alerts at the next poll. [UX agent]
+  was), the last failed pipeline alerted, whether it was ready to merge, and what the user has read.
+  Alerting never marks read: the read mark moves only when the user opens the merge request (click,
+  Enter), uses Mark as read, writes a note or approves (everything before it). A project with no
+  entry yet (first run, no or unreadable file, newly subscribed, new instance URL) is recorded
+  silently as alerted and read: no toast, no dot, as a first day of all-green rows would teach users
+  to ignore the dot. An entry without the review, the pipeline or the merge status (an older
+  version's file, not read yet) records it silently too [pipeline], as does one without the "threads
+  dealt with" mark, along with a "To re-check" due to nothing but that [UX agent]. Being offline or
+  closed is not a baseline: what changed meanwhile alerts at the next poll. [UX agent]
 - **Alerts**: someone else's merge request appearing not a Draft ("Opened by <author>"), one seen as
   a Draft no longer being one ("Ready for review, out of Draft", with the dot until opened), and on
   the user's own merge requests, Drafts included, any non-system note by someone else, replies
@@ -588,20 +597,25 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   both, which uses up both alerts. Threads reopened then resolved again stay silent until the user
   reviews again. [UX agent] The pipeline of one of the user's failing alerts too ("Pipeline
   failed"), whoever started it, the user's own push included; once per pipeline, so one retried that
-  fails again stays silent, and not one that passes, runs or is canceled. Not an approval withdrawn
-  (the user's own push can reset them), "Reviewed by others", approvals on others' merge requests,
-  the thread count alone, nor "State unknown". Several news about one merge request in one check are
-  one toast, joined by " · " ("Approved by Bob · No open threads", "Bob commented · Pipeline
-  failed", the pipeline last), so nothing is recorded without being said; a comment's toast leaves
-  out "No open threads", which it covers. Someone else's hidden Draft going "To re-check" is
-  recorded silently, when it leaves Draft (it isn't read before). One that appears in a known
-  project says what already happened to it ("Opened by Bob · To re-check"), like its comments.
-  [pipeline] The user's own actions never alert (but a pipeline they started does); comments on
-  others' merge requests only get the dot (spec). Toast title is the merge request's title, the text
-  adds its project and !iid; info kind, auto-hide, close button, like agent toasts. One toast per
-  merge request, keyed by it, so a newer alert replaces the older; more than three merge requests in
-  one poll make one summary toast instead ("N merge requests have news"), so a return from offline
-  is one toast. [UX agent]
+  fails again stays silent, and not one that passes, runs or is canceled. "Ready to merge" alerts
+  each time one of the user's becomes ready, whoever caused it, last in the joined news; GitLab
+  still checking neither alerts nor re-arms it, unless a conflict or a failed or running pipeline is
+  known: it is then not ready, so a push whose pipeline passes alerts again. The first known answer
+  is recorded silently. [UX agent] Not an approval withdrawn (the user's own push can reset them),
+  "Reviewed by others", approvals on others' merge requests, the thread count alone, nor "State
+  unknown". Several news about one merge request in one check are one toast, joined by " · "
+  ("Approved by Bob · No open threads", "Bob commented · Pipeline failed", the pipeline then the
+  merge last), so nothing is recorded without being said; a comment's toast leaves out "No open
+  threads", which it covers.
+  Someone else's hidden Draft going "To re-check" is recorded silently, when it leaves Draft (it
+  isn't read before). One that appears in a known project says what already happened to it ("Opened
+  by Bob · To re-check"), like its comments. [pipeline] The user's own actions never alert (but a
+  pipeline they started does, and making one ready to merge); comments on others' merge requests
+  only get the dot (spec). Toast title is the merge request's title, the text adds its project and
+  !iid; info kind, auto-hide, close button, like agent toasts. One toast per merge request, keyed by
+  it, so a newer alert replaces the older; more than three merge requests in one poll make one
+  summary toast instead ("N merge requests have news"), so a return from offline is one toast. [UX
+  agent]
 - **"Only notify me of merge requests I review"** (off: every subscriber is a reviewer): on, others'
   merge requests alert and remind only when the user is an assigned reviewer; the user's own notify
   as before, and one with no reviewer assigned doesn't notify, which the setting says. Lists and
@@ -629,10 +643,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   notifications switch doesn't hide it and the window title's "(N)" stays tabs only. "To re-check"
   counts as something new (a push leaves no note, so a saved unseen mark sets its dot, cleared like
   it: opened, marked read, or a newer review by the user), so do all their threads being dealt with,
-  and so does a failed pipeline, with the same mark; approvals and "No open threads" don't, as they
-  ask nothing of the user [pipeline]. Cleared per merge request like the dot, never by just showing
-  the page, so count and dots agree. Rejected: reopening the row by itself when news arrives (it
-  brings back a row the user closed). [UX agent]
+  and so do a failed pipeline and one ready to merge, with the same mark; approvals and "No open
+  threads" don't, as they ask nothing of the user [pipeline]. Cleared per merge request like the
+  dot, never by just showing the page, so count and dots agree. Rejected: reopening the row by
+  itself when news arrives (it brings back a row the user closed). [UX agent]
 - **Reminders are toasts like alerts**, sharing their per-merge-request key, click and summary rule;
   the text after project and !iid starts with "Reminder:" and names the reason with a coarse age,
   fixed when shown: "no review yet, ready for 3 d", or "not reviewed by you yet, ready for 3 d" when
