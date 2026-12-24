@@ -25,6 +25,7 @@ fn request(author_id: u64, draft: bool) -> MergeRequest {
         updated: 0,
         review: ReviewState::Unknown,
         approval: None,
+        resolved_threads: None,
         reviewer_words: None,
     }
 }

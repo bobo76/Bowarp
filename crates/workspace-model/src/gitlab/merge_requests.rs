@@ -17,6 +17,7 @@ use super::connection::{self, Headers, HttpOutcome, TestResult};
 use super::pipelines::Pipeline;
 use super::projects::Project;
 use super::reminders::{Reminder, Reminders};
+use super::resolved_threads::ResolvedThreads;
 use super::review_state::{Activity, Key, NoteTimes, ReviewState, ReviewStates};
 use super::reviewers::{self, Reviewer, ReviewerWords};
 use crate::time::{SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
@@ -70,6 +71,9 @@ pub struct MergeRequest {
     /// Who approved it, as its row says it, set by [`Board::sections`] (none until read, or
     /// when nobody approved).
     pub approval: Option<Arc<Approval>>,
+    /// How many of the user's threads are resolved, set by [`Board::sections`] (none when its
+    /// row doesn't say it).
+    pub resolved_threads: Option<ResolvedThreads>,
     /// Who its reviewers are, as its row says it, set by [`Board::sections`] (none when nobody
     /// is assigned).
     pub reviewer_words: Option<Arc<ReviewerWords>>,
@@ -143,6 +147,7 @@ impl MergeRequestJson {
             updated_at: self.updated_at,
             review: ReviewState::Unknown,
             approval: None,
+            resolved_threads: None,
             reviewer_words: None,
         }
     }
@@ -516,6 +521,7 @@ impl Board {
             let key = (request.project_id, request.iid);
             request.review = self.reviews.state(key);
             request.approval = self.reviews.approval(key);
+            request.resolved_threads = self.reviews.resolved_threads(key);
             request.reviewer_words =
                 reviewers::reviewer_words(&request.reviewers, user_id).map(Arc::new);
             sections.add(request, user_id);

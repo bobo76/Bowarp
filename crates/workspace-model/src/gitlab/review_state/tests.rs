@@ -35,6 +35,7 @@ fn request(author_id: u64, draft: bool, updated_at: &str) -> MergeRequest {
         updated: 0,
         review: ReviewState::Unknown,
         approval: None,
+        resolved_threads: None,
         reviewer_words: None,
     }
 }
@@ -591,7 +592,8 @@ fn others_are_read_every_poll_while_a_thread_the_user_wrote_in_is_open() {
         "a Draft"
     );
     read(&mut states, &mr, Err(Failure::Failed("down".to_owned())));
-    assert!(states.entries[&KEY].open_thread_of_user, "kept");
+    let kept = states.entries[&KEY].resolved_threads;
+    assert!(kept.is_some_and(ResolvedThreads::any_open), "kept");
 }
 
 #[test]
@@ -627,6 +629,36 @@ fn another_user_forgets_the_states_and_unlisted_ones_go() {
     read(&mut states, &mr, Ok(activity(Vec::new(), &[10])));
     states.retain(|key| key != KEY);
     assert_eq!(states.state(KEY), ReviewState::Unknown);
+}
+
+#[test]
+fn the_users_resolved_threads_are_counted_in_to_review_and_a_failed_read_keeps_them() {
+    let mut states = ReviewStates::default();
+    let theirs = request(BOB, false, "a");
+    let threads = || vec![thread(true, true, &[(ADA, 20)]), open(&[(ADA, 21)])];
+    let text = |states: &ReviewStates| states.resolved_threads(KEY).map(ResolvedThreads::text);
+    assert_eq!(text(&states), None, "never read");
+    read(&mut states, &theirs, Ok(activity(threads(), &[10])));
+    assert_eq!(states.state(KEY), ReviewState::WaitingOnAuthor);
+    assert_eq!(text(&states).as_deref(), Some("1 of 2 resolved"));
+    let before = states.entries[&KEY].clone();
+    read(
+        &mut states,
+        &theirs,
+        Err(Failure::Failed("down".to_owned())),
+    );
+    assert_eq!(text(&states).as_deref(), Some("1 of 2 resolved"));
+    let kept = Entry {
+        updated_at: None,
+        ..before
+    };
+    assert_eq!(states.entries[&KEY], kept, "all but the time read is kept");
+    read(&mut states, &theirs, Ok(activity(threads(), &[10, 30])));
+    assert_eq!(states.state(KEY), ReviewState::ToRecheck);
+    assert_eq!(text(&states).as_deref(), Some("1 of 2 resolved"));
+    let mine = request(ADA, false, "a");
+    read(&mut states, &mine, Ok(activity(threads(), &[10])));
+    assert_eq!(text(&states), None, "not in Mine");
 }
 
 #[test]

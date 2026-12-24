@@ -6,7 +6,8 @@
 //! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
 //! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed, or
 //! where a thread resolved would matter, as that may not change it
-//! ([`ReviewStates::needs_reading`]), with who approved it (`approvals`), read along.
+//! ([`ReviewStates::needs_reading`]), with who approved it (`approvals`), read along, and how many
+//! of the user's threads are resolved (`resolved_threads`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use super::approvals::{self, Approval, Approver};
 use super::connection::HttpOutcome;
 use super::merge_requests::{self, Failure, MergeRequest};
 use super::reminders::{self, Reminder, Reminders};
+use super::resolved_threads::ResolvedThreads;
 
 #[cfg(test)]
 mod tests;
@@ -293,11 +295,11 @@ impl Activity {
             .max()
     }
 
-    /// Whether a thread `user_id` wrote in is open.
-    fn has_open_thread_of(&self, user_id: u64) -> bool {
+    /// The threads `user_id` wrote in that can be resolved.
+    pub(super) fn resolvable_threads_of(&self, user_id: u64) -> impl Iterator<Item = &Thread> {
         self.threads
             .iter()
-            .any(|thread| thread.open() && thread.written_in_by(user_id))
+            .filter(move |thread| thread.resolvable && thread.written_in_by(user_id))
     }
 
     /// How many resolvable threads `user_id` wrote in, once `author_id` or others dealt with them
@@ -306,9 +308,7 @@ impl Activity {
     pub(super) fn threads_dealt_with(&self, author_id: u64, user_id: u64) -> Option<usize> {
         let last_note = self.last_note_by(user_id)?;
         let dealt = self
-            .threads
-            .iter()
-            .filter(|thread| thread.resolvable && thread.written_in_by(user_id))
+            .resolvable_threads_of(user_id)
             .map(|thread| thread.dealt_with(author_id, user_id))
             .collect::<Option<Vec<Dealt>>>()?;
         let latest = dealt.iter().map(|dealt| dealt.at).max()?;
@@ -536,7 +536,7 @@ fn page_answer<T: DeserializeOwned>(outcome: HttpOutcome, url: &str) -> Result<P
 
 /// A merge request's state, and the `updated_at` it was read at (none after a failed read:
 /// read again at the next poll).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entry {
     updated_at: Option<String>,
     state: ReviewState,
@@ -546,8 +546,9 @@ struct Entry {
     reminder: Option<Arc<Reminder>>,
     /// Its approval words as last read (none until read, or when nobody approved).
     approval: Option<Arc<Approval>>,
-    /// Someone else's: whether a thread the user wrote in was open when last read.
-    open_thread_of_user: bool,
+    /// How many of the user's threads were resolved when last read (none until read, or when
+    /// they wrote in none).
+    resolved_threads: Option<ResolvedThreads>,
 }
 
 /// The review states the last polls read, for one user.
@@ -572,7 +573,10 @@ impl ReviewStates {
         let Some(entry) = self.entries.get(&(request.project_id, request.iid)) else {
             return true;
         };
-        entry.open_thread_of_user || entry.updated_at.as_ref() != Some(&request.updated_at)
+        entry
+            .resolved_threads
+            .is_some_and(ResolvedThreads::any_open)
+            || entry.updated_at.as_ref() != Some(&request.updated_at)
     }
 
     pub fn state(&self, key: Key) -> ReviewState {
@@ -603,6 +607,15 @@ impl ReviewStates {
     /// Merge request `key`'s approval words as last read; a failed read keeps them.
     pub fn approval(&self, key: Key) -> Option<Arc<Approval>> {
         self.entries.get(&key)?.approval.clone()
+    }
+
+    /// How many of the user's threads on merge request `key` are resolved, as last read, when
+    /// its row says it; a failed read keeps it.
+    pub fn resolved_threads(&self, key: Key) -> Option<ResolvedThreads> {
+        let entry = self.entries.get(&key)?;
+        entry
+            .resolved_threads
+            .filter(|threads| threads.shown_in(entry.state))
     }
 
     /// Take the activities a poll read for `user_id`; `request` finds a merge request by key.
@@ -637,29 +650,15 @@ impl ReviewStates {
             notes: Some(NoteTimes::of(activity, user_id)),
             reminder: reminders::reminder(request, activity, user_id).map(Arc::new),
             approval: approvals::approval_text(&activity.approvers, user_id).map(Arc::new),
-            open_thread_of_user: request.author_id != user_id
-                && activity.has_open_thread_of(user_id),
+            resolved_threads: ResolvedThreads::of(activity, user_id),
         };
         self.entries
             .insert((request.project_id, request.iid), entry);
     }
 
+    /// Keep what was last read of merge request `key`, to be read again at the next poll.
     fn failed(&mut self, key: Key) {
-        let entry = Entry {
-            updated_at: None,
-            state: self.state(key),
-            notes: self.note_times(key),
-            reminder: self
-                .entries
-                .get(&key)
-                .and_then(|entry| entry.reminder.clone()),
-            approval: self.approval(key),
-            open_thread_of_user: self
-                .entries
-                .get(&key)
-                .is_some_and(|entry| entry.open_thread_of_user),
-        };
-        self.entries.insert(key, entry);
+        self.entries.entry(key).or_default().updated_at = None;
     }
 
     /// Drop the states of merge requests no longer listed.

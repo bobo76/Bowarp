@@ -2,7 +2,8 @@
 //! banner of a failed refresh. In each section the merge requests are grouped under a muted header
 //! per project (its path and count), not selectable. Each row starts with an "Open in browser"
 //! button, which does what a click on the row does, then reads the merge request's title (a Draft
-//! label in Mine) and its review state's label at the right, over its !iid, author (To review
+//! label in Mine) and its review state's label at the right, in To review with how many of the
+//! user's threads are resolved ("3 of 5 resolved", muted), over its !iid, author (To review
 //! only), its reviewers when "Show reviewers" is on ("Reviewers: you and 2", "you" in bold, named
 //! on hover), who approved it ("Approved by you and 2", named on hover) and the age since its last
 //! update, recomputed on each render. A merge request with something new has a green dot in the
@@ -30,6 +31,7 @@ use jiff::tz::TimeZone;
 use workspace_model::gitlab::approvals::Approval;
 use workspace_model::gitlab::merge_requests::{self, MergeRequest, Sections};
 use workspace_model::gitlab::reminder_hold::ReminderHold;
+use workspace_model::gitlab::resolved_threads::ResolvedThreads;
 use workspace_model::gitlab::review_state::{Key, ReviewState, StateIcon};
 use workspace_model::gitlab::reviewers::ReviewerWords;
 
@@ -446,7 +448,7 @@ fn open_button(
 }
 
 /// The "Open in browser" button, the title, cut with an ellipsis, then in Mine a Draft's label,
-/// and the review state's label.
+/// and the review state's label with the user's resolved threads.
 fn title_line(
     index: usize,
     request: &MergeRequest,
@@ -479,7 +481,34 @@ fn title_line(
                 .child(request.title.clone()),
         )
         .children(draft_label)
+        .child(state_part(index, request, section, cx))
+}
+
+/// The review state's label, then how many of the user's threads are resolved when the row says
+/// it: never cut, the title gives way.
+fn state_part(index: usize, request: &MergeRequest, section: Section, cx: &App) -> Div {
+    let resolved = request
+        .resolved_threads
+        .map(|threads| resolved_words(index, threads, cx));
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
         .child(state_label(index, request.review, section, cx))
+        .children(resolved)
+}
+
+/// How many of the user's threads are resolved (`merge-request-resolved-<index>`), muted whatever
+/// the state's color.
+fn resolved_words(index: usize, threads: ResolvedThreads, cx: &App) -> Stateful<Div> {
+    div()
+        .id(("merge-request-resolved", index))
+        .debug_selector(move || format!("merge-request-resolved-{index}"))
+        .flex_none()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(format!(" · {}", threads.text()))
+        .tooltip(move |window, cx| Tooltip::new(threads.tooltip()).build(window, cx))
 }
 
 /// The review state's icon and text, a plain label (a border or background would read as a

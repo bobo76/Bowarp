@@ -13,6 +13,7 @@ pub mod projects;
 pub mod proxy;
 pub mod reminder_hold;
 pub mod reminders;
+pub mod resolved_threads;
 pub mod review_state;
 pub mod reviewers;
 pub mod seen;
