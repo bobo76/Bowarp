@@ -24,8 +24,8 @@ pub enum ReminderReason {
     NoReviewYet,
     /// The user's own, with threads to address: open threads whose last note isn't the user's.
     YourTurn,
-    /// Someone else's the user commented in: its author replied or pushed since the user's
-    /// last note, and threads the user wrote in are still unresolved.
+    /// Someone else's the user commented in: its author moved since the user's last review
+    /// ([`Activity::moves_since_review`]), and threads the user wrote in are still unresolved.
     ThreadsOpen,
 }
 
@@ -52,9 +52,9 @@ pub fn reminder_state(
     no_review_yet(request, activity).or_else(|| threads_open(activity, request.author_id, user_id))
 }
 
-/// Nobody but the author wrote yet: since it was opened or last marked ready.
+/// Nobody but the author wrote or approved yet: since it was opened or last marked ready.
 fn no_review_yet(request: &MergeRequest, activity: &Activity) -> Option<ReminderState> {
-    if first_review_note(activity, request.author_id).is_some() {
+    if activity.reviewed(request.author_id) {
         return None;
     }
     let since = activity
@@ -92,28 +92,16 @@ fn unanswered_since(thread: &Thread, user_id: u64) -> Option<i64> {
         .map(|note| note.created)
 }
 
-/// The author moved after the user's last note, and a thread the user wrote in is open: since
-/// the author's first push, or reply in a thread the user wrote in, after that note. Later
-/// moves keep the start, so frequent pushes don't put the reminder off.
+/// The author moved after the user's last review ([`Activity::moves_since_review`]), and a thread
+/// the user wrote in is open: since the first of those moves. Later ones keep the start, so
+/// frequent pushes don't put the reminder off.
 fn threads_open(activity: &Activity, author_id: u64, user_id: u64) -> Option<ReminderState> {
-    let user_threads = || {
-        activity
-            .threads
-            .iter()
-            .filter(|thread| thread.written_in_by(user_id))
-    };
-    if !user_threads().any(Thread::open) {
+    let still_open = |thread: &Thread| thread.open() && thread.written_in_by(user_id);
+    if !activity.threads.iter().any(still_open) {
         return None;
     }
-    let user_last = activity.last_note_by(user_id)?;
-    let replies = user_threads()
-        .flat_map(|thread| &thread.notes)
-        .filter(|note| note.author_id == author_id)
-        .map(|note| note.created);
-    let first_move = replies
-        .chain(activity.pushes.iter().copied())
-        .filter(|&moved| moved > user_last)
-        .min()?;
+    let moves = activity.moves_since_review(author_id, user_id);
+    let first_move = moves.into_iter().min()?;
     Some(state(ReminderReason::ThreadsOpen, first_move))
 }
 
@@ -136,7 +124,7 @@ pub enum ReminderDetail {
     YourTurn {
         name: String,
     },
-    /// The author, whether their first move after the user's last note was a push (not a reply),
+    /// The author, whether their first move after the user's last review was a push (not a reply),
     /// and the open threads the user wrote in.
     ThreadsOpen {
         author: String,
@@ -233,15 +221,6 @@ pub fn poll_reminders(polled: &Polled, kept: &Reminders) -> Reminders {
             Some((key, found?))
         })
         .collect()
-}
-
-/// When anyone but `author_id` first wrote a note.
-fn first_review_note(activity: &Activity, author_id: u64) -> Option<i64> {
-    activity
-        .notes()
-        .filter(|note| note.author_id != author_id)
-        .map(|note| note.created)
-        .min()
 }
 
 /// The "Remind after" and "Remind again every" settings.

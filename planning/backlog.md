@@ -16,10 +16,6 @@ A (the review loop), B (merging), C (reacting to alerts).
 
 #### A. Review loop
 
-- **Count your approval as a review.** Approving without a comment leaves "To re-check" or "Waiting
-  for review" and its reminders (`to_review_state` in `gitlab/review_state.rs` reads notes only).
-  Add an "Approved by you" state, which a later push turns into "To re-check" with its alert. It
-  needs the approval's time: look at the approval system note, read with the discussions.
 - **Keep the "no review yet" reminder until you reviewed, when you are an assigned reviewer.**
   Today anyone's first comment ends it for everybody (`no_review_yet` in `gitlab/reminders.rs`).
 - **Add a setting listing whose comments to ignore** (bots such as SonarQube or CI), by username.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::gitlab::approvals::Approver;
 use crate::gitlab::review_state::{Note, ReviewState};
 
 const ADA: u64 = 1;
@@ -59,8 +60,7 @@ fn activity(threads: Vec<Thread>, pushes: &[i64]) -> Activity {
     Activity {
         threads,
         pushes: pushes.to_vec(),
-        marked_ready: None,
-        approvers: Vec::new(),
+        ..Activity::default()
     }
 }
 
@@ -247,6 +247,42 @@ fn open_threads_need_a_thread_of_the_user_still_open_and_the_author_last() {
         bobs(Vec::new(), &[100, 300]).map(|state| state.reason),
         Some(ReminderReason::NoReviewYet)
     );
+}
+
+/// `activity` with these users' approvals standing since a time, as far as GitLab says.
+fn approved(activity: Activity, approvals: &[(u64, Option<i64>)]) -> Activity {
+    let approver = |&(id, approved_at): &(u64, Option<i64>)| Approver {
+        id,
+        name: String::new(),
+        approved_at,
+    };
+    Activity {
+        approvers: approvals.iter().map(approver).collect(),
+        ..activity
+    }
+}
+
+#[test]
+fn an_approval_dated_or_not_ends_no_review_yet() {
+    for approval in [(ADA, Some(200)), (ADA, None), (CAROL, None)] {
+        let read = approved(activity(Vec::new(), &[100, 300]), &[approval]);
+        assert_eq!(reminder_state(&request(BOB, false), &read, ADA), None);
+    }
+}
+
+#[test]
+fn open_threads_wait_for_a_push_after_the_users_approval() {
+    let moved = |approved_at, pushes: &[i64]| {
+        let threads = vec![open(&[(ADA, 200), (BOB, 450)])];
+        let read = approved(activity(threads, pushes), &[(ADA, approved_at)]);
+        reminder_state(&request(BOB, false), &read, ADA)
+    };
+    assert_eq!(moved(Some(400), &[100, 300]), None, "a reply alone");
+    assert_eq!(
+        moved(Some(400), &[100, 300, 500]),
+        reminded(ReminderReason::ThreadsOpen, 500)
+    );
+    assert_eq!(moved(None, &[100, 500]), None, "nothing known after it");
 }
 
 fn delays(after: u32, again: u32) -> ReminderDelays {

@@ -16,6 +16,7 @@ fn approver(id: u64, name: &str) -> Approver {
     Approver {
         id,
         name: name.to_owned(),
+        approved_at: None,
     }
 }
 
@@ -36,6 +37,45 @@ fn approvers_read_with_their_names_or_usernames() {
     );
     let nobody = approvals_answer(answer(200, r#"{"approved_by":[]}"#), URL).unwrap();
     assert!(nobody.is_empty());
+}
+
+#[test]
+fn an_approvals_time_reads_when_gitlab_sends_one() {
+    let times = |approved_at: &str| {
+        let body = format!(r#"{{"approved_by":[{{"user":{{"id":2}}{approved_at}}}]}}"#);
+        let approvers = approvals_answer(answer(200, &body), URL).unwrap();
+        approvers[0].approved_at
+    };
+    let sent = "2026-12-01T10:00:00.120Z";
+    assert_eq!(
+        times(&format!(r#","approved_at":"{sent}""#)),
+        Some(merge_requests::seconds(sent))
+    );
+    assert_eq!(times(""), None, "an older version");
+    assert_eq!(times(r#","approved_at":null"#), None);
+    assert_eq!(times(r#","approved_at":"soon""#), None);
+}
+
+#[test]
+fn approval_notes_match_the_whole_text() {
+    let read = |body| ApprovalNote::read(body, ADA, 30).map(|note| note.approved);
+    assert_eq!(read("approved this merge request"), Some(true));
+    assert_eq!(read("unapproved this merge request"), Some(false));
+    assert_eq!(read("I approved this merge request"), None);
+    assert_eq!(
+        read("reset approvals from Ada by pushing to the branch"),
+        None
+    );
+}
+
+#[test]
+fn a_row_leaves_out_who_approved_only_when_its_state_says_it() {
+    let (you, bob) = (approver(ADA, "Ada"), approver(2, "Bob"));
+    let alone = std::slice::from_ref(&you);
+    assert!(!shown_in(ReviewState::ApprovedByYou, alone, ADA));
+    assert!(shown_in(ReviewState::ToRecheck, alone, ADA));
+    let both = [you, bob];
+    assert!(shown_in(ReviewState::ApprovedByYou, &both, ADA));
 }
 
 #[test]

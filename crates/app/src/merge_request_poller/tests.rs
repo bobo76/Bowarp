@@ -689,8 +689,7 @@ fn approvals_are_read_with_the_review_and_kept_when_a_read_fails(cx: &mut TestAp
     assert_eq!(read.tooltip, "Approved by you and Carol");
     assert_eq!(
         shown(cx).sections.to_review[0].review,
-        ReviewState::WaitingForReview,
-        "an approval is no review note"
+        ReviewState::ApprovedByYou
     );
     server.reply(
         &path(3),

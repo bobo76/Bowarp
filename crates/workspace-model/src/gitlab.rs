@@ -5,6 +5,7 @@
 pub mod agent_prompt;
 pub mod approvals;
 pub mod connection;
+mod last_review;
 pub mod merge_requests;
 pub mod page;
 pub mod pipelines;

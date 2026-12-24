@@ -158,23 +158,24 @@ directly to model APIs.
 - List the open merge requests of the subscribed projects in two groups: the user's own, and the
   others' to review, each grouped by project (optionally, one switch off by default, the ones the
   user is a reviewer of first), with its state (waiting for review, N threads to address, to
-  re-check), on the others' how many of the resolvable threads the user wrote in are resolved, and
-  who approved it, optionally (one switch, off by default) who its assigned reviewers are, a dot
-  on the ones with something new since the user last opened them (cleared by opening, or by "Mark
-  as read"), and a link to open it in the browser.
+  re-check, approved by the user), on the others' how many of the resolvable threads the user wrote
+  in are resolved, and who approved it, optionally (one switch, off by default) who its assigned
+  reviewers are, a dot on the ones with something new since the user last opened them (cleared by
+  opening, or by "Mark as read"), and a link to open it in the browser.
 - Alert the user when someone else opens a merge request in a subscribed project, or moves one out
   of Draft, when someone comments on, approves or resolves the last open thread of one of the user's
   merge requests, when the pipeline of one of those fails, and when someone else's needs a re-check
-  (its author pushed or replied after the user's last comment), once more when all the threads the
-  user wrote in are resolved, by anyone, or answered by its author. With only the assigned
-  reviewers notified, also when the user is made a reviewer of a known one.
+  (its author pushed or replied after the user's last comment, or pushed after their approval), once
+  more when all the threads the user wrote in are resolved, by anyone, or answered by its author.
+  With only the assigned reviewers notified, also when the user is made a reviewer of a known one.
 - Remind, while a merge request is open and not a Draft:
-  - nobody has reviewed it yet: every subscriber but its author (only its assigned reviewers with
-    that switch on);
+  - nobody has reviewed it yet (commented or approved): every subscriber but its author (only its
+    assigned reviewers with that switch on);
   - reviewers commented and its author has not started (no reply to a thread, no push since
     the first review comment): its author;
   - its author started but threads are still unresolved: the reviewers who commented, counted from
-    the author's first push or reply after the reviewer's last comment.
+    the author's first push or reply after the reviewer's last comment, or first push after their
+    approval.
 - Let the user set the delay before the first reminder and between reminders, or turn reminders
   off.
 - Keep the GitLab URL, subscriptions, reminder delays and polling interval in the settings
