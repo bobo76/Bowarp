@@ -68,6 +68,10 @@ omitted unless they affect how the app is used.
   you", its reminders end, and a later push shows and alerts "To re-check". Someone else's approval
   counts too: "Reviewed by others", or "No open threads" on your own merge request.
 
+- Merge Requests: when you are an assigned reviewer, someone else's review no longer ends your
+  reminder: the merge request stays "Waiting for review" and reminds you ("not reviewed by you yet")
+  until you comment or approve.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

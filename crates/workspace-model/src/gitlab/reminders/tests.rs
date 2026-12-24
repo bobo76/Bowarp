@@ -1,6 +1,7 @@
 use super::*;
-use crate::gitlab::approvals::Approver;
+use crate::gitlab::approvals::{ApprovalNote, Approver};
 use crate::gitlab::review_state::{Note, ReviewState};
+use crate::gitlab::reviewers::Reviewer;
 
 const ADA: u64 = 1;
 const BOB: u64 = 2;
@@ -283,6 +284,74 @@ fn open_threads_wait_for_a_push_after_the_users_approval() {
         reminded(ReminderReason::ThreadsOpen, 500)
     );
     assert_eq!(moved(None, &[100, 500]), None, "nothing known after it");
+}
+
+/// Bob's merge request, opened at 100, with Ada an assigned reviewer.
+fn asked_of_ada(draft: bool) -> MergeRequest {
+    let ada = Reviewer {
+        id: ADA,
+        name: "Ada".to_owned(),
+    };
+    MergeRequest {
+        reviewers: vec![ada],
+        ..request(BOB, draft)
+    }
+}
+
+#[test]
+fn others_reviews_keep_an_assigned_reviewers_reminder_and_its_start() {
+    let mut read = activity(Vec::new(), &[100]);
+    let unreviewed = reminder_state(&asked_of_ada(false), &read, ADA);
+    assert_eq!(unreviewed, reminded(ReminderReason::NoReviewYet, 100));
+    read.threads = vec![open(&[(CAROL, 200), (BOB, 250)])];
+    let commented = reminder_state(&asked_of_ada(false), &read, ADA);
+    assert_eq!(commented, unreviewed, "a comment by Carol");
+    let read = approved(read, &[(CAROL, Some(260))]);
+    let approved_by_carol = reminder_state(&asked_of_ada(false), &read, ADA);
+    assert_eq!(approved_by_carol, unreviewed, "her approval");
+    assert_eq!(reminder_state(&asked_of_ada(true), &read, ADA), None);
+    assert_eq!(reminder_state(&asked_of_ada(false), &read, CAROL), None);
+}
+
+#[test]
+fn an_assigned_reviewers_note_or_approval_ends_no_review_yet() {
+    let others = || vec![comment(CAROL, 150)];
+    let noted = activity([others(), vec![comment(ADA, 200)]].concat(), &[100]);
+    assert_eq!(reminder_state(&asked_of_ada(false), &noted, ADA), None);
+    for approved_at in [Some(200), None] {
+        let read = approved(activity(others(), &[100, 300]), &[(ADA, approved_at)]);
+        assert_eq!(reminder_state(&asked_of_ada(false), &read, ADA), None);
+    }
+}
+
+#[test]
+fn an_approval_a_push_removed_ends_no_review_yet_but_a_withdrawn_one_does_not() {
+    let mut read = activity(vec![comment(CAROL, 150)], &[100, 300]);
+    let note = |created, approved| ApprovalNote {
+        user_id: ADA,
+        created,
+        approved,
+    };
+    read.approval_notes = vec![note(200, true)];
+    assert_eq!(reminder_state(&asked_of_ada(false), &read, ADA), None);
+    read.approval_notes.push(note(250, false));
+    assert_eq!(
+        reminder_state(&asked_of_ada(false), &read, ADA),
+        reminded(ReminderReason::NoReviewYet, 100)
+    );
+}
+
+#[test]
+fn an_assigned_reviewers_reminder_says_when_only_others_reviewed() {
+    let text = |threads| {
+        let found = reminder(&asked_of_ada(false), &activity(threads, &[100]), ADA);
+        found.unwrap().text(100 + 3 * 24 * HOUR)
+    };
+    assert_eq!(text(Vec::new()), "Reminder: no review yet, ready for 3 d");
+    assert_eq!(
+        text(vec![comment(CAROL, 150)]),
+        "Reminder: not reviewed by you yet, ready for 3 d"
+    );
 }
 
 fn delays(after: u32, again: u32) -> ReminderDelays {

@@ -170,7 +170,8 @@ directly to model APIs.
   With only the assigned reviewers notified, also when the user is made a reviewer of a known one.
 - Remind, while a merge request is open and not a Draft:
   - nobody has reviewed it yet (commented or approved): every subscriber but its author (only its
-    assigned reviewers with that switch on);
+    assigned reviewers with that switch on); an assigned reviewer until they reviewed it themselves,
+    whoever else did, the merge request showing as waiting for review to them meanwhile;
   - reviewers commented and its author has not started (no reply to a thread, no push since
     the first review comment): its author;
   - its author started but threads are still unresolved: the reviewers who commented, counted from

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::gitlab::connection::Headers;
+use crate::gitlab::reviewers::Reviewer;
 
 const URL: &str = "https://gitlab.example.com";
 const ADA: u64 = 1;
@@ -379,6 +380,29 @@ fn to_review_is_reviewed_by_others_while_the_user_wrote_nothing() {
     );
 }
 
+/// Bob's merge request with Ada an assigned reviewer.
+fn asked_of_ada(updated_at: &str) -> MergeRequest {
+    let ada = Reviewer {
+        id: ADA,
+        name: "Ada".to_owned(),
+    };
+    MergeRequest {
+        reviewers: vec![ada],
+        ..request(BOB, false, updated_at)
+    }
+}
+
+#[test]
+fn to_review_waits_for_an_assigned_reviewers_review_whoever_else_reviewed() {
+    let state = |read: &Activity| review_state(&asked_of_ada("t"), read, ADA);
+    let mut read = activity(vec![comment(CAROL, 20)], &[10, 30]);
+    assert_eq!(state(&read), ReviewState::WaitingForReview);
+    read.threads.push(comment(ADA, 40));
+    assert_eq!(state(&read), ReviewState::WaitingOnAuthor);
+    let read = approved(activity(vec![comment(CAROL, 20)], &[10]), &[(ADA, None)]);
+    assert_eq!(state(&read), ReviewState::ApprovedByYou);
+}
+
 #[test]
 fn to_review_waits_on_the_author_until_a_push_after_the_users_last_note() {
     let noted = || vec![open(&[(ADA, 20)]), comment(ADA, 30)];
@@ -692,6 +716,42 @@ fn others_are_read_every_poll_while_a_thread_the_user_wrote_in_is_open() {
     read(&mut states, &mr, Err(Failure::Failed("down".to_owned())));
     let kept = states.entries[&KEY].resolved_threads;
     assert!(kept.is_some_and(ResolvedThreads::any_open), "kept");
+}
+
+#[test]
+fn becoming_a_reviewer_or_no_longer_one_reads_again_without_an_update() {
+    let mut states = ReviewStates::default();
+    let reviewed = || Ok(activity(vec![comment(CAROL, 20)], &[10]));
+    let (theirs, asked) = (request(BOB, false, "a"), asked_of_ada("a"));
+    read(&mut states, &theirs, reviewed());
+    assert_eq!(states.state(KEY), ReviewState::ReviewedByOthers);
+    assert!(states.reminder(KEY).is_none());
+    assert!(states.needs_reading(&asked, ADA));
+    read(&mut states, &asked, reviewed());
+    assert_eq!(states.state(KEY), ReviewState::WaitingForReview);
+    assert!(states.reminder(KEY).is_some());
+    assert!(!states.needs_reading(&asked, ADA), "read once");
+    assert!(states.needs_reading(&theirs, ADA));
+}
+
+#[test]
+fn a_failed_read_after_becoming_a_reviewer_is_read_again_until_one_is_good() {
+    let reviewed = || Ok(activity(vec![comment(CAROL, 20)], &[10]));
+    let (theirs, asked) = (request(BOB, false, "a"), asked_of_ada("a"));
+    let failures = [
+        Failure::Failed("down".to_owned()),
+        Failure::RateLimited(Duration::from_secs(30)),
+    ];
+    for failure in failures {
+        let mut states = ReviewStates::default();
+        read(&mut states, &theirs, reviewed());
+        read(&mut states, &asked, Err(failure));
+        assert_eq!(states.state(KEY), ReviewState::ReviewedByOthers, "kept");
+        assert!(states.needs_reading(&asked, ADA));
+        read(&mut states, &asked, reviewed());
+        assert_eq!(states.state(KEY), ReviewState::WaitingForReview);
+        assert!(!states.needs_reading(&asked, ADA));
+    }
 }
 
 #[test]

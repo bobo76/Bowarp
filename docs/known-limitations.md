@@ -448,8 +448,10 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   reviewers, others' merge requests never notify with the switch on.
 - Merge request reminders: a Draft marked ready on GitLab before 14 (other note text: "unmarked
   as a Work In Progress") counts "ready for" from the creation time, so a long-open Draft
-  readied today reminds at once. Reminders come only at checks while the app runs (one due while
-  it was closed comes once at the next check). The delays count nights and weekends. Due times
+  readied today reminds at once. So may one you are made a reviewer of late: GitLab doesn't say
+  since when you are one, so it counts from the ready time too. Reminders come only at checks
+  while the app runs (one due while it was closed comes once at the next check). The delays
+  count nights and weekends. Due times
   compare GitLab's times with this computer's clock, so a clock off by hours reminds early or
   late; the age in a reminder's text is fixed when it shows. A merge request whose comments
   couldn't be read yet (first check after a failure or a 429) reminds at a later check. A
@@ -474,7 +476,8 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   without the count count as opened. A comment counts once the merge request's comments are read
   (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
-  bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
+  bots and CI included (a bot's comment moves a merge request out of "Waiting for review", unless
+  you are one of its assigned reviewers).
   An approval GitLab gives no time for (no `approved_at`, and its "approved this merge request" note
   not found) shows "Approved by you" until it is removed, whatever is pushed after it, and doesn't
   mark what came before it read. Approvals are read
@@ -485,7 +488,8 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   that couldn't be read shows "State unknown" until the next check reads it. Others' Drafts are
   never read (they are hidden). Your own merge requests are read at every check (4+ requests each,
   as resolving a thread or a pipeline ending may not change their update time), others' once
-  updated, and at every check while a thread you wrote in is open (3+ requests each).
+  updated or once you became or stopped being a reviewer, and at every check while a thread you
+  wrote in is open (3+ requests each).
 - A merge request's agent prompt (Run <prompt>, A) checks only this machine for the agent: from
   a remote tab the item is disabled when the agent isn't installed here, although the tab would
   open on the host, and the Windows `.cmd` check doesn't apply to the host. A one-word Claude

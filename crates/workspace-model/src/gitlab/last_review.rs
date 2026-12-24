@@ -3,6 +3,7 @@
 //! reviews"). An approval's time is that of its system note, which still dates it once a push
 //! removed it, or GitLab's `approved_at` while it stands, when sent and newer.
 
+use super::merge_requests::MergeRequest;
 use super::review_state::Activity;
 
 #[cfg(test)]
@@ -53,6 +54,13 @@ impl Activity {
             .chain(standing)
             .chain(noted.filter(|&user_id| self.approval_note_time(user_id).is_some()))
             .any(|user_id| user_id != author_id)
+    }
+
+    /// Whether `request`, someone else's, still waits for a first review: nobody reviewed it, or
+    /// `user_id` is an assigned reviewer who didn't, whoever else did.
+    pub(super) fn waits_for_review_by(&self, request: &MergeRequest, user_id: u64) -> bool {
+        let asked = request.is_reviewer(user_id) && self.last_review_by(user_id).is_none();
+        asked || !self.reviewed(request.author_id)
     }
 
     /// When `author_id` moved after `user_id`'s last review, in no order: their pushes, and

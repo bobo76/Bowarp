@@ -5,7 +5,9 @@ use crate::gitlab::projects::Project;
 use std::sync::Arc;
 
 use crate::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
-use crate::gitlab::reminders::{ReminderDetail, ReminderHours, ReminderReason, ReminderState};
+use crate::gitlab::reminders::{
+    ReminderDetail, ReminderHours, ReminderReason, ReminderState, poll_reminders,
+};
 use crate::gitlab::review_state::{NoteTimes, ReviewState, Thread};
 use crate::gitlab::reviewers::Reviewer;
 
@@ -1721,6 +1723,54 @@ fn a_snooze_is_kept_while_its_merge_request_is_left_out() {
         [reminder_text(3)],
         "it ended meanwhile"
     );
+}
+
+/// Merge request !1 by Bob, opened at 100, Ada its reviewer, with `notes`: a poll and what it
+/// reminds of at `now`.
+fn asked_of_ada(notes: &[(u64, i64)], now: i64) -> (Polled, Reminding) {
+    let poll = polled(
+        vec![bobs(1, false, &[ADA])],
+        vec![((APP, 1), activity(notes))],
+    );
+    let reminders = poll_reminders(&poll, &Reminders::new());
+    let reminding = Reminding {
+        reminders,
+        ..reminding(now, &[])
+    };
+    (poll, reminding)
+}
+
+#[test]
+fn a_review_by_others_keeps_a_reviewers_repeat_snooze_and_stop() {
+    let until = 100 + 4 * DAY;
+    let snooze = ReminderChoice::Snooze {
+        state: no_review_since(100),
+        until,
+    };
+    let stop = ReminderChoice::Stop(no_review_since(100));
+    let by_carol = |days: i64| {
+        let text = format!("Reminder: not reviewed by you yet, ready for {days} d");
+        vec![AlertKind::Reminder(text)]
+    };
+    for (choice, second_day, fourth_day) in [
+        (ReminderChoice::Resume, by_carol(2), by_carol(4)),
+        (snooze, Vec::new(), by_carol(4)),
+        (stop, Vec::new(), Vec::new()),
+    ] {
+        let mut state = known(vec![bobs(1, false, &[ADA])], Vec::new());
+        let remind_at = |state: &mut SeenState, notes: &[(u64, i64)], now| {
+            let (poll, reminding) = asked_of_ada(notes, now);
+            remind(state, &poll, &reminding)
+        };
+        let first = remind_at(&mut state, &[], 100 + DAY);
+        assert_eq!(first, [reminder_text(1)]);
+        choose(&mut state, choice);
+        let carols = [(CAROL, 100 + DAY + 60)];
+        let early = remind_at(&mut state, &carols, 100 + 2 * DAY - 1);
+        assert!(early.is_empty(), "no fresh start");
+        assert_eq!(remind_at(&mut state, &carols, 100 + 2 * DAY), second_day);
+        assert_eq!(remind_at(&mut state, &carols, until), fourth_day);
+    }
 }
 
 #[test]

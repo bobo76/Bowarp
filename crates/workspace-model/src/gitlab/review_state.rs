@@ -5,9 +5,9 @@
 //! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
 //! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
 //! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed, or
-//! where a thread resolved would matter, as that may not change it
-//! ([`ReviewStates::needs_reading`]), with who approved it (`approvals`), read along, and how many
-//! of the user's threads are resolved (`resolved_threads`).
+//! where the user became or stopped being a reviewer or a thread resolved would matter, as that
+//! may not change it ([`ReviewStates::needs_reading`]), with who approved it (`approvals`), read
+//! along, and how many of the user's threads are resolved (`resolved_threads`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,7 +41,8 @@ pub type Key = (u64, u64);
 pub enum ReviewState {
     /// Mine: unresolved threads started by someone else whose last note isn't the user's.
     ThreadsToAddress(usize),
-    /// No reviewer note nor approval yet.
+    /// No reviewer note nor approval yet; in To review also while the user, an assigned reviewer,
+    /// didn't review ([`Activity::waits_for_review_by`]).
     WaitingForReview,
     /// To review: after the user's last review, the author pushed, replied in a thread the user
     /// wrote in, or all the user's threads were dealt with ([`Activity::threads_dealt_with`]).
@@ -52,7 +53,7 @@ pub enum ReviewState {
     /// To review: the user reviewed, nothing from the author since, and no approval of theirs
     /// stands.
     WaitingOnAuthor,
-    /// To review: others commented or approved, the user didn't.
+    /// To review: others commented or approved, the user didn't and isn't an assigned reviewer.
     ReviewedByOthers,
     /// To review: the user's approval stands, and nothing calls them back since their last review.
     ApprovedByYou,
@@ -324,7 +325,7 @@ pub fn review_state(request: &MergeRequest, activity: &Activity, user_id: u64) -
     if request.author_id == user_id {
         mine_state(activity, user_id)
     } else {
-        to_review_state(activity, request.author_id, user_id)
+        to_review_state(request, activity, user_id)
     }
 }
 
@@ -347,13 +348,14 @@ fn mine_state(activity: &Activity, user_id: u64) -> ReviewState {
     }
 }
 
-fn to_review_state(activity: &Activity, author_id: u64, user_id: u64) -> ReviewState {
-    if !activity.reviewed(author_id) {
+fn to_review_state(request: &MergeRequest, activity: &Activity, user_id: u64) -> ReviewState {
+    if activity.waits_for_review_by(request, user_id) {
         return ReviewState::WaitingForReview;
     }
     if activity.last_review_by(user_id).is_none() {
         return ReviewState::ReviewedByOthers;
     }
+    let author_id = request.author_id;
     let dealt_with = activity.threads_dealt_with(author_id, user_id).is_some();
     if dealt_with || !activity.moves_since_review(author_id, user_id).is_empty() {
         return ReviewState::ToRecheck;
@@ -542,6 +544,8 @@ fn page_answer<T: DeserializeOwned>(outcome: HttpOutcome, url: &str) -> Result<P
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entry {
     updated_at: Option<String>,
+    /// Whether the user was an assigned reviewer when it was read.
+    is_reviewer: bool,
     state: ReviewState,
     /// Its newest notes as last read (none until read).
     notes: Option<NoteTimes>,
@@ -564,9 +568,10 @@ pub struct ReviewStates {
 
 impl ReviewStates {
     /// Whether `request`'s activity is read this poll: it changed since it was last read, or
-    /// the user did. Others' Drafts are hidden, so never read. The user's own merge requests, and
-    /// others' where a thread the user wrote in is open, are read every poll (3+ requests each):
-    /// resolving a thread may not bump `updated_at`.
+    /// the user did, or whether they are its reviewer (its state and reminder depend on it, and
+    /// GitLab may not bump `updated_at`). Others' Drafts are hidden, so never read. The user's own
+    /// merge requests, and others' where a thread the user wrote in is open, are read every poll
+    /// (3+ requests each): resolving a thread may not bump `updated_at`.
     pub fn needs_reading(&self, request: &MergeRequest, user_id: u64) -> bool {
         if request.draft && request.author_id != user_id {
             return false;
@@ -581,6 +586,7 @@ impl ReviewStates {
             .resolved_threads
             .is_some_and(ResolvedThreads::any_open)
             || entry.updated_at.as_ref() != Some(&request.updated_at)
+            || entry.is_reviewer != request.is_reviewer(user_id)
     }
 
     pub fn state(&self, key: Key) -> ReviewState {
@@ -653,6 +659,7 @@ impl ReviewStates {
             .filter(|_| approvals::shown_in(state, &activity.approvers, user_id));
         let entry = Entry {
             updated_at: Some(request.updated_at.clone()),
+            is_reviewer: request.is_reviewer(user_id),
             state,
             notes: Some(NoteTimes::of(activity, user_id)),
             reminder: reminders::reminder(request, activity, user_id).map(Arc::new),

@@ -215,8 +215,9 @@ fn reminders_group() -> SettingGroup {
 fn reminders_switch_row() -> SettingItem {
     gated_switch_row(
         "Reminders",
-        "Remind you of a merge request someone else marked ready that nobody reviewed, of yours \
-         that reviewers commented on and you haven't answered or pushed to since, and of one \
+        "Remind you of a merge request someone else marked ready that nobody reviewed, or that \
+         you are a reviewer of and didn't review, of yours that reviewers commented on and you \
+         haven't answered or pushed to since, and of one \
          whose author answered while threads you commented in are still open. Drafts never \
          remind.",
         SettingsField::new(
