@@ -868,7 +868,8 @@ Checks also remind you of merge requests stuck on someone (Reminders, Settings â
 someone else's that nobody reviewed since it was opened or marked ready ("Reminder: no review yet,
 ready for 3 d"); one of yours with threads to address ("Reminder: your turn, Name commented 2 d
 ago"); someone else's where you wrote in a thread still open and its author replied or pushed since
-your last comment ("Reminder: Name replied 1 d ago, 2 threads still open"). A reminder comes once
+your last comment ("Reminder: Name replied 1 d ago, 2 threads still open"), counted from the first
+such reply or push: later ones don't put it off, nor end its snooze or stop. A reminder comes once
 the reason has lasted **Remind after**, then again every **Remind again every** while it holds,
 unless snoozed or stopped; Drafts never remind. Reminders are toasts like alerts, after the project
 and !iid, sharing their merge request's toast, click and the summary ("N merge requests have news or

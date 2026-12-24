@@ -175,7 +175,8 @@ not what was already tested. Remove an entry once checked; a failed check become
   or "Resume reminders" removes it. With Remind again every at 1 h and a 1 hour snooze, the
   check after it ends toasts again with the clock. Reminders off: no words, no entries.
   Restart: the snooze or stop holds; `merge_requests.json` has `snooze` / `stop` with
-  reason and since.
+  reason and since. Snooze or stop a "Name pushed ..., N threads still open" one: another push by
+  its author keeps it, and the reminder's age still counts from the first push.
 
 - Merge request dots (Windows and Linux against a real GitLab with a second account; tests used
   canned answers and gpui draw checks, nothing drove the page): the other account opens a merge

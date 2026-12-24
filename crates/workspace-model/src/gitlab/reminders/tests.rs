@@ -183,7 +183,41 @@ fn open_threads_remind_the_reviewer_once_the_author_moved() {
     assert_eq!(
         bobs(pushed, &[100, 400]),
         reminded(ReminderReason::ThreadsOpen, 400),
-        "from the author's last reply or push"
+        "from the author's push after the user's note"
+    );
+}
+
+#[test]
+fn open_threads_keep_their_start_while_the_author_moves_on() {
+    let start = reminded(ReminderReason::ThreadsOpen, 300);
+    let asked = || vec![open(&[(ADA, 200)])];
+    assert_eq!(bobs(asked(), &[100, 300]), start);
+    assert_eq!(bobs(asked(), &[500, 400, 300, 100]), start, "more pushes");
+    let answered = vec![open(&[(ADA, 200), (BOB, 350)])];
+    assert_eq!(bobs(answered, &[100, 300, 400]), start, "and a reply");
+    let replied_first = vec![open(&[(ADA, 200), (BOB, 300)])];
+    assert_eq!(bobs(replied_first, &[100, 400]), start, "a reply, a push");
+}
+
+#[test]
+fn open_threads_ignore_a_move_in_the_same_second_as_the_users_note() {
+    let asked = || vec![open(&[(ADA, 200)])];
+    assert_eq!(bobs(asked(), &[100, 200]), None, "a push");
+    let replied = vec![open(&[(ADA, 200), (BOB, 200)])];
+    assert_eq!(bobs(replied, &[100]), None, "a reply");
+    assert_eq!(
+        bobs(asked(), &[100, 200, 300]),
+        reminded(ReminderReason::ThreadsOpen, 300)
+    );
+}
+
+#[test]
+fn open_threads_start_again_after_a_new_note_of_the_user() {
+    let reviewed_again = || vec![open(&[(ADA, 200), (BOB, 300), (ADA, 450)])];
+    assert_eq!(bobs(reviewed_again(), &[100, 400]), None);
+    assert_eq!(
+        bobs(reviewed_again(), &[100, 400, 500, 600]),
+        reminded(ReminderReason::ThreadsOpen, 500)
     );
 }
 
@@ -284,6 +318,18 @@ fn a_reminder_names_who_or_what_it_waits_on() {
     assert_eq!(
         pushed.text(400 + 5 * HOUR),
         "Reminder: Someone pushed 5 h ago, 1 thread still open"
+    );
+    let first_move = |reply, pushes: &[i64]| {
+        let read = activity(vec![open(&[(ADA, 200), (BOB, reply)])], pushes);
+        let found = reminder(&request(BOB, false), &read, ADA).unwrap();
+        found.text(300 + day)
+    };
+    let pushed_first = "Reminder: Someone pushed 1 d ago, 1 thread still open";
+    assert_eq!(first_move(400, &[100, 300]), pushed_first);
+    assert_eq!(first_move(300, &[100, 300]), pushed_first, "a push wins");
+    assert_eq!(
+        first_move(300, &[100, 400]),
+        "Reminder: Someone replied 1 d ago, 1 thread still open"
     );
 }
 

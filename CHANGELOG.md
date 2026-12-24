@@ -60,6 +60,10 @@ omitted unless they affect how the app is used.
 - Merge Requests: a To review row waiting for you to re-check, or on its author, shows how many of
   the threads you wrote in are resolved ("To re-check · 3 of 5 resolved").
 
+- Merge Requests: the reminder about your threads still open counts from the author's first push or
+  reply after your last comment, so an author who pushes often no longer puts it off or ends its
+  snooze.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

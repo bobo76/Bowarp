@@ -173,7 +173,8 @@ directly to model APIs.
     that switch on);
   - reviewers commented and its author has not started (no reply to a thread, no push since
     the first review comment): its author;
-  - its author started but threads are still unresolved: the reviewers who commented.
+  - its author started but threads are still unresolved: the reviewers who commented, counted from
+    the author's first push or reply after the reviewer's last comment.
 - Let the user set the delay before the first reminder and between reminders, or turn reminders
   off.
 - Keep the GitLab URL, subscriptions, reminder delays and polling interval in the settings
