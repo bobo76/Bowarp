@@ -93,8 +93,8 @@ fn unanswered_since(thread: &Thread, user_id: u64) -> Option<i64> {
 }
 
 /// The author moved after the user's last note, and a thread the user wrote in is open: since
-/// the author's last reply in a thread the user wrote in, or push, like the page's "To
-/// re-check".
+/// the author's first push, or reply in a thread the user wrote in, after that note. Later
+/// moves keep the start, so frequent pushes don't put the reminder off.
 fn threads_open(activity: &Activity, author_id: u64, user_id: u64) -> Option<ReminderState> {
     let user_threads = || {
         activity
@@ -110,8 +110,11 @@ fn threads_open(activity: &Activity, author_id: u64, user_id: u64) -> Option<Rem
         .flat_map(|thread| &thread.notes)
         .filter(|note| note.author_id == author_id)
         .map(|note| note.created);
-    let moved = replies.chain(activity.pushes.iter().copied()).max()?;
-    (moved > user_last).then_some(state(ReminderReason::ThreadsOpen, moved))
+    let first_move = replies
+        .chain(activity.pushes.iter().copied())
+        .filter(|&moved| moved > user_last)
+        .min()?;
+    Some(state(ReminderReason::ThreadsOpen, first_move))
 }
 
 fn state(reason: ReminderReason, since: i64) -> ReminderState {
@@ -133,8 +136,8 @@ pub enum ReminderDetail {
     YourTurn {
         name: String,
     },
-    /// The author, whether a push (not a reply) came last, and the open threads the user wrote
-    /// in.
+    /// The author, whether their first move after the user's last note was a push (not a reply),
+    /// and the open threads the user wrote in.
     ThreadsOpen {
         author: String,
         pushed: bool,

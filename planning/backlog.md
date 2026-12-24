@@ -16,9 +16,6 @@ A (the review loop), B (merging), C (reacting to alerts).
 
 #### A. Review loop
 
-- **Keep reminding when the author pushes often.** Each push restarts "Remind after" and drops the
-  snooze or stop, as `threads_open` (`gitlab/reminders.rs`) starts at the author's last move:
-  start at their first move after the user's last note instead.
 - **Count your approval as a review.** Approving without a comment leaves "To re-check" or "Waiting
   for review" and its reminders (`to_review_state` in `gitlab/review_state.rs` reads notes only).
   Add an "Approved by you" state, which a later push turns into "To re-check" with its alert. It
