@@ -5,6 +5,8 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+## 0.4.21
+
 - Startup and new tabs: the window opens without waiting for the saved tabs' programs, which start
   one after the other in the background, the selected tab's first. A new or restarted tab no
   longer freezes the window while its program starts; a slow start shows "Starting…" in the tab.
