@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
@@ -46,6 +46,10 @@ const ROW_HEIGHT: f32 = 24.;
 /// How long the explorer waits after a change before asking git what changed, gathering a
 /// burst of writes into one `git status`.
 const CHANGES_PAUSE: Duration = Duration::from_millis(300);
+/// How many times a `git status` run's own length the explorer waits after it before the
+/// next, so files written all the time in a large repository don't keep git running.
+const CHANGES_REST: u32 = 4;
+const MAX_CHANGES_REST: Duration = Duration::from_secs(10);
 /// How long a folder's first read runs before a "Loading…" row stands in for its entries, so
 /// a fast read shows no flash.
 const LOADING_DELAY: Duration = Duration::from_millis(300);
@@ -145,6 +149,7 @@ struct NameEdit {
 
 /// One row of the list: an entry (dimmed when git ignores it), the new-file editor, a
 /// folder's read error, or the stand-in for the entries of a folder whose first read is slow.
+#[derive(PartialEq, Eq)]
 enum ListRow {
     Entry { row: TreeRow, ignored: bool },
     NewFile { depth: usize },
@@ -171,6 +176,11 @@ pub struct FileExplorer {
     /// Tests hold folder reads back this long, to see what shows while they run.
     #[cfg(test)]
     read_delay: Option<Duration>,
+    /// Tests make each `git status` take this long, and count them.
+    #[cfg(test)]
+    status_delay: Duration,
+    #[cfg(test)]
+    status_runs: usize,
     /// The names git ignores in each open folder, as of git's last answer; a folder outside a
     /// repository (or whose check failed) has none.
     ignored: HashMap<PathBuf, HashSet<String>>,
@@ -185,6 +195,8 @@ pub struct FileExplorer {
     changes_check: Option<Task<()>>,
     /// Something changed while `changes_check` ran: ask again once it has answered.
     changes_stale: bool,
+    /// The next `git status` waits until then: the last one was slow.
+    changes_rest_until: Option<Instant>,
     selected: Option<PathBuf>,
     editing: Option<NameEdit>,
     /// The entry menu that is open, if any.
@@ -197,6 +209,9 @@ pub struct FileExplorer {
     /// colored or dimmed.
     git_status: bool,
     _settings: Subscription,
+    /// How many times the explorer was rendered, for the tests of its caching.
+    #[cfg(test)]
+    renders: usize,
 }
 
 impl EventEmitter<ExplorerEvent> for FileExplorer {}
@@ -247,7 +262,10 @@ impl FileExplorer {
         for folder in folders {
             self.read_listing(folder, cx);
         }
-        self.refresh(cx);
+        // Mostly files rewritten: nothing to draw until a read finds another listing.
+        if self.sync_tree(cx) {
+            cx.notify();
+        }
     }
 
     pub fn new(agents: Vec<Launcher>, window: &Window, cx: &mut Context<Self>) -> Self {
@@ -262,21 +280,30 @@ impl FileExplorer {
             reveal: None,
             #[cfg(test)]
             read_delay: None,
+            #[cfg(test)]
+            status_delay: Duration::ZERO,
+            #[cfg(test)]
+            status_runs: 0,
             ignored: HashMap::new(),
             unchecked: HashSet::new(),
             ignore_checks: HashMap::new(),
             changes: HashMap::new(),
             changes_check: None,
             changes_stale: false,
+            changes_rest_until: None,
             selected: None,
             editing: None,
             menu: OpenMenu::default(),
             watches: WatchedFolders::new(FolderWatcher::new(window, cx)),
             rows: Rc::new([]),
             git_status: settings_file::git_status(cx),
+            // Shown cached: the opacity is read from the settings while drawing.
             _settings: cx.observe_global::<AppSettings>(|explorer, cx| {
                 explorer.set_git_status(settings_file::git_status(cx), cx);
+                cx.notify();
             }),
+            #[cfg(test)]
+            renders: 0,
         }
     }
 
@@ -302,6 +329,12 @@ impl FileExplorer {
         self.changes.clear();
         self.changes_check = None;
         self.changes_stale = false;
+        self.changes_rest_until = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn renders(&self) -> usize {
+        self.renders
     }
 
     /// The root and the expanded folders shown.
@@ -478,14 +511,20 @@ impl FileExplorer {
         current
     }
 
+    /// [`Self::sync_tree`], and redraw: what the rows show besides themselves (the selection,
+    /// the name editor) may have changed.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.sync_tree(cx);
+        cx.notify();
+    }
+
     /// Start reading the expanded folders not read yet (each read refreshes again, showing the
     /// folders expanded inside it), watch exactly the expanded ones, and rebuild the rows.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Returns whether the rows changed.
+    fn sync_tree(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(root) = self.root.clone() else {
-            self.rows = Rc::new([]);
             self.watches.sync(HashSet::new(), None, cx);
-            cx.notify();
-            return;
+            return self.set_rows(Vec::new());
         };
         let rows = self.tree_rows(&root);
         let open: HashSet<PathBuf> = rows
@@ -513,14 +552,24 @@ impl FileExplorer {
         for folder in unchecked.into_iter().filter(|folder| open.contains(folder)) {
             self.check_ignored(folder, cx);
         }
-        self.rows = self.list_rows(rows).into();
+        let changed = self.set_rows(self.list_rows(rows));
         self.watches.sync(open, Some(&root), cx);
         self.check_changes(cx);
-        cx.notify();
+        changed
+    }
+
+    /// Returns whether `rows` differ from the ones shown.
+    fn set_rows(&mut self, rows: Vec<ListRow>) -> bool {
+        if *self.rows == *rows {
+            return false;
+        }
+        self.rows = rows.into();
+        true
     }
 
     /// Ask git off the UI thread which files of the root's repository changed, after a short
-    /// pause that gathers a burst of writes into one run; one run at a time.
+    /// pause that gathers a burst of writes into one run; one run at a time, and a longer pause
+    /// after a slow one.
     fn check_changes(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone().filter(|_| self.git_status) else {
             return;
@@ -529,12 +578,30 @@ impl FileExplorer {
             self.changes_stale = true;
             return;
         }
+        let rest = self.changes_rest_until.map_or(Duration::ZERO, |until| {
+            until.saturating_duration_since(cx.background_executor().now())
+        });
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CHANGES_PAUSE).await;
+            cx.background_executor()
+                .timer(rest.max(CHANGES_PAUSE))
+                .await;
+            let started = cx.background_executor().now();
+            #[cfg(test)]
+            if let Ok(delay) = this.update(cx, |explorer, _| {
+                explorer.status_runs += 1;
+                explorer.status_delay
+            }) {
+                cx.background_executor().timer(delay).await;
+            }
             let marks = cx
                 .background_spawn(async move { changed_marks(&root) })
                 .await;
-            let _ = this.update(cx, |explorer, cx| explorer.set_changes(marks, cx));
+            let ended = cx.background_executor().now();
+            let rest = ((ended - started) * CHANGES_REST).min(MAX_CHANGES_REST);
+            let _ = this.update(cx, |explorer, cx| {
+                explorer.changes_rest_until = Some(ended + rest);
+                explorer.set_changes(marks, cx);
+            });
         });
         self.changes_check = Some(task);
     }
@@ -1254,6 +1321,10 @@ impl FileExplorer {
 
 impl Render for FileExplorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         if self.left_editor(window, cx) {
             cx.defer_in(window, |explorer, window, cx| {
                 if explorer.left_editor(window, cx) {
@@ -2023,6 +2094,119 @@ mod tests {
         assert!(explorer.read_with(&cx, |explorer, _| explorer.editing.is_none()));
         assert!(folder.join("typed").exists());
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// How many times the explorer was told to redraw while `change` ran, with what it started.
+    fn redraws(
+        explorer: &Entity<FileExplorer>,
+        cx: &mut VisualTestContext,
+        change: impl FnOnce(&mut FileExplorer, &mut Window, &mut Context<FileExplorer>),
+    ) -> usize {
+        use std::cell::Cell;
+
+        let count = Rc::new(Cell::new(0));
+        let counted = count.clone();
+        let _subscription =
+            cx.update(|_, cx| cx.observe(explorer, move |_, _| counted.set(counted.get() + 1)));
+        cx.update(|window, cx| {
+            explorer.update(cx, |explorer, cx| change(explorer, window, cx));
+        });
+        cx.run_until_parked();
+        // Past the pause before `git status`.
+        advance(cx, CHANGES_PAUSE);
+        count.get()
+    }
+
+    /// A build or an agent rewriting files in an open folder changes no row: git is asked
+    /// again, but the window is not redrawn.
+    #[gpui::test]
+    fn a_rewritten_file_redraws_nothing(cx: &mut gpui_kit::TestAppContext) {
+        let folder = temp_folder("rewrite");
+        let file = folder.join("a.txt");
+        fs::write(&file, "a").unwrap();
+        fs::create_dir(folder.join("sub")).unwrap();
+        let (explorer, mut cx) = open_explorer(cx);
+        explorer.update(&mut cx, |explorer, cx| {
+            explorer.set_root(Some(folder.clone()), CdAvailability::Unavailable, cx)
+        });
+        advance(&mut cx, CHANGES_PAUSE);
+        let runs = |cx: &VisualTestContext| explorer.read_with(cx, |e, _| e.status_runs);
+        let ran = runs(&cx);
+        let reread = |explorer: &mut FileExplorer, cx: &mut Context<FileExplorer>| {
+            explorer.reread(HashSet::from([folder.clone()]), &[file.clone()], cx);
+        };
+
+        fs::write(&file, "changed").unwrap();
+        let rewritten = redraws(&explorer, &mut cx, |explorer, _, cx| reread(explorer, cx));
+        assert_eq!(rewritten, 0, "the same entries");
+        assert_eq!(runs(&cx), ran + 1, "git may report the file as changed");
+
+        fs::write(folder.join("b.txt"), "b").unwrap();
+        let added = redraws(&explorer, &mut cx, |explorer, _, cx| reread(explorer, cx));
+        assert!(added > 0, "a new file");
+        assert!(rows(&explorer, &mut cx).contains(&"b.txt".to_owned()));
+
+        // What else is drawn changes without the rows: those callers still redraw.
+        let name = folder.join("a.txt");
+        let edited = redraws(&explorer, &mut cx, |explorer, window, cx| {
+            explorer.start_edit(EditTarget::Rename(name), window, cx);
+        });
+        assert!(edited > 0, "the name editor");
+        let cancelled = redraws(&explorer, &mut cx, |explorer, _, cx| {
+            explorer.cancel_edit(cx)
+        });
+        assert!(cancelled > 0, "the name editor closing");
+        let revealed = redraws(&explorer, &mut cx, |explorer, _, cx| {
+            explorer.reveal(folder.clone(), cx);
+        });
+        assert!(revealed > 0, "the selection");
+        let colored = redraws(&explorer, &mut cx, |explorer, _, cx| {
+            let marks = HashMap::from([(file.clone(), FileChange::Modified)]);
+            explorer.set_changes(marks, cx);
+        });
+        assert!(colored > 0, "git's colors");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// In a large repository `git status` is slow: writes going on must not keep it running.
+    #[gpui::test]
+    fn a_slow_git_status_rests_longer_before_the_next(cx: &mut gpui_kit::TestAppContext) {
+        const SLOW: Duration = Duration::from_secs(1);
+        let folder = temp_folder("slow-status");
+        let (explorer, mut cx) = open_explorer(cx);
+        explorer.update(&mut cx, |explorer, cx| {
+            explorer.status_delay = SLOW;
+            explorer.set_root(Some(folder.clone()), CdAvailability::Unavailable, cx)
+        });
+        let runs = |cx: &VisualTestContext| explorer.read_with(cx, |e, _| e.status_runs);
+        let write = |cx: &mut VisualTestContext| {
+            explorer.update(cx, |explorer, cx| explorer.check_changes(cx));
+        };
+        advance(&mut cx, CHANGES_PAUSE);
+        assert_eq!(runs(&cx), 1);
+        write(&mut cx);
+        advance(&mut cx, SLOW);
+        advance(&mut cx, CHANGES_PAUSE);
+        assert_eq!(runs(&cx), 1, "just after a slow run");
+        advance(&mut cx, SLOW * CHANGES_REST);
+        assert_eq!(runs(&cx), 2, "the write is not forgotten");
+
+        // Long after the last run, a write is followed as soon as after a fast one.
+        advance(&mut cx, SLOW + MAX_CHANGES_REST);
+        write(&mut cx);
+        advance(&mut cx, CHANGES_PAUSE);
+        assert_eq!(runs(&cx), 3);
+
+        // Another folder may be another repository.
+        let other = temp_folder("slow-status-other");
+        explorer.update(&mut cx, |explorer, cx| {
+            explorer.set_root(Some(other.clone()), CdAvailability::Unavailable, cx)
+        });
+        advance(&mut cx, CHANGES_PAUSE);
+        assert_eq!(runs(&cx), 4);
+        for folder in [folder, other] {
+            let _ = fs::remove_dir_all(&folder);
+        }
     }
 
     #[test]

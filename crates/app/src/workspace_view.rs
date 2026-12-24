@@ -82,7 +82,7 @@ use crate::tabs_file;
 use crate::terminal_view::{
     AgentExited, AgentNotice, LastCommandChanged, OpenFileRequest, RemoteAction, RestartTab,
     ResumeConversation, ResumeFailed, RunningCommandChanged, StatusReporting, StatusSeen,
-    TabChanged, TerminalView,
+    TabChanged, TerminalView, TitleChanged,
 };
 use crate::window_bounds;
 
@@ -229,7 +229,7 @@ pub enum TabOwnership {
 }
 
 /// What the workspace follows of a tab's session view (`listen_to_tab`).
-type TabSubscriptions = [Subscription; 11];
+type TabSubscriptions = [Subscription; 12];
 
 struct Tab {
     /// The first session's id, which stays with the tab when tabs move (and when an agent's
@@ -805,6 +805,11 @@ impl WorkspaceView {
             workspace.sync_explorer(cx);
             cx.notify();
         });
+        let title = cx.subscribe(view, move |workspace, _, _: &TitleChanged, cx| {
+            if workspace.shows_title(tab_id, cx) {
+                cx.notify();
+            }
+        });
         let exited = cx.subscribe_in(
             view,
             window,
@@ -865,6 +870,7 @@ impl WorkspaceView {
         );
         [
             changed,
+            title,
             exited,
             open_file,
             notice,
@@ -1714,6 +1720,15 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Whether tab `tab_id`'s program title is on screen or read by it: a tab with its own name
+    /// shows it only in its hover card, and the tab search matches it.
+    fn shows_title(&self, tab_id: u64, cx: &App) -> bool {
+        let own_name = self
+            .tab_index(tab_id)
+            .is_some_and(|index| self.tabs[index].meta.custom_name.is_some());
+        !own_name || self.cards.is_shown(tab_id) || !self.search.query(cx).is_empty()
+    }
+
     /// The name shown in the sidebar: the custom name, else the program's title.
     fn tab_name(tab: &Tab, cx: &App) -> String {
         tab.meta.display_name(tab.view.read(cx).name()).to_string()
@@ -2083,7 +2098,8 @@ impl WorkspaceView {
 
     /// Keep the window's title and the OS attention request in step with the tabs. Runs on
     /// every notify of the workspace: selecting a tab, renaming one, showing a page and a tab's
-    /// status or title changing (`TabChanged`) all notify it, also while the window is hidden.
+    /// status or title changing (`TabChanged`, `TitleChanged`) all notify it, also while the
+    /// window is hidden.
     fn sync_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.any_tab_turned_to_want_user(cx) {
             self.request_attention(window, cx);
@@ -2626,7 +2642,13 @@ impl WorkspaceView {
             .flex_none()
             .w(px(self.explorer_width(cx)))
             .h_full()
-            .child(self.explorer.clone())
+            // Cached, as the terminal: it draws again when it notifies, on a focus or window
+            // change and when its bounds change.
+            .child(
+                self.explorer
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
             .child(
                 div()
                     .id("explorer-divider")
@@ -2986,7 +3008,13 @@ impl Render for WorkspaceView {
                                 )
                             })
                             .children(git_page)
-                            .children(merge_requests_page),
+                            // Cached: its list is not virtualized, so spinner frames and
+                            // other tabs' changes reuse its last drawing.
+                            .children(
+                                merge_requests_page.map(|page| {
+                                    page.cached(StyleRefinement::default().size_full())
+                                }),
+                            ),
                     )
                     .when_some(viewer, |content, viewer| {
                         content.child(self.viewer_divider(cx)).child(

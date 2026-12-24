@@ -179,9 +179,13 @@ impl RunningCommand {
 /// PowerShell reads as a key chord).
 const HIDDEN_CD_KEYS: &[u8] = b"\x1b[24;8~";
 
-/// Emitted when what the sidebar and title bar show changes: title, status, activity, folder
-/// or branch.
+/// Emitted when what the sidebar and title bar show changes: status, activity, folder or
+/// branch.
 pub struct TabChanged;
+
+/// Emitted when the program set another title. Apart from [`TabChanged`]: an agent animates its
+/// title while it works, and a tab with its own name doesn't show it.
+pub struct TitleChanged;
 
 /// Emitted when a Claude Code or Copilot CLI session's program exited: the tab goes on as a
 /// shell.
@@ -882,8 +886,8 @@ impl TerminalView {
     }
 
     /// Tell the sidebar something changed, refreshing the folder and branch too: a shell's
-    /// title changes and output bursts end around `cd` and `git checkout`, and hook events
-    /// follow Claude Code's commands, so the location is read then instead of polled.
+    /// output bursts end around `cd` and `git checkout`, and hook events follow Claude Code's
+    /// commands, so the location is read then instead of polled.
     fn refresh_location_and_notify(&mut self, cx: &mut Context<Self>) {
         self.refresh_location(cx);
         cx.emit(TabChanged);
@@ -1045,8 +1049,8 @@ impl TerminalView {
                 }
             }
             SessionEvent::TitleChanged(title) => {
-                self.title = title;
-                self.refresh_location_and_notify(cx);
+                self.on_title_changed(title, cx);
+                return;
             }
             SessionEvent::Bell => {
                 if !self.on_bell(cx) {
@@ -1084,6 +1088,19 @@ impl TerminalView {
         }
         self.refresh_history(cx);
         cx.notify();
+    }
+
+    /// A shell sets its title at each prompt, so around `cd` and `git checkout` (also to the
+    /// same title); an agent's folder is read on its status changes instead.
+    fn on_title_changed(&mut self, title: Option<String>, cx: &mut Context<Self>) {
+        if self.status_kind().is_shell() {
+            self.refresh_location(cx);
+        }
+        if title == self.title {
+            return;
+        }
+        self.title = title;
+        cx.emit(TitleChanged);
     }
 
     fn on_wakeup(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1586,6 +1603,7 @@ fn is_shift_only(modifiers: &Modifiers) -> bool {
 }
 
 impl EventEmitter<TabChanged> for TerminalView {}
+impl EventEmitter<TitleChanged> for TerminalView {}
 impl EventEmitter<AgentExited> for TerminalView {}
 impl EventEmitter<AgentNotice> for TerminalView {}
 impl EventEmitter<OpenFileRequest> for TerminalView {}

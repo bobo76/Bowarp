@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use workspace_model::RemoteHosts;
 
 mod keyboard;
-mod terminal_cache;
+mod panel_cache;
+pub(super) mod terminal_cache;
+pub(super) mod title_redraws;
 
 /// Let the PTY reader finish before GPUI's deterministic executor polls the event receiver; a
 /// later wake from that thread fails the test.

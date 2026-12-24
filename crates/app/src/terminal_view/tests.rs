@@ -1834,3 +1834,69 @@ fn cancelled_composition_text_is_not_left_drawn(cx: &mut gpui_kit::TestAppContex
     view.update(cx, |view, _| view.hide());
     assert!(view.read_with(cx, |view, _| view.marked_text.is_none()));
 }
+
+/// Titles set again and again (Claude Code animates its title while it works) must not redraw
+/// or read git each time: a shell alone reads its folder and branch again on a title.
+#[gpui::test]
+fn titles_redraw_and_read_the_location_only_when_that_can_show(cx: &mut gpui_kit::TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let title = |text: &str| SessionEvent::TitleChanged(Some(text.into()));
+    for (kind, reads) in [
+        (SessionKind::Shell, true),
+        (SessionKind::Agent(CLAUDE), false),
+    ] {
+        let spec = LaunchSpec::new(kind, Some("sh".into()), Vec::new(), Some("/work".into()));
+        let session = test_sessions::detached_session(1, kind, Arc::new(|_| {}));
+        let view = cx.new(|cx| TerminalView::from_test_session(session, &spec, cx));
+        let updates = Rc::new(Cell::new(0));
+        let (changed, notified) = (updates.clone(), updates.clone());
+        let _subscriptions = cx.update(|cx| {
+            [
+                cx.subscribe(&view, move |_, _: &TitleChanged, _| {
+                    changed.set(changed.get() + 1)
+                }),
+                cx.subscribe(&view, |_, _: &TabChanged, _| panic!("nothing else changed")),
+                cx.observe(&view, move |_, _| notified.set(notified.get() + 1)),
+            ]
+        });
+        let mut set_title = |text: &str| {
+            view.update(cx, |view, cx| {
+                view.location_read = None;
+                view.on_session_event(title(text), cx);
+                view.location_read.take().is_some()
+            })
+        };
+        assert_eq!(set_title("one"), reads, "{kind:?}: a new title");
+        assert_eq!(set_title("one"), reads, "{kind:?}: the same title");
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.name(), "one"));
+        assert_eq!(
+            updates.get(),
+            1,
+            "{kind:?}: told once, the view itself not redrawn"
+        );
+    }
+}
+
+/// An agent typed in a shell tab animates its title like an agent tab.
+#[gpui::test]
+fn an_in_place_agents_title_reads_no_location(cx: &mut gpui_kit::TestAppContext) {
+    let (view, _notices, _events) = in_place_shell(cx);
+    view.update(cx, |view, cx| {
+        view.launch_folder = Some("/work".into());
+        view.on_session_event(SessionEvent::CommandStarted(Some("claude".into())), cx);
+        view.on_session_event(SessionEvent::AgentStarted(CLAUDE), cx);
+        view.location_read = None;
+        view.on_session_event(SessionEvent::TitleChanged(Some("* Working".into())), cx);
+        assert!(view.location_read.is_none());
+        view.on_session_event(SessionEvent::AgentFinished(Some(0)), cx);
+        view.location_read = None;
+        view.on_session_event(SessionEvent::TitleChanged(Some("~/src".into())), cx);
+        assert!(
+            view.location_read.is_some(),
+            "a shell again: it may be a cd"
+        );
+    });
+}

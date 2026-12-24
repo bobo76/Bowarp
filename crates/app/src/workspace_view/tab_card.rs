@@ -134,6 +134,11 @@ impl TabCards {
         }
     }
 
+    /// Whether tab `id`'s hover card is open.
+    pub fn is_shown(&self, id: u64) -> bool {
+        self.shown == Some(id)
+    }
+
     /// Start a `git diff` run for tab `id` in `folder`, unless one is going or answered recently.
     /// Returns the run's generation.
     fn start_diff_stat(&mut self, id: u64, folder: &Path, now: Instant) -> Option<u64> {

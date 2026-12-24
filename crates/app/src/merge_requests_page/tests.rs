@@ -8,7 +8,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::Root;
 use gpui_kit::{
     AppContext, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Rgba,
-    StatefulInteractiveElement, TestAppContext, VisualTestContext, size,
+    StatefulInteractiveElement, StyleRefinement, TestAppContext, VisualTestContext, size,
 };
 use workspace_model::gitlab::approvals::approvals_path;
 use workspace_model::gitlab::connection::{self, Headers, HttpOutcome};
@@ -105,7 +105,12 @@ impl Render for ClickCounter {
             .id("click-counter")
             .size_full()
             .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
-            .child(self.page.clone())
+            // Cached as in the workspace, so a change that doesn't redraw it shows here.
+            .child(
+                self.page
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
     }
 }
 
@@ -1286,4 +1291,26 @@ fn the_row_menu_runs_the_prompt_after_copy_link_only_when_set(cx: &mut TestAppCo
     assert_eq!(runs.borrow().len(), 1);
     assert_eq!(new_count(&mut h), 0);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The ages and the snoozes' words follow the clock, which notifies nobody.
+#[gpui::test]
+fn the_ages_are_drawn_again_each_minute_while_the_page_shows(cx: &mut TestAppContext) {
+    let server = Server::default();
+    lists(&server, &[merge_request(1, 2)]);
+    let mut h = open(cx, server);
+    let renders_in_a_minute = |h: &mut Harness| {
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let before = h.page.read_with(&h.cx, |page, _| page.renders());
+        h.cx.executor().advance_clock(Duration::from_secs(60));
+        h.cx.run_until_parked();
+        h.cx.update(|window, cx| window.draw(cx).clear(cx));
+        h.page.read_with(&h.cx, |page, _| page.renders()) - before
+    };
+    end_busy(&mut h);
+    assert_eq!(renders_in_a_minute(&mut h), 1);
+    assert_eq!(renders_in_a_minute(&mut h), 1);
+    let page = h.page.clone();
+    h.cx.update(|_, cx| page.update(cx, |page, _| page.hide()));
+    assert_eq!(renders_in_a_minute(&mut h), 0, "hidden");
 }

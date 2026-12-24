@@ -10,11 +10,13 @@
 //! A reminded row can be snoozed or stopped (`reminder_menu`, keys S and X); a row whose state
 //! has a prompt set can start an agent on it (`agent_run`, key A).
 
+use std::time::Duration;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::{
     App, Context, Div, EventEmitter, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Subscription, Window, div, px,
+    KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window, div, px,
 };
 use workspace_model::gitlab::agent_prompt::AgentRun;
 use workspace_model::gitlab::merge_requests::{self, Move};
@@ -36,6 +38,8 @@ mod tests;
 const COLUMN_WIDTH: f32 = 420.;
 /// The icon above the message.
 const ICON_SIZE: f32 = 32.;
+/// How often the shown page draws its ages and snoozes again.
+const CLOCK_TICK: Duration = Duration::from_secs(60);
 /// The message when the first poll failed.
 const NOT_LISTED: &str = "Merge requests couldn't be listed";
 
@@ -59,9 +63,15 @@ pub struct MergeRequestsPage {
     scroll: ScrollHandle,
     /// The Snooze menu S opened, while it shows.
     snooze_menu: Option<reminder_menu::SnoozeMenu>,
+    /// Draws the page again each [`CLOCK_TICK`] while it shows: the workspace shows it cached,
+    /// and the rows' ages come from the clock.
+    clock: Option<Task<()>>,
     _tokens: Subscription,
     _settings: Subscription,
     _poller: Subscription,
+    /// How many times the page was rendered, for the tests of its caching.
+    #[cfg(test)]
+    renders: usize,
 }
 
 impl EventEmitter<MergeRequestsPageEvent> for MergeRequestsPage {}
@@ -94,10 +104,18 @@ impl MergeRequestsPage {
             selected: None,
             scroll: ScrollHandle::new(),
             snooze_menu: None,
+            clock: None,
             _tokens: tokens,
             _settings: settings,
             _poller: poller,
+            #[cfg(test)]
+            renders: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn renders(&self) -> usize {
+        self.renders
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -110,7 +128,19 @@ impl MergeRequestsPage {
         self.shown = true;
         gitlab_token::retry_unavailable(cx);
         self.read_token(cx);
+        self.clock = Some(Self::run_clock(cx));
         cx.notify();
+    }
+
+    fn run_clock(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CLOCK_TICK).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     /// Select merge request `key` and scroll to it (an alert's toast clicked); nothing when
@@ -128,6 +158,7 @@ impl MergeRequestsPage {
 
     pub fn hide(&mut self) {
         self.shown = false;
+        self.clock = None;
         self.snooze_menu = None;
     }
 
@@ -340,6 +371,10 @@ impl MergeRequestsPage {
 
 impl Render for MergeRequestsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let (state, url) = Self::state(cx);
         let view = merge_request_poller::view(cx);
         let header = Self::header(&state, &view, cx);

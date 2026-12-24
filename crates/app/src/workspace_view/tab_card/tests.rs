@@ -414,3 +414,21 @@ fn cards_are_held_while_a_name_editor_a_menu_or_a_dialog_is_open(
     assert_eq!(held(&mut h), (false, false));
     assert_eq!(suppressed(&mut h), Some(id));
 }
+
+/// The hover card names the program under a tab's own name, so its title still redraws.
+#[gpui::test]
+fn a_renamed_tabs_title_redraws_its_open_card(cx: &mut gpui_kit::TestAppContext) {
+    use super::super::tests::terminal_cache::CacheHarness;
+    use super::super::tests::title_redraws::{redraws, rename, set_title};
+
+    let mut h = CacheHarness::new(cx);
+    rename(&mut h, Some("mine"));
+    let workspace = h.workspace.clone();
+    h.cx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.card_opened(workspace.tabs[0].id, cx);
+        });
+    });
+    h.cx.run_until_parked();
+    assert!(redraws(&mut h, |h| set_title(h, "two")) > 0);
+}
