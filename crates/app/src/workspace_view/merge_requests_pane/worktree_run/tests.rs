@@ -178,6 +178,40 @@ fn a_run_while_another_has_the_worktree_is_refused(cx: &mut TestAppContext) {
     assert_eq!(run_and_count(&mut h, &review_run()).0, 2);
 }
 
+/// `folder` by its short name (`LONGFO~1`), or as it is where the drive makes none.
+#[cfg(windows)]
+fn short_name(folder: &Path) -> PathBuf {
+    let short = format!("for %I in (\"{}\") do @echo %~sI", folder.display());
+    let mut cmd = std::process::Command::new("cmd");
+    // Raw: `cmd` doesn't read the quotes as other programs do.
+    std::os::windows::process::CommandExt::raw_arg(&mut cmd, format!("/c {short}"));
+    let printed = cmd.output().unwrap().stdout;
+    PathBuf::from(String::from_utf8(printed).unwrap().trim())
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn a_project_folder_typed_by_its_short_name_names_the_same_worktree(cx: &mut TestAppContext) {
+    let Some((mut h, repo)) = harness("mr-worktree-short-name", cx) else {
+        return;
+    };
+    let file = h.folder.join("merge_requests.json");
+    let seen = SeenFile::new(file.clone());
+    h.cx.update(|_, cx| merge_request_poller::use_seen_file(seen, cx));
+    let short = short_name(&repo);
+    assert!(short.is_dir(), "{}", short.display());
+    subscribe_with_folder(&mut h, &short);
+    let (workspace, worktree) = (h.workspace.clone(), worktree_of(&h));
+    let claim = workspace.update(&mut h.cx, |w, _| w.claim_working_tree(&worktree));
+    assert_eq!(run_and_count(&mut h, &review_run()), (1, 1), "the refusal");
+    drop(claim);
+    assert_eq!(run_and_count(&mut h, &review_run()).0, 2);
+    assert_eq!(last_launch(&mut h).cwd, Some(worktree.clone()));
+    let recorded = SeenFile::new(file).load().unwrap();
+    let record = &recorded.worktrees(URL)[0];
+    assert_eq!((&record.main, &record.path), (&repo, &worktree));
+}
+
 #[gpui::test]
 fn a_failure_opens_nothing_and_leaves_only_the_error(cx: &mut TestAppContext) {
     let Some((mut h, _)) = harness("mr-worktree-fails", cx) else {

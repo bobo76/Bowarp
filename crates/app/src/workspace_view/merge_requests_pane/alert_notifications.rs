@@ -35,7 +35,7 @@ impl WorkspaceView {
 
     /// Show `notice` where the switches and the window's state say, in place of an older one of
     /// its merge request.
-    fn show_alert_notice(
+    pub(super) fn show_alert_notice(
         &mut self,
         notice: &AlertNotice,
         window: &mut Window,

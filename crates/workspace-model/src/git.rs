@@ -40,7 +40,8 @@ pub use self::status::{
 };
 pub use self::word_diff::{ChangedText, DiffHighlight};
 pub use self::worktree::{
-    MergeRequestWorktree, Preparation, Readiness, WorktreeSource, main_working_tree,
+    Kept, MergeRequestWorktree, Preparation, Readiness, Removed, UnsavedWork, WorktreeSource,
+    check_removable, is_in_worktree, main_working_tree, partly_removed_text, remove_worktree,
     worktrees_folder,
 };
 use crate::file_tree::DirEntry;

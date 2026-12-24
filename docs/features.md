@@ -216,7 +216,10 @@ directly to model APIs.
   merge request's head without a branch (forks included), or the user's own branch, opened where it
   is already checked out if it is. One worktree per merge request, reused and brought up to date by
   a second run; refused with the reason while it holds uncommitted changes or unpushed commits,
-  never forcing, stashing or discarding.
+  never forcing, stashing or discarding. Once GitLab says the merge request is merged or closed, the
+  app removes the worktree it made, never forcing: kept while a tab is in it or while it holds
+  uncommitted changes, unpushed commits on no branch, an unfinished git operation or another git
+  repository, which is said once; the branch stays, ignored files go, what links lead to stays.
 - Show the alerts and reminders as in-app notifications and, optionally (off by default), as system
   notifications while the window is inactive, and as a count on the page's sidebar row; checking
   GitLab runs off the UI thread, every few minutes, and never while the page is switched off or no

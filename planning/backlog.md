@@ -9,16 +9,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
-### Merge Requests
-
-On the Merge Requests page, to shorten the wait between the steps of a review.
-
-#### C. Reacting to alerts
-
-- **Remove a merge request's worktree once it is merged or closed**, by itself, only one the app
-  made, that no tab is in and that holds nothing uncommitted or unpushed; else keep it and say why
-  once.
-
 ### General
 
 - **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)

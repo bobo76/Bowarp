@@ -847,8 +847,18 @@ busy tab or an unsaved file is in it. Uncommitted changes in it, commits of its 
 pushed nor on a branch (also when its folder is gone: the toast names the commit and how to keep
 it), an ignored file the new head would overwrite, a failed fetch, or something else already at that
 place open no tab and show an error toast with the reason; nothing is ever stashed, reset or
-discarded. A new worktree has no ignored files (dependencies, `.env`). Worktrees stay until you
-remove them: `git worktree remove <folder>`.
+discarded. A new worktree has no ignored files (dependencies, `.env`).
+
+Once the merge request is merged or closed, the app removes the worktree it made by itself, at a
+check for merge requests, and the `-worktrees` folder once empty. **Ignored files in it (`.env`,
+build output, dependencies) are deleted with it**; a local branch stays. It is kept, and tried again
+at later checks, while a tab or an open file of this window is in it, or while it holds uncommitted
+changes (untracked files included), commits of its own that are neither pushed nor on a branch, an
+unfinished rebase, merge or bisect, or another git repository; the first time such work keeps it, a
+toast says why and where it is. Links to folders in it (a `node_modules` joined to another one) go,
+never what they lead to. When a program is using it, part of the folder may stay: a toast says so
+once, and you delete the rest. Nothing is ever forced. To keep a worktree, lock it
+(`git worktree lock <folder>`).
 
 The prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's
 `-i`), submitted once the agent is ready (after a folder-trust question, if any); it is used once,
@@ -1250,9 +1260,10 @@ other braces stay as written. Empty (the default): no Run for that state. **Chec
 request's branch first** (`gitlab_checkout_branch`, off by default): a run in a project's folder
 checks the merge request's branch out there before its tab opens. **Run in a separate worktree**
 (`gitlab_run_in_worktree`, off by default): it opens in a git worktree of its own for the merge
-request, beside that folder, instead; while on, the checkout switch is disabled, value kept. See
-[Merge Requests page](#merge-requests-page). All are disabled with the Merge Requests page switch
-off, values kept.
+request, beside that folder, instead; while on, the checkout switch is disabled, value kept. The app
+removes that worktree once the merge request is merged or closed, with the ignored files in it, such
+as `.env` and build output. See [Merge Requests page](#merge-requests-page). All are disabled with
+the Merge Requests page switch off, values kept.
 
 ### Remote hosts
 

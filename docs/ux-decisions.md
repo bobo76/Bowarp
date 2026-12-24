@@ -808,6 +808,18 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   agent] Its folder gone with commits only it held: refused, naming the commit and how to keep it;
   an ignored file the new head tracks: refused, naming the file (the checkout in the project's
   folder keeps git's default, which replaces it). [pipeline]
+- **A merge request's worktree is removed by itself once it is merged or closed**, only if the app
+  made it, no tab is in it and nothing is uncommitted or unpushed; else it is kept, said once in a
+  toast, and tried again later. Never forced; the branch stays. Rejected: a question, hours after
+  the work, and a menu item on a row that is gone by then. [UX agent] An unfinished rebase, merge or
+  bisect keeps it and is said too; a tab in it, or a removal git refuses, isn't. The toast follows
+  the alerts' switches, but shows also while the page does, which says nothing of it. Another git
+  repository anywhere in it keeps it, said the same way: it may be the user's work. Links to folders
+  are taken out first, never followed; rejected: keeping a worktree with links, as pnpm makes them.
+  "Made by the app" is a mark in the worktree's own git folder; without it, kept without a word. Its
+  folder gone: only the app's record is dropped, as the user may have moved it. Part of the folder
+  left because a program uses it: said once, "Delete <folder> yourself.", never tried again. A run
+  that would open in a worktree being removed is refused as while one is prepared. [pipeline]
 
 ## Remote hosts (Settings page)
 

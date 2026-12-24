@@ -29,8 +29,8 @@ struct PendingWorktree {
     folder: PathBuf,
     url: String,
     worktree: MergeRequestWorktree,
-    /// Keeps other runs out of the worktree until this one ended.
-    _claim: Arc<()>,
+    /// Keeps other runs, and its removal, out of the worktree until this one's tab is open.
+    claim: Arc<()>,
 }
 
 impl PendingWorktree {
@@ -50,12 +50,11 @@ impl PendingWorktree {
     }
 
     fn record(&self) -> WorktreeRecord {
-        WorktreeRecord {
-            project_id: self.run.project_id,
-            iid: self.run.iid,
-            main: self.worktree.main().to_path_buf(),
-            path: self.worktree.path().to_path_buf(),
-        }
+        WorktreeRecord::new(
+            (self.run.project_id, self.run.iid),
+            self.worktree.main().to_path_buf(),
+            self.worktree.path().to_path_buf(),
+        )
     }
 }
 
@@ -79,11 +78,16 @@ impl WorkspaceView {
             let (folder, located) = cx
                 .background_spawn(async move {
                     let located = MergeRequestWorktree::locate(&folder, iid, source);
+                    let located = located.map(|worktree| (worktree.opens_elsewhere(), worktree));
                     (folder, located)
                 })
                 .await;
             let _ = workspace.update_in(cx, |workspace, window, cx| match located {
-                Ok(worktree) => workspace.prepare_worktree(run, folder, worktree, window, cx),
+                // Another merge request's, on the same branch, may be being removed.
+                Ok((Some(tree), _)) if workspace.is_claimed(&tree) => {
+                    window.push_notification(Notification::error(busy_text(iid)), cx);
+                }
+                Ok((_, worktree)) => workspace.prepare_worktree(run, folder, worktree, window, cx),
                 Err(reason) => window.push_notification(Notification::error(reason), cx),
             });
         })
@@ -108,7 +112,7 @@ impl WorkspaceView {
             folder,
             url: settings_file::settings(cx).gitlab_url.clone(),
             worktree,
-            _claim: claim,
+            claim,
         };
         pending.show_toast(window, cx);
         cx.spawn_in(window, async move |workspace, cx| {
@@ -225,12 +229,16 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let branch = Branch::ReadyIn(ready);
+        let branch = Branch::ReadyIn {
+            folder: ready,
+            _claim: pending.claim,
+        };
         self.run_agent_in(&pending.run, pending.folder, branch, window, cx);
     }
 }
 
-/// The refusal of a run while another one prepares the same worktree, or asks about it.
+/// The refusal of a run while another one prepares the worktree it would open in, or asks about it,
+/// or while that worktree is being removed.
 fn busy_text(iid: u64) -> String {
     format!("The worktree of !{iid} is already being prepared. Run this again once that has ended.")
 }

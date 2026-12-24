@@ -1,8 +1,8 @@
 //! A git worktree of its own for a merge request an agent runs on (docs/ux-decisions.md "Merge
 //! Requests page", "Run in a separate worktree"): `mr-<iid>` in a folder beside the main working
 //! tree, holding the merge request's head without a branch, or the user's own branch. A second run
-//! reuses it, brought up to date. Nothing is ever forced, stashed, reset or discarded: what would
-//! need it is refused with the reason.
+//! reuses it, brought up to date; once the merge request ended, it is removed (`removal`). Nothing
+//! is ever forced, stashed, reset or discarded: what would need it is refused with the reason.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,10 +18,20 @@ use super::native_separators;
 use super::runner::{Access, GitError, execute, run_git};
 use super::status::read_status;
 
+pub use self::removal::{
+    Kept, Removed, UnsavedWork, check_removable, is_in_worktree, partly_removed_text,
+    remove_worktree,
+};
+
+mod removal;
+
 /// Added to the main working tree's name for the folder holding the worktrees.
 const FOLDER_SUFFIX: &str = "-worktrees";
 /// Where the app keeps its own references: not `refs/remotes`, which the branch picker lists.
 const APP_REFS: &str = "refs/agent-workspace/merge-requests";
+/// The file in a worktree's own git folder saying the app made it, for the merge request whose
+/// number is in it. It goes with the worktree, so one of the user's own made there later has none.
+const MARK: &str = "agent-workspace-merge-request";
 /// How long each quick read or reference change waits for `git`.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -82,6 +92,7 @@ struct ListedWorktree {
     head: String,
     /// The full reference of the branch checked out, if any.
     branch: Option<String>,
+    locked: bool,
 }
 
 impl MergeRequestWorktree {
@@ -92,11 +103,11 @@ impl MergeRequestWorktree {
         let top = locate(folder).ok_or_else(not_found)?.root;
         let listed = list_worktrees(&top).map_err(|err| err.to_string())?;
         let main = main_of(&listed, &top);
-        let worktrees = worktrees_folder(&main)
+        let path = merge_request_folder(&main, iid)
             .ok_or_else(|| format!("{} has no folder beside it.", main.display()))?;
         let subfolder = run_git(folder, &["rev-parse", "--show-prefix"], quick());
         Ok(Self {
-            path: worktrees.join(format!("mr-{iid}")),
+            path,
             subfolder: subfolder
                 .unwrap_or_default()
                 .trim_end_matches(['\n', '\r', '/'])
@@ -163,6 +174,11 @@ impl MergeRequestWorktree {
             )
         })?;
         Ok(self.tab_folder(&self.path))
+    }
+
+    /// The other working tree a run opens in, if any: where the user's branch is checked out.
+    pub fn opens_elsewhere(&self) -> Option<PathBuf> {
+        self.checked_out_elsewhere().map(native)
     }
 
     /// The other working tree the user's branch is checked out in, if any.
@@ -252,12 +268,17 @@ impl MergeRequestWorktree {
             return Preparation::unmade(failed(reason));
         }
         if let Err(err) = switch_branch(&self.top, &args) {
+            // A failing post-checkout hook fails the command, but the worktree is there.
+            let made = self.is_there() == Ok(true);
+            if made {
+                self.mark_made();
+            }
             return Preparation {
-                // A failing post-checkout hook fails the command, but the worktree is there.
-                made: self.is_there() == Ok(true),
+                made,
                 ended: failed(err.to_string()),
             };
         }
+        self.mark_made();
         let finished = self.finish_making();
         Preparation {
             made: true,
@@ -288,12 +309,19 @@ impl MergeRequestWorktree {
         Ok(args(&[path, branch]))
     }
 
+    /// Mark the worktree just made as the app's; one left without the mark is never removed.
+    fn mark_made(&self) {
+        if let Some(mark) = mark_of(&self.path) {
+            let _ = fs::write(mark, self.iid.to_string());
+        }
+    }
+
     /// Unregister the worktree whose folder is gone: git doesn't add another there else. Refused
     /// when that would lose commits: a detached HEAD goes with it.
     fn forget_gone(&self) -> Result<(), String> {
         // Listed again: `self.listed` is from before the fetch.
         let listed = list_worktrees(&self.top).map_err(|err| err.to_string())?;
-        let registered = |listed: &&ListedWorktree| same_folder(&listed.path, &self.path);
+        let registered = |listed: &&ListedWorktree| same_place(&listed.path, &self.path);
         let Some(gone) = listed.iter().find(registered) else {
             return Ok(());
         };
@@ -419,6 +447,11 @@ pub fn worktrees_folder(main: &Path) -> Option<PathBuf> {
     Some(native(&main.with_file_name(name)))
 }
 
+/// Where the worktree of merge request !`iid` goes beside main working tree `main`.
+fn merge_request_folder(main: &Path, iid: u64) -> Option<PathBuf> {
+    Some(worktrees_folder(main)?.join(format!("mr-{iid}")))
+}
+
 /// The main working tree of the repository whose working tree is at `top` (`top` itself unless it
 /// is a linked worktree). Runs `git`: call it off the UI thread.
 pub fn main_working_tree(top: &Path) -> PathBuf {
@@ -457,6 +490,7 @@ fn parse_worktrees(output: &str) -> Vec<ListedWorktree> {
                 path: path.into(),
                 head: String::new(),
                 branch: None,
+                locked: false,
             });
             continue;
         }
@@ -467,9 +501,16 @@ fn parse_worktrees(output: &str) -> Vec<ListedWorktree> {
             last.head = head.to_string();
         } else if let Some(branch) = line.strip_prefix("branch ") {
             last.branch = Some(branch.to_string());
+        } else if line == "locked" || line.starts_with("locked ") {
+            last.locked = true;
         }
     }
     listed
+}
+
+/// Where the worktree at `path` has its [`MARK`], made or not.
+fn mark_of(path: &Path) -> Option<PathBuf> {
+    Some(locate(path)?.git_dir.join(MARK))
 }
 
 /// The git folder all of a repository's working trees share, for the one at `top`.
@@ -506,6 +547,15 @@ fn holds(top: &Path, reference: &str) -> bool {
 /// resolved (a link, another case, a short name).
 fn same_folder(a: &Path, b: &Path) -> bool {
     a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// [`same_folder`], also when the folder itself is gone: the same name in the same folder.
+fn same_place(a: &Path, b: &Path) -> bool {
+    if same_folder(a, b) {
+        return true;
+    }
+    let parents = a.parent().zip(b.parent());
+    a.file_name() == b.file_name() && parents.is_some_and(|(a, b)| same_place(a, b))
 }
 
 /// `path` with the platform's separators only.

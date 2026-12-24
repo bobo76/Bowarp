@@ -5,18 +5,18 @@ use crate::git::checkout::tests::{advance_origin_feature, commit, head_of, origi
 use crate::git::read_branches;
 use crate::git::tests::{TempDir, git};
 
-const IID: u64 = 112;
+pub(in crate::git::worktree) const IID: u64 = 112;
 
 /// A bare "origin" with `main`, `feature` and merge request !112's head (at `feature`), and its
 /// clone at `folder/app`, on `main`.
-struct Project {
+pub(in crate::git::worktree) struct Project {
     origin: TempDir,
-    folder: TempDir,
+    pub(in crate::git::worktree) folder: TempDir,
 }
 
 impl Project {
     /// `None` without git.
-    fn new() -> Option<Self> {
+    pub(in crate::git::worktree) fn new() -> Option<Self> {
         let (origin, _) = origin_and_clone()?;
         let folder = TempDir::new();
         let args = ["clone", "-q", "-b", "main", origin.0.to_str()?, "app"];
@@ -30,11 +30,11 @@ impl Project {
         Some(project)
     }
 
-    fn app(&self) -> PathBuf {
+    pub(in crate::git::worktree) fn app(&self) -> PathBuf {
         self.folder.0.join("app")
     }
 
-    fn worktree_path(&self) -> PathBuf {
+    pub(in crate::git::worktree) fn worktree_path(&self) -> PathBuf {
         self.folder.0.join("app-worktrees").join("mr-112")
     }
 
@@ -52,7 +52,7 @@ impl Project {
     }
 
     /// The author rebased: the head and `feature` are now a commit that doesn't hold the old one.
-    fn rebase(&self) {
+    pub(in crate::git::worktree) fn rebase(&self) {
         let other = TempDir::new();
         let origin = self.origin.0.to_str().unwrap();
         assert!(git(
@@ -77,24 +77,24 @@ impl Project {
         self.move_head("feature");
     }
 
-    fn head(&self) -> MergeRequestWorktree {
+    pub(in crate::git::worktree) fn head(&self) -> MergeRequestWorktree {
         MergeRequestWorktree::locate(&self.app(), IID, WorktreeSource::Head).unwrap()
     }
 
-    fn feature(&self) -> MergeRequestWorktree {
+    pub(in crate::git::worktree) fn feature(&self) -> MergeRequestWorktree {
         let source = WorktreeSource::Branch("feature".to_string());
         MergeRequestWorktree::locate(&self.app(), IID, source).unwrap()
     }
 
     /// The worktree with the merge request's head, made.
-    fn with_head_worktree() -> Option<Self> {
+    pub(in crate::git::worktree) fn with_head_worktree() -> Option<Self> {
         let project = Self::new()?;
         assert_eq!(project.head().prepare(), made(&project.worktree_path()));
         Some(project)
     }
 }
 
-fn made(folder: &Path) -> Preparation {
+pub(in crate::git::worktree) fn made(folder: &Path) -> Preparation {
     Preparation {
         made: true,
         ended: Ok(Readiness::Open(folder.to_path_buf())),
@@ -360,6 +360,8 @@ fn a_worktree_git_made_before_a_hook_failed_counts_as_made() {
     assert!(preparation.ended.is_err(), "the hook's failure is told");
     assert!(project.worktree_path().join("b.txt").is_file());
     assert!(preparation.made, "so it is recorded");
+    let (main, path) = (project.app(), project.worktree_path());
+    assert_eq!(remove_worktree(&main, &path, IID), Ok(Removed::Whole));
 }
 
 /// The user's file `name` in `project`'s worktree, where every such name is ignored.
@@ -563,6 +565,7 @@ fn listed_working_trees_give_their_branch_and_the_worktrees_go_beside_the_main_o
     let output = "worktree C:/dev/app\nHEAD 1f\nbranch refs/heads/main\n\n\
                   worktree C:/dev/app 2\nHEAD 2f\ndetached\nlocked branch x\n\n";
     let entry = |path: &str, head: &str, branch: Option<&str>| ListedWorktree {
+        locked: branch.is_none(),
         path: path.into(),
         head: head.to_string(),
         branch: branch.map(str::to_string),

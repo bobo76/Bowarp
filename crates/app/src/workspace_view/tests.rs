@@ -314,6 +314,9 @@ impl PanesHarness {
         });
         let folder = std::env::temp_dir().join(format!("agentws-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
+        // As git prints it: the system's may be a short name (`RUNNER~1`) or go through a link.
+        let real = std::fs::canonicalize(&folder).unwrap();
+        let folder = workspace_model::file_tree::without_verbatim_prefix(&real, cfg!(windows));
         let file = folder.join("note.txt");
         std::fs::write(&file, "hello").unwrap();
         #[cfg(windows)]

@@ -6,6 +6,7 @@
 //! separate worktree", the tab opens in the merge request's own worktree instead (`worktree_run`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
@@ -35,8 +36,9 @@ pub(super) enum Branch {
     CheckOutFirst,
     /// It gets a worktree of its own before the tab opens in it.
     WorktreeFirst,
-    /// It is ready in this folder, where the tab opens, placed as one in the project's folder.
-    ReadyIn(PathBuf),
+    /// It is ready in this folder, where the tab opens, placed as one in the project's folder; the
+    /// claim keeps the worktree from being removed until then.
+    ReadyIn { folder: PathBuf, _claim: Arc<()> },
 }
 
 impl Branch {
@@ -177,7 +179,7 @@ impl WorkspaceView {
             (FoundFolder::InRepo { top, tabs }, _) => self.place_in_repo(&top, &tabs),
         };
         let folder = match branch {
-            Branch::ReadyIn(ready) => ready,
+            Branch::ReadyIn { folder, .. } => folder,
             _ => folder,
         };
         let spec = match self.local_agent_spec_in(run.agent, Some(folder), cx) {

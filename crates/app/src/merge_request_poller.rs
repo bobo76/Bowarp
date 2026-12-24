@@ -24,7 +24,8 @@
 //! The comments of "Ignore comments from" are left out of what was read before anything uses it
 //! (`workspace_model::gitlab::ignored_users`); a change of it reads every merge request again.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
-//! a 429 waits for its `Retry-After`.
+//! a 429 waits for its `Retry-After`. Last, a good poll finds which worktrees the app made for
+//! merge requests now merged or closed ([`closed_worktrees`]), for the workspace to remove them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -35,6 +36,7 @@ use gpui_kit::{App, AppContext, AsyncApp, Global, SharedString, Subscription, Ta
 use jiff::tz::TimeZone;
 use workspace_model::gitlab::TokenState;
 use workspace_model::gitlab::approvals::{self, Approvals};
+use workspace_model::gitlab::closed_worktrees as ended;
 use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::ignored_users::IgnoredUsers;
 use workspace_model::gitlab::merge_requests::{
@@ -57,8 +59,14 @@ use crate::gitlab_token::{self, GitLabTokens};
 use crate::settings_file::{self, AppSettings};
 use crate::window_bounds::config_file;
 
+mod worktrees;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub use self::worktrees::inject_closed_worktrees;
+pub use self::worktrees::{ClosedWorktrees, closed_worktrees};
 
 /// The local time of a good poll, as the header shows it.
 const UPDATED_FORMAT: &str = "%H:%M";
@@ -127,6 +135,12 @@ pub struct MergeRequestPoller {
     /// Where the reminders of the listed merge requests reminded for their state stand, by
     /// [`Self::seen_state`]; none while off.
     reminder_holds: Arc<BTreeMap<Key, ReminderHold>>,
+    /// The worktrees to remove by the last poll that found any, and how many polls did.
+    closed_worktrees: Arc<ClosedWorktrees>,
+    closed_polls: u64,
+    /// When merge requests with a worktree that left the lists were last asked for, those not known
+    /// to be merged or closed.
+    ended_asked: BTreeMap<Key, Instant>,
 }
 
 impl Global for MergeRequestPoller {}
@@ -321,7 +335,8 @@ fn change_subscription(url: &str, id: u64, cx: &mut App, change: impl FnOnce(&mu
     if changed {
         change_seen_on(url.into(), cx, move |seen, url| {
             seen.forget_projects(url, &[id])
-        });
+        })
+        .detach();
     }
 }
 
@@ -335,7 +350,20 @@ fn now() -> i64 {
 pub fn record_worktree(url: &str, record: WorktreeRecord, cx: &mut App) {
     change_seen_on(url.into(), cx, move |seen, url| {
         seen.record_worktree(url, record)
-    });
+    })
+    .detach();
+}
+
+/// The worktree in `record`, of the GitLab at `url`, is gone: once the task ended, so is its
+/// record.
+pub fn forget_worktree(url: Arc<str>, record: WorktreeRecord, cx: &mut App) -> Task<bool> {
+    change_seen_on(url, cx, move |seen, url| seen.forget_worktree(url, &record))
+}
+
+/// Record that the user is told why the worktree in `record`, of the GitLab at `url`, is kept;
+/// false when they were already, or when it can't be recorded (it would be said at every check).
+pub fn tell_kept(url: Arc<str>, record: WorktreeRecord, cx: &mut App) -> Task<bool> {
+    change_seen_on(url, cx, move |seen, url| seen.tell_kept(url, &record))
 }
 
 /// Change `merge_requests.json` off the UI thread for this instance's URL; the state it
@@ -350,31 +378,31 @@ fn change_seen(
     else {
         return;
     };
-    change_seen_on(url, cx, change);
+    change_seen_on(url, cx, change).detach();
 }
 
-/// [`change_seen`] for `url`.
+/// [`change_seen`] for `url`; the task ends with whether the change was made and written.
 fn change_seen_on(
     url: Arc<str>,
     cx: &mut App,
     change: impl FnOnce(&SeenFile, &str) -> Changed<bool> + Send + 'static,
-) {
+) -> Task<bool> {
     let Some(seen) = cx
         .try_global::<MergeRequestPoller>()
         .and_then(|poller| poller.seen.clone())
     else {
-        return;
+        return Task::ready(false);
     };
     cx.spawn(async move |cx| {
         let changed = cx
             .background_spawn(async move { change(&seen, &url) })
             .await;
-        if let Err(error) = changed.written {
+        if let Err(error) = &changed.written {
             log::warn!("failed to update merge_requests.json: {error}");
         }
         cx.update(|cx| take_marked(changed.snapshot, cx));
+        changed.result && changed.written.is_ok()
     })
-    .detach();
 }
 
 /// The state a change left: kept when newer than the state kept, even when the count stays, so
@@ -677,6 +705,7 @@ impl MergeRequestPoller {
         self.board = Board::default();
         self.sections = Arc::default();
         self.updated = None;
+        self.ended_asked.clear();
     }
 }
 
@@ -765,6 +794,7 @@ fn finish_poll(
     }
     let poller = poller_mut(cx);
     poller.record_alerts(seen.alerts);
+    poller.record_closed_worktrees(poller.board_url.clone(), seen.closed_worktrees);
     if poller.board.apply(outcome) {
         poller.updated = Some(time);
         poller.time_zone = Some(zone);
@@ -781,6 +811,8 @@ fn finish_poll(
 struct SeenCheck {
     alerts: Vec<Alert>,
     snapshot: Option<Snapshot>,
+    /// The worktrees whose merge request is merged or closed ([`worktrees::find_closed`]).
+    closed_worktrees: Vec<WorktreeRecord>,
 }
 
 /// One poll: the token read again, the user, then each project's list, then its alerts; with
@@ -792,7 +824,10 @@ async fn poll(
     cx: &AsyncApp,
 ) -> (PollOutcome, SeenCheck, (SharedString, TimeZone)) {
     let outcome = poll_lists(target, fetch, cx).await;
-    let (outcome, seen) = check_alerts(target, outcome, cx).await;
+    let (outcome, mut seen) = check_alerts(target, outcome, cx).await;
+    if let Ok(polled) = &outcome {
+        seen.closed_worktrees = worktrees::find_closed(target, polled, &seen, fetch, cx).await;
+    }
     let (time, zone) = cx
         .background_spawn(async {
             let now = jiff::Zoned::now();
@@ -869,6 +904,7 @@ fn check_seen(seen: &SeenFile, url: &str, polled: &Polled, reminding: &Reminding
     SeenCheck {
         alerts: changed.result,
         snapshot: changed.snapshot,
+        ..SeenCheck::default()
     }
 }
 
@@ -993,7 +1029,7 @@ struct ProjectRequest {
 }
 
 /// Reads one merge request, off the UI thread: its discussions then diff versions, page by page,
-/// then its approvals ([`Self::read`]), or its merge checks.
+/// then its approvals ([`Self::read`]), or its merge checks, or whether it ended.
 struct ReviewRequest {
     url: Arc<str>,
     key: Key,
@@ -1030,6 +1066,13 @@ impl ReviewRequest {
         let path = pipelines::checks_path(self.key);
         let outcome = (self.fetch)(&self.url, &path, &self.token);
         pipelines::checks_answer(outcome, &self.url)
+    }
+
+    /// Whether it is merged or closed.
+    fn read_ended(&self) -> Result<bool, Failure> {
+        let path = pipelines::checks_path(self.key);
+        let outcome = (self.fetch)(&self.url, &path, &self.token);
+        ended::closed_answer(outcome, self.key, &self.url)
     }
 
     fn read_pages<T>(
