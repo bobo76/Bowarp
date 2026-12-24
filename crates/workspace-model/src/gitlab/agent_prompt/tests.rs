@@ -212,9 +212,11 @@ fn an_offer_names_the_filled_prompt_and_what_stops_it() {
         branch: "fix-login".to_owned(),
         from_fork: false,
     };
+    assert!(!ready.agent_missing());
     assert_eq!(ready.run, Ok(run));
     let missing = offer("/review !{iid}", &request(), COPILOT, None, false);
     assert_eq!(missing.label, "Run /review !112 (Copilot CLI not found)");
+    assert!(missing.agent_missing());
     assert_eq!(missing.run, Err(RunProblem::NotFound(COPILOT)));
     assert!(
         RunProblem::NotFound(COPILOT)
@@ -223,6 +225,7 @@ fn an_offer_names_the_filled_prompt_and_what_stops_it() {
     );
     let refused = offer("-x {iid}", &request(), CLAUDE, Some("/bin/claude"), false);
     assert_eq!(refused.label, "Run -x {iid}");
+    assert!(!refused.agent_missing(), "it says why when run");
     assert_eq!(refused.run, Err(RunProblem::Refused(Refusal::Option)));
     let cmd = offer("a & b", &request(), COPILOT, Some(r"C:\copilot.cmd"), true);
     assert!(matches!(

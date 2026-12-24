@@ -814,32 +814,31 @@ spinner while a refresh runs (half a second at least), and another click or R th
 project that fails alone (deleted, no access) is named there while the others list. A rejected
 token stops checking until the URL or token changes or you refresh.
 
-**Run <prompt>** (or A) starts an agent on the merge request with the prompt set for its state in
-Settings → Merge Requests → Agent prompts, e.g. `/gitlab-mr-review !112` on one waiting for your
-review: a new agent tab opens below the selected tab, in its folder (on its host when remote),
-and is selected, with the keyboard on its terminal; with a folder set for the merge request's
-project (Settings → Merge Requests, Subscribed projects) it opens in that folder on this machine:
-below the selected tab when that tab is in the same git repository (same top folder: a linked
-worktree is another one), else after the tabs of that repository in the group of its first tab in
-the sidebar (a collapsed group expands), else below the selected tab. A folder that no longer
+**Run <prompt>** (or A, or **Run** on its toast) starts an agent on the merge request with the
+prompt set for its state in Settings → Merge Requests → Agent prompts, e.g. `/gitlab-mr-review !112`
+on one waiting for your review: a new agent tab opens below the selected tab, in its folder (on its
+host when remote), and is selected, with the keyboard on its terminal; with a folder set for the
+merge request's project (Settings → Merge Requests, Subscribed projects) it opens in that folder on
+this machine: below the selected tab when that tab is in the same git repository (same top folder: a
+linked worktree is another one), else after the tabs of that repository in the group of its first
+tab in the sidebar (a collapsed group expands), else below the selected tab. A folder that no longer
 exists opens nothing and an error toast names it; the page stays behind its sidebar row. With
-**Check out the merge request's branch first** on (Settings → Merge Requests → Agent prompts), a
-run in a project's folder first fetches the merge request's branch from `origin` (never asking
-for a password or passphrase; given up after a minute) and switches to it there as the Git page's
-branch picker does: a new local branch tracking it, else the existing one, fast-forwarded. A
-static "Checking out <branch>…" toast shows meanwhile and the tab opens only once the branch is
-checked out. Busy tabs or unsaved files in that working tree are asked about first, as for a
-switch; uncommitted changes (never stashed or discarded), a failed fetch, a local branch of that
-name tracking something else or that diverged from `origin` (nothing is switched), a merge
-request from a fork or a folder outside any git repository open no tab and show an error toast
-with the reason (A again retries). The prompt is the agent's
-launch argument (Claude Code's prompt, Copilot CLI's `-i`), submitted once the agent is ready
-(after a folder-trust question, if any); it is used once, never saved in `tabs.json` nor reused
-by Restart or Duplicate. A merge request's values holding a control
-character, or a prompt starting with `-`, aren't run (an error toast); on Windows an agent
-started through a `.cmd`/`.bat` script refuses a prompt holding `" % & < > ^ |`. With the agent
-not installed the menu item is disabled and A shows a warning. The app knows no skill: the
-prompt is yours.
+**Check out the merge request's branch first** on (Settings → Merge Requests → Agent prompts), a run
+in a project's folder first fetches the merge request's branch from `origin` (never asking for a
+password or passphrase; given up after a minute) and switches to it there as the Git page's branch
+picker does: a new local branch tracking it, else the existing one, fast-forwarded. A static
+"Checking out <branch>…" toast shows meanwhile and the tab opens only once the branch is checked
+out. Busy tabs or unsaved files in that working tree are asked about first, as for a switch;
+uncommitted changes (never stashed or discarded), a failed fetch, a local branch of that name
+tracking something else or that diverged from `origin` (nothing is switched), a merge request from a
+fork or a folder outside any git repository open no tab and show an error toast with the reason (A
+again retries). The prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's
+`-i`), submitted once the agent is ready (after a folder-trust question, if any); it is used once,
+never saved in `tabs.json` nor reused by Restart or Duplicate. A merge request's values holding a
+control character, or a prompt starting with `-`, aren't run (an error toast); on Windows an agent
+started through a `.cmd`/`.bat` script refuses a prompt holding `" % & < > ^ |`. With the agent not
+installed the menu item is disabled, toasts have no Run and A shows a warning. The app knows no
+skill: the prompt is yours.
 
 Several prompts can apply to one of your own merge requests, e.g. with threads to address and a
 failed pipeline, even while its row only says "Conflicts". The menu then has one Run per prompt set,
@@ -876,14 +875,17 @@ alert replaces it), saying all that happened since the last check ("Approved by 
 threads", "Name commented · Pipeline failed", "Approved by Name · Ready to merge"; a comment's
 leaves out "No open threads"); more than three in one check make one "N merge requests have news"
 toast. Clicking a toast shows the page with that merge request selected (the page alone once it left
-the list); it doesn't count as opening it. No toast appears while the page shows in the active
-window (those alerts are not shown later) or with In-app notifications off, and none asks the system
-for attention. A toast that comes while the window is inactive stays until 10 seconds after you are
-back in it, counted again if you leave before. With **Merge request notifications** on (Settings →
-Notifications, off by default), alerts and reminders that come while the window is inactive also go
-to the system's notifications, with the same words and click (which brings the window forward),
-silent on Windows; they never flash the taskbar and are withdrawn with their toast. What was alerted
-and read, who approved, the last failed pipeline and whether yours were ready to merge are kept in
+the list); it doesn't count as opening it. When A would run an agent prompt on that merge request
+and the agent is installed, its toast has a **Run** button (the tooltip names the prompt) that does
+what A does without showing the page or marking it read; if A would by then run something else, it
+shows the page instead. No toast appears while the page shows in the active window (those alerts are
+not shown later) or with In-app notifications off, and none asks the system for attention. A toast
+that comes while the window is inactive stays until 10 seconds after you are back in it, counted
+again if you leave before. With **Merge request notifications** on (Settings → Notifications, off by
+default), alerts and reminders that come while the window is inactive also go to the system's
+notifications, with the same words and click (which brings the window forward), silent on Windows;
+they never flash the taskbar and are withdrawn with their toast. What was alerted and read, who
+approved, the last failed pipeline and whether yours were ready to merge are kept in
 `merge_requests.json` in the config folder, re-read before each check, so another instance mostly
 doesn't repeat an alert; a project seen for the first time (first start, newly subscribed, another
 GitLab URL) is recorded without alerts, and what changed while the app was closed or offline alerts

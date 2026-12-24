@@ -411,6 +411,7 @@ mod alert_notifications;
 mod background_toasts;
 mod checkout;
 mod folder_run;
+mod toast_run;
 use self::background_toasts::BackgroundToasts;
 use self::folder_run::{Branch, project_folder};
 #[cfg(test)]

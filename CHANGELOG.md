@@ -93,6 +93,9 @@ omitted unless they affect how the app is used.
   isn't active, so you see them from another app (Settings → Notifications → Merge request
   notifications, off by default).
 
+- Merge Requests: an alert's or reminder's toast has a "Run" button when an agent prompt is set for
+  that merge request: it starts the agent as A does on the row, without opening the page.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

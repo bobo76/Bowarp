@@ -1,7 +1,8 @@
 //! Starting an agent on a merge request (docs/ux-decisions.md "Merge Requests page", the Agent
 //! prompts entries): the prompts set in Settings → Merge Requests for where it stands, filled in
 //! (`workspace_model::gitlab::agent_prompt`), each offered as "Run <prompt>" in the row's menu, the
-//! first run on the selected row by A. The page asks the workspace to open the agent's tab
+//! first run on the selected row by A and offered by "Run" on an alert's toast (the workspace's
+//! `toast_run`). The page asks the workspace to open the agent's tab
 //! ([`MergeRequestsPageEvent::RunAgent`]); a prompt refused or an agent not found toasts.
 
 use gpui_kit::component::WindowExt;
@@ -38,6 +39,30 @@ pub(super) fn offers(key: Key, cx: &App) -> Vec<Offer> {
         .collect()
 }
 
+/// What A runs on merge request `key`: the first of its [`offers`].
+pub(crate) fn first_offer(key: Key, cx: &App) -> Option<Offer> {
+    offers(key, cx).into_iter().next()
+}
+
+/// The run to start; none when it can't, a toast saying why: a warning for an agent not found, an
+/// error for a refused prompt.
+pub(crate) fn run_or_say_why(
+    run: Result<AgentRun, RunProblem>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AgentRun> {
+    let problem = match run {
+        Ok(run) => return Some(run),
+        Err(problem) => problem,
+    };
+    let toast = match &problem {
+        RunProblem::NotFound(_) => Notification::warning(problem.text()),
+        RunProblem::Refused(_) => Notification::error(problem.text()),
+    };
+    window.push_notification(toast, cx);
+    None
+}
+
 /// Where `agent` was found on this machine at start; none when it wasn't (or in tests
 /// without [`Launchers`]).
 fn installed_program(agent: AgentId, cx: &App) -> Option<String> {
@@ -51,7 +76,7 @@ fn installed_program(agent: AgentId, cx: &App) -> Option<String> {
 
 /// The row menu's "Run <prompt>", disabled while the agent isn't found.
 pub(super) fn run_item(offer: Offer, page: WeakEntity<MergeRequestsPage>) -> PopupMenuItem {
-    let not_found = matches!(offer.run, Err(RunProblem::NotFound(_)));
+    let not_found = offer.agent_missing();
     let run = offer.run;
     PopupMenuItem::new(offer.label)
         .disabled(not_found)
@@ -67,28 +92,21 @@ impl MergeRequestsPage {
         let Some(key) = self.selected else {
             return;
         };
-        let Some(offer) = offers(key, cx).into_iter().next() else {
+        let Some(offer) = first_offer(key, cx) else {
             return;
         };
         self.start_run(offer.run, window, cx);
     }
 
-    /// Ask the workspace to open the agent's tab, or say why it can't: a warning for an agent
-    /// not found, an error for a refused prompt.
+    /// Ask the workspace to open the agent's tab, or say why it can't.
     fn start_run(
         &mut self,
         run: Result<AgentRun, RunProblem>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let problem = match run {
-            Ok(run) => return cx.emit(MergeRequestsPageEvent::RunAgent(run)),
-            Err(problem) => problem,
-        };
-        let toast = match &problem {
-            RunProblem::NotFound(_) => Notification::warning(problem.text()),
-            RunProblem::Refused(_) => Notification::error(problem.text()),
-        };
-        window.push_notification(toast, cx);
+        if let Some(run) = run_or_say_why(run, window, cx) {
+            cx.emit(MergeRequestsPageEvent::RunAgent(run));
+        }
     }
 }

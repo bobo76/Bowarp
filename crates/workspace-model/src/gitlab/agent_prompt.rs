@@ -286,7 +286,8 @@ impl AgentRun {
 /// Why a run can't start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunProblem {
-    /// The agent isn't installed: the menu item is disabled, A warns.
+    /// The agent isn't installed: the menu item is disabled, an alert's toast has no "Run", A
+    /// warns.
     NotFound(AgentId),
     /// The prompt was refused: an error toast.
     Refused(Refusal),
@@ -310,6 +311,14 @@ impl RunProblem {
 pub struct Offer {
     pub label: String,
     pub run: Result<AgentRun, RunProblem>,
+}
+
+impl Offer {
+    /// Whether nothing but a missing agent stops it: the menu item is disabled, the alert's toast
+    /// has no "Run".
+    pub fn agent_missing(&self) -> bool {
+        matches!(self.run, Err(RunProblem::NotFound(_)))
+    }
 }
 
 /// The run of `template` on `request` with `agent`, found at `program` (none: not
