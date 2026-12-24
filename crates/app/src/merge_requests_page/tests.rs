@@ -23,7 +23,7 @@ use crate::gitlab_connection::{Fetch, GitLabFetch};
 use crate::gitlab_token::CredentialStore;
 use crate::gitlab_token::tests::MemoryStore;
 use crate::sidebar;
-use workspace_model::gitlab::agent_prompt::AgentRun;
+use workspace_model::gitlab::agent_prompt::{AgentRun, PromptSlot};
 
 const URL: &str = "https://gitlab.example.com";
 const TOKEN: &str = "glpat-secret";
@@ -1287,13 +1287,13 @@ fn claude_installed(h: &mut Harness) {
 }
 
 fn set_prompt(h: &mut Harness, prompt: &str) {
-    use workspace_model::gitlab::agent_prompt::PromptSlot;
+    set_slot_prompt(h, PromptSlot::ReviewWaiting, prompt);
+}
 
+fn set_slot_prompt(h: &mut Harness, slot: PromptSlot, prompt: &str) {
     let prompt = prompt.to_owned();
     h.cx.update(|_, cx| {
-        settings_file::update(cx, |settings| {
-            settings.set_agent_prompt(PromptSlot::ReviewWaiting, prompt)
-        })
+        settings_file::update(cx, |settings| settings.set_agent_prompt(slot, prompt))
     });
 }
 
@@ -1375,27 +1375,76 @@ fn the_row_menu_runs_the_prompt_after_copy_link_only_when_set(cx: &mut TestAppCo
     claude_installed(&mut h);
     let runs = runs(&mut h);
     set_prompt(&mut h, "/gitlab-mr-review !{iid}");
-    let right_click = |h: &mut Harness| {
-        h.cx.update(|window, cx| window.draw(cx).clear(cx));
-        let row = h.cx.debug_bounds("merge-request-0").unwrap().center();
-        h.cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, Modifiers::none());
-        h.cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, Modifiers::none());
-        h.cx.run_until_parked();
-    };
-    right_click(&mut h);
+    right_click_first_row(&mut h);
     // Open in browser, Copy link, Run.
     h.cx.simulate_keystrokes("down down down enter");
     h.cx.run_until_parked();
     assert_eq!(*runs.borrow(), [review("/gitlab-mr-review !1")]);
     assert_eq!(new_count(&mut h), 1, "not marked read");
     set_prompt(&mut h, "");
-    right_click(&mut h);
+    right_click_first_row(&mut h);
     // Open in browser, Copy link, Mark as read.
     h.cx.simulate_keystrokes("down down down enter");
     h.cx.run_until_parked();
     assert_eq!(runs.borrow().len(), 1);
     assert_eq!(new_count(&mut h), 0);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn right_click_first_row(h: &mut Harness) {
+    let row = h.bounds("merge-request-0").center();
+    h.cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+}
+
+/// The user's own merge request 1, in conflict and with a failed pipeline, prompts set for both.
+fn open_with_two_prompts(cx: &mut TestAppContext) -> Harness {
+    use workspace_model::gitlab::pipelines::checks_path;
+
+    let server = Server::default();
+    let pipeline = r#"{"id":7,"status":"failed"}"#;
+    let body = format!(r#"{{"detailed_merge_status":"conflict","head_pipeline":{pipeline}}}"#);
+    server.reply(&checks_path((3, 1)), ok(body));
+    lists(&server, &[merge_request(1, 1)]);
+    let mut h = open(cx, server);
+    claude_installed(&mut h);
+    set_slot_prompt(&mut h, PromptSlot::MineConflicts, "rebase !{iid}");
+    set_slot_prompt(&mut h, PromptSlot::MinePipeline, "fix !{iid}");
+    h
+}
+
+#[gpui::test]
+fn a_runs_the_first_prompt_set_of_those_that_apply(cx: &mut TestAppContext) {
+    let mut h = open_with_two_prompts(cx);
+    let runs = runs(&mut h);
+    h.press("down a");
+    assert_eq!(*runs.borrow(), [review("rebase !1")]);
+    set_slot_prompt(&mut h, PromptSlot::MineConflicts, "");
+    h.press("a");
+    assert_eq!(
+        runs.borrow().last(),
+        Some(&review("fix !1")),
+        "the next set"
+    );
+    set_slot_prompt(&mut h, PromptSlot::MinePipeline, "");
+    set_slot_prompt(&mut h, PromptSlot::MineReady, "merge !{iid}");
+    h.press("a");
+    assert_eq!(runs.borrow().len(), 2, "not ready to merge");
+}
+
+#[gpui::test]
+#[cfg_attr(not(debug_assertions), ignore = "debug_bounds needs debug_assertions")]
+fn the_row_menu_offers_each_prompt_that_applies_in_order(cx: &mut TestAppContext) {
+    let mut h = open_with_two_prompts(cx);
+    let runs = runs(&mut h);
+    // Open in browser, Copy link, then one Run per prompt.
+    for keys in ["down down down enter", "down down down down enter"] {
+        right_click_first_row(&mut h);
+        h.cx.simulate_keystrokes(keys);
+        h.cx.run_until_parked();
+    }
+    assert_eq!(*runs.borrow(), [review("rebase !1"), review("fix !1")]);
 }
 
 /// The ages and the snoozes' words follow the clock, which notifies nobody.

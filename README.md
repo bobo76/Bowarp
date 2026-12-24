@@ -800,8 +800,8 @@ ready to merge), then the longest waiting (least recently updated). With **List 
 review first** on, To review puts the projects with a merge request you are a reviewer of before the
 others, and those merge requests first in their project. A click on the row or on the **Open in
 browser** button before its title, or Enter, opens it in the browser and marks it read for the
-alerts; right-click offers Open in browser (the same), Copy link, **Run <prompt>** when an agent
-prompt is set for its state (see below), and on a merge request already reminded of (see the
+alerts; right-click offers Open in browser (the same), Copy link, a **Run <prompt>** for each
+agent prompt set for its state (see below), and on a merge request already reminded of (see the
 reminders below) **Snooze** and **Stop reminding**.
 A merge request with something new (see the count below) has a green dot at the left of its button,
 like a tab Ready for review, and its project header one after its count; opening it or **Mark as
@@ -840,6 +840,11 @@ character, or a prompt starting with `-`, aren't run (an error toast); on Window
 started through a `.cmd`/`.bat` script refuses a prompt holding `" % & < > ^ |`. With the agent
 not installed the menu item is disabled and A shows a warning. The app knows no skill: the
 prompt is yours.
+
+Several prompts can apply to one of your own merge requests, e.g. with threads to address and a
+failed pipeline, even while its row only says "Conflicts". The menu then has one Run per prompt set,
+in the order of the settings (threads, conflicts or rebase, failed pipeline, ready to merge), and A
+runs the first one. The same prompt set for several that apply is offered once, at its first place.
 
 The lists are checked every few minutes (**Check every**, Settings → Merge Requests), off the UI
 thread, from the app's start, whether the page shows or not; never while the switch is off, no URL
@@ -1200,17 +1205,18 @@ after, then again every Remind again every while it holds (see
 the Merge Requests page switch off the Reminders switch is disabled (and reminders are off), and
 the two sliders are disabled while either switch is off.
 
-**Agent prompts**: **Run with** (`gitlab_prompt_agent`: Claude Code by default, or Copilot CLI,
-with its launch arguments from the Terminal page) and one single-line prompt per state where
-the next move is yours: Mine's **Threads to address** (`gitlab_prompt_mine_threads`), To review's
-**Waiting for review**, **To re-check** and **Reviewed by others**
-(`gitlab_prompt_review_waiting`, `gitlab_prompt_review_recheck`, `gitlab_prompt_review_others`).
-`{iid}`, `{url}`, `{project}` and `{branch}` are filled in with the merge request's number,
-link, project path and source branch; other braces stay as written. Empty (the default): no
-Run for that state. **Check out the merge request's branch first** (`gitlab_checkout_branch`,
-off by default): a run in a project's folder checks the merge request's branch out there before
-its tab opens (see [Merge Requests page](#merge-requests-page)). Disabled with the Merge Requests
-page switch off, values kept.
+**Agent prompts**: **Run with** (`gitlab_prompt_agent`: Claude Code by default, or Copilot CLI, with
+its launch arguments from the Terminal page) and one single-line prompt per state where the next
+move is yours: Mine's **Threads to address**, **Conflicts or rebase needed**, **Pipeline failed**
+and **Ready to merge** (`gitlab_prompt_mine_threads`, `gitlab_prompt_mine_conflicts`,
+`gitlab_prompt_mine_pipeline`, `gitlab_prompt_mine_ready`), To review's **Waiting for review**, **To
+re-check** and **Reviewed by others** (`gitlab_prompt_review_waiting`,
+`gitlab_prompt_review_recheck`, `gitlab_prompt_review_others`). `{iid}`, `{url}`, `{project}` and
+`{branch}` are filled in with the merge request's number, link, project path and source branch;
+other braces stay as written. Empty (the default): no Run for that state. **Check out the merge
+request's branch first** (`gitlab_checkout_branch`, off by default): a run in a project's folder
+checks the merge request's branch out there before its tab opens (see [Merge Requests
+page](#merge-requests-page)). Disabled with the Merge Requests page switch off, values kept.
 
 ### Remote hosts
 

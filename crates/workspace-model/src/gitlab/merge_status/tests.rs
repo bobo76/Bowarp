@@ -85,6 +85,32 @@ fn each_status_has_its_words_and_the_users_turn_is_accented() {
 }
 
 #[test]
+fn the_jobs_come_from_every_known_reason_not_only_the_one_shown() {
+    use MergeJob::{FixPipeline, Merge, SolveConflicts};
+    let failed = Some(PipelineStage::Failed);
+    let jobs = |name, conflicts, stage| {
+        let words = words(&MergeStatus::new(Some(name), conflicts, stage)).unwrap();
+        words.jobs.into_iter().collect::<Vec<MergeJob>>()
+    };
+    assert_eq!(jobs("need_rebase", true, None), [SolveConflicts], "one job");
+    assert_eq!(
+        jobs("conflict", false, failed),
+        [SolveConflicts, FixPipeline]
+    );
+    assert_eq!(jobs("unchecked", false, failed), [FixPipeline]);
+    assert_eq!(jobs("mergeable", false, failed), [FixPipeline], "not ready");
+    assert_eq!(jobs("mergeable", false, None), [Merge]);
+    for waiting in [
+        "ci_still_running",
+        "ci_must_pass",
+        "not_approved",
+        "a_later_one",
+    ] {
+        assert_eq!(jobs(waiting, false, None), [], "{waiting}");
+    }
+}
+
+#[test]
 fn the_first_thing_to_fix_shows_and_the_tooltip_says_all() {
     let failed = Some(PipelineStage::Failed);
     let running = Some(PipelineStage::Running);

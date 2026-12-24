@@ -714,25 +714,28 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   menu then add "Resume reminders" and X toggles a stop, which is the undo (no undo toast);
   resuming lets the usual timing decide at the next poll. Hidden while Reminders is off.
   [UX agent]
-- **Agent prompts are set for the four states where the next move is the user's**, not for all of
-  them: Mine "N threads to address", To review "Waiting for review", "To re-check" and "Reviewed by
-  others" (keyed by section and state, so Mine's own "Waiting for review" has none); the passive
-  states and "State unknown" never offer a run. An "Agent prompts" group after Reminders in Settings
-  → Merge Requests: one "Run with" dropdown for all prompts (Claude Code or Copilot CLI, Claude Code
-  by default; prompts are agent syntax, so one per prompt adds nothing), then one single-line text
-  row per state titled with its label text, its description naming the section, its placeholder an
-  example using the variables. The group description lists `{iid}`, `{url}`, `{project}`, `{branch}`
-  and says empty means no action. Single-line because a line break would submit early. Disabled with
-  the page switch off, values kept, like the subscriptions. [UX agent]
-- **Running it**: the row menu adds "Run <filled-in prompt>" after Copy link, only when that
-  state's prompt is set, cut with an ellipsis at the end when long (the start names the
-  command); A runs it on the selected row and does nothing when there is none, as M does
-  (rejected: a hint toast on a plain letter key; the menu shows when a run exists). The new
-  agent tab opens like a `+` menu tab (below the selected tab, in its group and folder, on its
-  host when remote; with no tab, the empty state's folder rule; a project folder changes
-  this, see below) and is selected, the page
-  hiding behind its sidebar row, keyboard on its terminal: a trust prompt or a failed start
-  must be seen. Each A is a new tab, no deduplication. [UX agent]
+- **Agent prompts are set where the next move is the user's**, not for every state: Mine "Threads to
+  address", "Conflicts or rebase needed" (one job for an agent), "Pipeline failed" and "Ready to
+  merge"; To review "Waiting for review", "To re-check" and "Reviewed by others" (keyed by section
+  and state, so Mine's own "Waiting for review" has none); the passive states and "State unknown"
+  add none. An "Agent prompts" group after Reminders in Settings → Merge Requests: one "Run
+  with" dropdown for all prompts (Claude Code or Copilot CLI, Claude Code by default; prompts are
+  agent syntax, so one per prompt adds nothing), then one single-line text row per state titled with
+  its label text, its description naming the section, its placeholder an example using the
+  variables. The group description lists `{iid}`, `{url}`, `{project}`, `{branch}` and says empty
+  means no action. Single-line because a line break would submit early. Disabled with the page
+  switch off, values kept, like the subscriptions. [UX agent]
+- **Running it**: the row menu adds "Run <filled-in prompt>" after Copy link, only when that state's
+  prompt is set, cut with an ellipsis at the end when long (the start names the command). When
+  several apply (threads and a failed pipeline), one Run item each, in the settings order, and A
+  runs the first one set; rejected: a menu on A, a step more for the common case. The same prompt
+  set for several that apply is offered once, at its first place. A does nothing
+  when there is none, as M does (rejected: a hint toast on a plain letter key; the menu shows when a
+  run exists). The new agent tab opens like a `+` menu tab (below the selected tab, in its group and
+  folder, on its host when remote; with no tab, the empty state's folder rule; a project folder
+  changes this, see below) and is selected, the page hiding behind its sidebar row, keyboard on its
+  terminal: a trust prompt or a failed start must be seen. Each A is a new tab, no deduplication.
+  [UX agent]
 - **The prompt is passed as the agent's launch argument, not typed**: Claude Code takes it as
   its prompt argument, Copilot CLI as `-i`; both submit it once the agent is ready, which
   the app can't tell for Copilot (no startup hook) and typed bytes could answer Claude's

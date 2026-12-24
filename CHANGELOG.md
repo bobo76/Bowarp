@@ -81,6 +81,10 @@ omitted unless they affect how the app is used.
   every known reason in the tooltip; the ones you can act on come right after those with threads to
   address. An alert says when one becomes ready (GitLab 15.6 or later).
 
+- Merge Requests: agent prompts for your own merge requests with conflicts or a rebase needed, with a
+  failed pipeline and ready to merge (Settings → Merge Requests → Agent prompts, empty by default).
+  When several apply, the row's menu offers each and A runs the first.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

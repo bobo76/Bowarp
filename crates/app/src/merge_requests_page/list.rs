@@ -335,9 +335,10 @@ impl MergeRequestsPage {
             .when(snooze_menu.is_some(), |row| row.relative())
             .children(snooze_menu)
             .context_menu(move |menu, window, cx| {
-                let run =
-                    agent_run::offer(key, cx).map(|offer| agent_run::run_item(offer, page.clone()));
-                let menu = request_menu(menu, &menu_url, key, updated, mark.is_some(), run);
+                let runs = agent_run::offers(key, cx)
+                    .into_iter()
+                    .map(|offer| agent_run::run_item(offer, page.clone()));
+                let menu = request_menu(menu, &menu_url, key, updated, mark.is_some(), runs);
                 match hold {
                     Some(hold) => reminder_menu::row_items(menu, key, hold, window, cx),
                     None => menu,
@@ -354,8 +355,8 @@ impl MergeRequestsPage {
     }
 }
 
-/// Right-click on a row: Open in browser (marking it read), Copy link, "Run <prompt>" when a
-/// prompt is set for its state (`run`), and Mark as read when it has something new or a
+/// Right-click on a row: Open in browser (marking it read), Copy link, a "Run <prompt>" for each
+/// prompt set for where it stands (`runs`), and Mark as read when it has something new or a
 /// reminder not seen (`marked`).
 fn request_menu(
     menu: PopupMenu,
@@ -363,20 +364,21 @@ fn request_menu(
     key: Key,
     updated: i64,
     marked: bool,
-    run: Option<PopupMenuItem>,
+    runs: impl Iterator<Item = PopupMenuItem>,
 ) -> PopupMenu {
     let (opened, copied) = (url.clone(), url.clone());
     let mark_read = PopupMenuItem::new("Mark as read")
         .on_click(move |_, _, cx| merge_request_poller::mark_read(key, updated, cx));
-    menu.item(
-        PopupMenuItem::new("Open in browser")
-            .on_click(move |_, _, cx| super::open_request(&opened, key, updated, cx)),
-    )
-    .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
-    }))
-    .when_some(run, |menu, run| menu.item(run))
-    .when(marked, |menu| menu.item(mark_read))
+    let menu = menu
+        .item(
+            PopupMenuItem::new("Open in browser")
+                .on_click(move |_, _, cx| super::open_request(&opened, key, updated, cx)),
+        )
+        .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
+        }));
+    runs.fold(menu, PopupMenu::item)
+        .when(marked, |menu| menu.item(mark_read))
 }
 
 /// A row's mark (`merge-request-new-<index>` or `merge-request-reminder-<index>`), in its left

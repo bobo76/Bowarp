@@ -23,7 +23,7 @@ use crate::file_view::without_bom;
 use crate::git::DiffHighlight;
 use crate::gitlab::agent_prompt::PromptSlot;
 use crate::gitlab::ignored_users::IgnoredUsers;
-use crate::gitlab::merge_requests::{CheckInterval, ReviewOrder};
+use crate::gitlab::merge_requests::{CheckInterval, MergeRequest, ReviewOrder};
 use crate::gitlab::projects::Subscriptions;
 use crate::gitlab::reminders::{ReminderDelays, ReminderHours};
 use crate::gitlab::reviewers::NotifyScope;
@@ -213,6 +213,15 @@ pub struct Settings {
     /// The prompt for Mine's "N threads to address" ([`PromptSlot`]); empty: no action.
     #[serde(deserialize_with = "lenient")]
     pub gitlab_prompt_mine_threads: String,
+    /// The prompt for Mine's "Conflicts" and "Rebase needed".
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_mine_conflicts: String,
+    /// The prompt for Mine's "Pipeline failed".
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_mine_pipeline: String,
+    /// The prompt for Mine's "Ready to merge".
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_prompt_mine_ready: String,
     /// The prompt for To review's "Waiting for review".
     #[serde(deserialize_with = "lenient")]
     pub gitlab_prompt_review_waiting: String,
@@ -454,6 +463,9 @@ impl Settings {
     pub fn agent_prompt(&self, slot: PromptSlot) -> Option<&str> {
         let prompt = match slot {
             PromptSlot::MineThreads => &self.gitlab_prompt_mine_threads,
+            PromptSlot::MineConflicts => &self.gitlab_prompt_mine_conflicts,
+            PromptSlot::MinePipeline => &self.gitlab_prompt_mine_pipeline,
+            PromptSlot::MineReady => &self.gitlab_prompt_mine_ready,
             PromptSlot::ReviewWaiting => &self.gitlab_prompt_review_waiting,
             PromptSlot::ReviewRecheck => &self.gitlab_prompt_review_recheck,
             PromptSlot::ReviewOthers => &self.gitlab_prompt_review_others,
@@ -461,9 +473,24 @@ impl Settings {
         Some(prompt.trim()).filter(|prompt| !prompt.is_empty())
     }
 
+    /// The prompts set for `request` as listed in Mine (`mine`) or To review, in the slots' order;
+    /// the same prompt set for several slots comes once, at its first place.
+    pub fn agent_prompts(&self, mine: bool, request: &MergeRequest) -> Vec<&str> {
+        let mut prompts = Vec::new();
+        for prompt in PromptSlot::of(mine, request).filter_map(|slot| self.agent_prompt(slot)) {
+            if !prompts.contains(&prompt) {
+                prompts.push(prompt);
+            }
+        }
+        prompts
+    }
+
     pub fn set_agent_prompt(&mut self, slot: PromptSlot, value: String) {
         let prompt = match slot {
             PromptSlot::MineThreads => &mut self.gitlab_prompt_mine_threads,
+            PromptSlot::MineConflicts => &mut self.gitlab_prompt_mine_conflicts,
+            PromptSlot::MinePipeline => &mut self.gitlab_prompt_mine_pipeline,
+            PromptSlot::MineReady => &mut self.gitlab_prompt_mine_ready,
             PromptSlot::ReviewWaiting => &mut self.gitlab_prompt_review_waiting,
             PromptSlot::ReviewRecheck => &mut self.gitlab_prompt_review_recheck,
             PromptSlot::ReviewOthers => &mut self.gitlab_prompt_review_others,

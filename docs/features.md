@@ -192,11 +192,13 @@ directly to model APIs.
   itself stays the source of the merge requests and their threads.
 - Offer on each reminder: snooze it for a chosen number of hours, or clear it (no more
   reminders for that merge request until its state changes).
-- Start an agent on a merge request from its state: a prompt per state waiting on the user
-  (Settings → Merge Requests, `{iid}`, `{url}`, `{project}`, `{branch}` filled in; empty: no
-  action) and the agent to run it (Claude Code or Copilot CLI); "Run <prompt>" in the row's menu
-  and A open a new agent tab below the selected one with the prompt as its launch argument,
-  used once.
+- Start an agent on a merge request from its state: a prompt per state waiting on the user (threads
+  to address, conflicts or a rebase needed, a failed pipeline or ready to merge on their own;
+  waiting for review, to re-check or reviewed by others on the others'; Settings → Merge Requests,
+  `{iid}`, `{url}`, `{project}`, `{branch}` filled in; empty: no action) and the agent to run it
+  (Claude Code or Copilot CLI); "Run <prompt>" in the row's menu (one per prompt set that applies,
+  in the settings' order) and A (the first of them) open a new agent tab below the selected one with
+  the prompt as its launch argument, used once.
 - Run a merge request's agent in its project's folder: a local folder per subscribed project
   (Settings → Merge Requests, empty: the selected tab's folder), checked off the UI thread, and
   suggested from the open tabs' repositories whose `origin` is the project. The tab opens next

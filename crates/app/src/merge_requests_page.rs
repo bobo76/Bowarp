@@ -7,8 +7,8 @@
 //! `project_picker`); a failed refresh keeps the lists under a banner with Retry. The page
 //! makes no network call itself; polling starts at launch. Opening a merge request (click,
 //! Enter, "Open in browser") marks it read for the alerts (`merge_request_poller::mark_read`).
-//! A reminded row can be snoozed or stopped (`reminder_menu`, keys S and X); a row whose state
-//! has a prompt set can start an agent on it (`agent_run`, key A).
+//! A reminded row can be snoozed or stopped (`reminder_menu`, keys S and X); a row with a prompt
+//! set for where it stands can start an agent on it (`agent_run`, key A).
 
 use std::time::Duration;
 
