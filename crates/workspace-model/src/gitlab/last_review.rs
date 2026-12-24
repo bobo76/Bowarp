@@ -34,9 +34,12 @@ impl Activity {
         note.map(LastReview::Note)
     }
 
-    /// When `user_id` last reviewed, as far as it is dated: what marks and alerts key on.
+    /// When `user_id`, the polling user, last reviewed, as far as it is dated: what marks and
+    /// alerts key on. Their note in a thread left out (`ignored_users`) counts.
     pub(super) fn last_review_time(&self, user_id: u64) -> Option<i64> {
-        self.last_note_by(user_id).max(self.approval_time(user_id))
+        self.last_note_by(user_id)
+            .max(self.ignored.own_note)
+            .max(self.approval_time(user_id))
     }
 
     /// Whether `user_id`'s approval stands.
@@ -45,9 +48,10 @@ impl Activity {
     }
 
     /// Whether anyone but `author_id` reviewed it: wrote a note, or approved it. An approval a
-    /// push removed still counts, one withdrawn doesn't.
+    /// push removed still counts, one withdrawn or an ignored user's doesn't.
     pub(super) fn reviewed(&self, author_id: u64) -> bool {
-        let standing = self.approvers.iter().map(|approver| approver.id);
+        let approvers = self.approvers.iter().map(|approver| approver.id);
+        let standing = approvers.filter(|id| !self.ignored.approvers.contains(id));
         let noted = self.approval_notes.iter().map(|note| note.user_id);
         self.notes()
             .map(|note| note.author_id)

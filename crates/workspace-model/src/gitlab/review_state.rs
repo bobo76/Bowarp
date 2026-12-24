@@ -3,11 +3,12 @@
 //! (`GET /projects/:id/merge_requests/:iid/discussions`, system notes ignored but for the last
 //! "marked as ready" time, which reminders read, and approvals, see `last_review`) and its diff
 //! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
-//! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
-//! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed, or
-//! where the user became or stopped being a reviewer or a thread resolved would matter, as that
-//! may not change it ([`ReviewStates::needs_reading`]), with who approved it (`approvals`), read
-//! along, and how many of the user's threads are resolved (`resolved_threads`).
+//! note by anyone but the author and the ignored users (`ignored_users`). [`ReviewStates`] keeps
+//! each merge request's state with the `updated_at` it was read at, so a poll reads again only
+//! those whose `updated_at` changed, or where the user became or stopped being a reviewer or a
+//! thread resolved would matter, as that may not change it ([`ReviewStates::needs_reading`]), with
+//! who approved it (`approvals`), read along, and how many of the user's threads are resolved
+//! (`resolved_threads`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use serde::de::DeserializeOwned;
 
 use super::approvals::{self, Approval, ApprovalNote, Approver};
 use super::connection::HttpOutcome;
+use super::ignored_users::Ignored;
 use super::last_review::LastReview;
 use super::merge_requests::{self, Failure, MergeRequest};
 use super::reminders::{self, Reminder, Reminders};
@@ -131,12 +133,14 @@ impl ReviewState {
     }
 }
 
-/// A note other than a system one: who wrote it (id and name) and when (seconds since 1970).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A note other than a system one: who wrote it and when (seconds since 1970).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Note {
     pub author_id: u64,
     /// The author's name, as the comment alert says it.
     pub author: String,
+    /// The author's username, by which their comments are ignored (`ignored_users`).
+    pub username: String,
     pub created: i64,
 }
 
@@ -238,6 +242,8 @@ pub struct Activity {
     pub approvers: Vec<Approver>,
     /// The system notes about approvals given and withdrawn.
     pub approval_notes: Vec<ApprovalNote>,
+    /// What was left out of it.
+    pub ignored: Ignored,
 }
 
 impl Activity {
@@ -250,7 +256,7 @@ impl Activity {
         let approval_notes = discussions
             .iter()
             .flat_map(|discussion| &discussion.approval_notes)
-            .copied()
+            .cloned()
             .collect();
         let threads = discussions
             .into_iter()
@@ -262,6 +268,7 @@ impl Activity {
             marked_ready,
             approvers: Vec::new(),
             approval_notes,
+            ignored: Ignored::default(),
         }
     }
 
@@ -431,7 +438,8 @@ impl NoteJson {
     /// The approval given or withdrawn that it tells of, when it is such a system note.
     fn approval(&self) -> Option<ApprovalNote> {
         let created = merge_requests::seconds(&self.created_at);
-        ApprovalNote::read(&self.body, self.author.id, created).filter(|_| self.system)
+        ApprovalNote::read(&self.body, self.author.id, &self.author.username, created)
+            .filter(|_| self.system)
     }
 
     /// When it was resolved, and by whom, as far as GitLab says.
@@ -446,6 +454,8 @@ struct AuthorJson {
     id: u64,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    username: String,
 }
 
 #[derive(Deserialize)]
@@ -492,6 +502,7 @@ impl DiscussionJson {
                 created: merge_requests::seconds(&note.created_at),
                 author_id: note.author.id,
                 author: note.author.name,
+                username: note.author.username,
             })
             .collect();
         (!notes.is_empty()).then_some(Thread {
@@ -587,6 +598,13 @@ impl ReviewStates {
             .is_some_and(ResolvedThreads::any_open)
             || entry.updated_at.as_ref() != Some(&request.updated_at)
             || entry.is_reviewer != request.is_reviewer(user_id)
+    }
+
+    /// Read every merge request again at the next poll; what was last read shows until then.
+    pub fn read_all_again(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.updated_at = None;
+        }
     }
 
     pub fn state(&self, key: Key) -> ReviewState {

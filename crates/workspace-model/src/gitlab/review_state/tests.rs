@@ -50,8 +50,8 @@ fn thread(resolvable: bool, resolved: bool, notes: &[(u64, i64)]) -> Thread {
             .iter()
             .map(|&(author_id, created)| Note {
                 author_id,
-                author: String::new(),
                 created,
+                ..Note::default()
             })
             .collect(),
         ..Thread::default()
@@ -116,13 +116,15 @@ fn discussions_read_without_system_notes_and_resolvability_comes_from_the_notes(
     let page = discussions_answer(answer(200, DISCUSSIONS), URL).unwrap();
     assert_eq!(page.next_page, None);
     let at = merge_requests::seconds;
+    let mut with_username = open(&[
+        (BOB, at("2026-12-01T10:00:00Z")),
+        (ADA, at("2026-12-01T11:00:00Z")),
+    ]);
+    with_username.notes[0].username = "bob".to_owned();
     assert_eq!(
         threads(page),
         vec![
-            open(&[
-                (BOB, at("2026-12-01T10:00:00Z")),
-                (ADA, at("2026-12-01T11:00:00Z"))
-            ]),
+            with_username,
             comment(CAROL, at("2026-12-02T12:00:00Z")),
             thread(true, true, &[(CAROL, at("2026-12-03T10:00:00Z"))]),
         ],
@@ -230,6 +232,7 @@ fn approval_notes_read_from_system_notes_only() {
         user_id,
         created: merge_requests::seconds(at),
         approved,
+        ..ApprovalNote::default()
     };
     assert_eq!(
         Activity::new(page.items, Vec::new()).approval_notes,
@@ -518,8 +521,8 @@ fn to_review_is_to_recheck_once_all_the_users_threads_are_resolved_without_a_pus
 fn approved(activity: Activity, approvals: &[(u64, Option<i64>)]) -> Activity {
     let approver = |&(id, approved_at): &(u64, Option<i64>)| Approver {
         id,
-        name: String::new(),
         approved_at,
+        ..Approver::default()
     };
     Activity {
         approvers: approvals.iter().map(approver).collect(),
@@ -534,6 +537,7 @@ fn approval_removed(activity: Activity, created: i64) -> Activity {
             user_id: ADA,
             created,
             approved: true,
+            ..ApprovalNote::default()
         }],
         ..activity
     }

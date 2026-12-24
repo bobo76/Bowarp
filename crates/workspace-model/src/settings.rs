@@ -22,6 +22,7 @@ use crate::file_tree::WslStart;
 use crate::file_view::without_bom;
 use crate::git::DiffHighlight;
 use crate::gitlab::agent_prompt::PromptSlot;
+use crate::gitlab::ignored_users::IgnoredUsers;
 use crate::gitlab::merge_requests::{CheckInterval, ReviewOrder};
 use crate::gitlab::projects::Subscriptions;
 use crate::gitlab::reminders::{ReminderDelays, ReminderHours};
@@ -176,6 +177,10 @@ pub struct Settings {
     /// Minutes between checks for open merge requests (1-60, 5 by default).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_check_minutes: CheckInterval,
+    /// "Ignore comments from": the usernames whose comments don't count, separated by commas, as
+    /// typed ([`Settings::ignored_users`]); empty (the default): none.
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_ignore_comments_from: String,
     /// "Show reviewers": whether the Merge Requests page's rows say who the assigned reviewers
     /// are (Settings → Merge Requests, Reviewers; off by default).
     #[serde(deserialize_with = "lenient")]
@@ -416,6 +421,11 @@ impl Settings {
             return ReviewOrder::MyReviewsFirst;
         }
         ReviewOrder::ByState
+    }
+
+    /// The users whose comments on merge requests don't count.
+    pub fn ignored_users(&self) -> IgnoredUsers {
+        IgnoredUsers::parse(&self.gitlab_ignore_comments_from)
     }
 
     /// Whose merge requests alert and remind the user.

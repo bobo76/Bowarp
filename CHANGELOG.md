@@ -72,6 +72,10 @@ omitted unless they affect how the app is used.
   reminder: the merge request stays "Waiting for review" and reminds you ("not reviewed by you yet")
   until you comment or approve.
 
+- Merge Requests: "Ignore comments from" (Settings → Merge Requests, empty by default) takes the
+  usernames of bots such as SonarQube or CI, whose comments then count in no state, alert, dot or
+  reminder.
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

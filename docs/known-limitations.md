@@ -422,10 +422,11 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   user id, so a merge request you opened under another account lists in To review. Ages and
   "Updated HH:MM" are recomputed only when the page redraws (a refresh, a key, a click), not on
   a timer. A `Retry-After` given as a date (not seconds) waits 60 s.
-- Merge request alerts: any note by someone else counts as a comment, bots and CI included. Two
-  instances checking at the same moment can both toast the same alert, and an entry lost to a write
-  racing another instance's alerts once more. Alerts come only at each check (every "Check every"
-  minutes), and nothing alerts while the app is closed (what changed meanwhile alerts at the next
+- Merge request alerts: any note by someone else counts as a comment, bots and CI included unless
+  listed in "Ignore comments from". Two instances checking at the same moment can both toast the
+  same alert, and an entry lost to a write racing another instance's alerts once more. Alerts come
+  only at each check (every "Check every" minutes), and nothing alerts while the app is closed (what
+  changed meanwhile alerts at the next
   start). Who moved a merge request out of Draft isn't known: you doing it on someone else's alerts
   you too. Nor is who pushed: your own push to someone else's merge request you commented on or
   approved alerts "To re-check". "No open threads" needs GitLab to say who resolved the last thread;
@@ -476,8 +477,13 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   without the count count as opened. A comment counts once the merge request's comments are read
   (the check after its update).
 - Merge request review states: any note by someone other than the author counts as a reviewer's,
-  bots and CI included (a bot's comment moves a merge request out of "Waiting for review", unless
-  you are one of its assigned reviewers).
+  bots and CI included unless listed in "Ignore comments from" (a bot's comment moves a merge
+  request out of "Waiting for review", unless you are one of its assigned reviewers).
+- Ignore comments from: whole usernames only, no wildcards (a project's access token bot has its
+  own username, to list too). A thread left out can still block merging on GitLab while it is open.
+  Adding a user whose thread was the last open one on yours can toast "No open threads" once.
+  Removing one can bring a dot back, and the next comment's toast counts their unread ones too;
+  removing the author of a merge request you reviewed can toast "To re-check" for an earlier reply.
   An approval GitLab gives no time for (no `approved_at`, and its "approved this merge request" note
   not found) shows "Approved by you" until it is removed, whatever is pushed after it, and doesn't
   mark what came before it read. Approvals are read

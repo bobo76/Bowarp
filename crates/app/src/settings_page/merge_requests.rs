@@ -34,6 +34,15 @@ mod folder_field;
 const KEYWORDS: [&str; 6] = ["gitlab", "merge", "request", "server", "token", "review"];
 const PROJECT_KEYWORDS: [&str; 5] = ["gitlab", "merge", "project", "subscribe", "subscription"];
 const CHECK_KEYWORDS: [&str; 6] = ["gitlab", "merge", "poll", "refresh", "interval", "minutes"];
+const IGNORE_KEYWORDS: [&str; 7] = [
+    "gitlab",
+    "merge",
+    "bot",
+    "username",
+    "notification",
+    "alert",
+    "reminder",
+];
 const REVIEWER_KEYWORDS: [&str; 5] = ["gitlab", "merge", "reviewer", "review", "assigned"];
 const NOTIFY_KEYWORDS: [&str; 6] = [
     "gitlab",
@@ -284,6 +293,7 @@ fn subscriptions_group(cx: &App) -> SettingGroup {
         .items(rows)
         .item(add_projects_row())
         .item(check_every_row())
+        .item(ignore_comments_row())
 }
 
 /// "Check every" N minutes: how often the subscribed projects' merge requests are listed.
@@ -302,6 +312,22 @@ fn check_every_row() -> SettingItem {
         subscriptions_editable,
     )
     .keywords(CHECK_KEYWORDS)
+}
+
+/// "Ignore comments from": the usernames whose comments don't count.
+fn ignore_comments_row() -> SettingItem {
+    gated_text_row(
+        "Ignore comments from",
+        "Usernames, separated by commas, whose comments count in no state, alert, dot or \
+         reminder: bots such as SonarQube or CI.",
+        "sonarqube, ci-bot",
+        SettingsField::new(
+            |settings| settings.gitlab_ignore_comments_from.clone(),
+            |settings, usernames| settings.gitlab_ignore_comments_from = usernames,
+        ),
+        subscriptions_editable,
+    )
+    .keywords(IGNORE_KEYWORDS)
 }
 
 /// Whether subscriptions can change: the page's switch is on.

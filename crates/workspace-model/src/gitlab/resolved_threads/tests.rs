@@ -7,8 +7,8 @@ const BOB: u64 = 2;
 fn thread(resolvable: bool, resolved: bool, authors: &[u64]) -> Thread {
     let note = |&author_id: &u64| Note {
         author_id,
-        author: String::new(),
         created: 20,
+        ..Note::default()
     };
     Thread {
         resolvable,

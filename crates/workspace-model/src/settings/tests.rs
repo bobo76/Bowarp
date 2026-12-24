@@ -1244,6 +1244,23 @@ fn notifying_my_reviews_only_defaults_off_round_trips_and_gives_the_scope() {
 }
 
 #[test]
+fn ignored_users_default_to_none_round_trip_as_typed_and_fall_back_when_mistyped() {
+    for json in ["{}", r#"{"gitlab_ignore_comments_from": ["sonarqube"]}"#] {
+        let settings = Settings::from_json(json).unwrap();
+        assert_eq!(settings.gitlab_ignore_comments_from, "", "{json}");
+        assert_eq!(settings.ignored_users(), IgnoredUsers::default());
+    }
+    let set = Settings {
+        gitlab_ignore_comments_from: "@SonarQube , ci-bot".to_owned(),
+        ..Settings::default()
+    };
+    let read = Settings::from_json(&set.to_json().unwrap()).unwrap();
+    assert_eq!(read, set);
+    let expected = IgnoredUsers::parse("sonarqube,ci-bot");
+    assert_eq!(read.ignored_users(), expected);
+}
+
+#[test]
 fn checking_out_the_branch_defaults_off_round_trips_and_falls_back_when_mistyped() {
     for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
         assert!(!settings.gitlab_checkout_branch);

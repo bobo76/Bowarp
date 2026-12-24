@@ -388,8 +388,8 @@ fn note(author_id: u64, created: i64) -> Thread {
         resolvable: true,
         notes: vec![Note {
             author_id,
-            author: String::new(),
             created,
+            ..Note::default()
         }],
         ..Thread::default()
     }

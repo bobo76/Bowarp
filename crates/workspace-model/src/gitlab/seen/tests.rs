@@ -58,6 +58,7 @@ fn activity(notes: &[(u64, i64)]) -> Activity {
                 author_id,
                 author: format!("User {author_id}"),
                 created,
+                ..Note::default()
             }],
             ..Thread::default()
         })
@@ -910,7 +911,7 @@ fn approved(activity: Activity, users: &[u64]) -> Activity {
     let approver = |&id: &u64| Approver {
         id,
         name: format!("User {id}"),
-        approved_at: None,
+        ..Approver::default()
     };
     Activity {
         approvers: users.iter().map(approver).collect(),
@@ -1118,6 +1119,7 @@ fn an_approval_removed_after_its_to_recheck_alert_doesnt_alert_again() {
     let mut state = known_one(BOB, discussed(&[(ADA, 300)], &[]));
     let mut pushed = approved_by_ada(discussed(&[(ADA, 300)], &[600]), 500);
     pushed.approval_notes = vec![ApprovalNote {
+        username: "ada".to_owned(),
         user_id: ADA,
         created: 502,
         approved: true,

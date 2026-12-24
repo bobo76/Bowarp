@@ -168,6 +168,10 @@ directly to model APIs.
   (its author pushed or replied after the user's last comment, or pushed after their approval), once
   more when all the threads the user wrote in are resolved, by anyone, or answered by its author.
   With only the assigned reviewers notified, also when the user is made a reviewer of a known one.
+- Let the user list usernames (bots such as SonarQube or CI) whose comments count in no state,
+  alert, dot or reminder. A thread one of them started counts only once someone besides them and the
+  merge request's author wrote in it. Their approval shows and alerts but isn't a review; all else
+  they do counts as anyone's.
 - Remind, while a merge request is open and not a Draft:
   - nobody has reviewed it yet (commented or approved): every subscriber but its author (only its
     assigned reviewers with that switch on); an assigned reviewer until they reviewed it themselves,

@@ -1227,6 +1227,76 @@ fn with_notify_my_reviews_only_alerts_come_only_for_the_users_reviews(cx: &mut T
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn set_ignored(cx: &mut TestAppContext, usernames: &str) {
+    update_settings(cx, |settings| {
+        settings.gitlab_ignore_comments_from = usernames.to_owned();
+    });
+}
+
+#[gpui::test]
+fn ignoring_a_user_reads_every_merge_request_again_at_once(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    update_settings(cx, |settings| {
+        settings.gitlab_reminders = FeatureSwitch::new(false);
+    });
+    let dir = seen_dir("ignored");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    let requests = [merge_request(1, 1, false), merge_request(2, 2, false)];
+    server.reply(&path(3), list(&requests));
+    let bot = r#"{"id":9,"username":"sonarqube"}"#;
+    let thread = BOB_THREAD.replace(r#"{"id":2}"#, bot);
+    reply_review(&server, 1, &thread);
+    reply_review(&server, 2, &thread);
+    start_polling(cx);
+    let states = |cx: &mut TestAppContext| -> Vec<ReviewState> {
+        let sections = shown(cx).sections;
+        sections.requests().map(|request| request.review).collect()
+    };
+    let counted = [
+        ReviewState::ThreadsToAddress(1),
+        ReviewState::ReviewedByOthers,
+    ];
+    assert_eq!(states(cx), counted);
+    server.take_all();
+
+    set_ignored(cx, "SonarQube");
+    let asked = server.take_all();
+    for path in [review_paths(1), review_paths(2)].concat() {
+        assert!(asked.contains(&path), "{path} is read again, unchanged");
+    }
+    assert_eq!(states(cx), [ReviewState::WaitingForReview; 2]);
+    set_ignored(cx, " @sonarqube,");
+    assert!(server.take_all().is_empty(), "the same users: no poll");
+
+    set_ignored(cx, "");
+    assert_eq!(states(cx), counted);
+    assert_eq!(raised(cx).0, 0, "no old toast");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn users_ignored_while_the_page_is_off_apply_once_it_is_on(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    server.reply(&path(3), list(&[merge_request(2, 2, false)]));
+    reply_review(
+        &server,
+        2,
+        &BOB_THREAD.replace(r#""id":2"#, r#""id":9,"username":"ci""#),
+    );
+    start_polling(cx);
+    let state = |cx: &mut TestAppContext| shown(cx).sections.to_review[0].review;
+    assert_eq!(state(cx), ReviewState::ReviewedByOthers);
+    let switch = |cx: &mut TestAppContext, on| {
+        update_settings(cx, |settings| {
+            settings.merge_requests_page = FeatureSwitch::new(on);
+        });
+    };
+    switch(cx, false);
+    set_ignored(cx, "ci");
+    switch(cx, true);
+    assert_eq!(state(cx), ReviewState::WaitingForReview);
+}
+
 #[gpui::test]
 fn clocks_follow_notify_my_reviews_only_at_once_without_a_poll(cx: &mut TestAppContext) {
     let server = setup(cx, &[3]);

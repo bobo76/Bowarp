@@ -779,6 +779,11 @@ Withdrawing your approval counts as never having given it; one that a push remov
 "To re-check" and "Waiting on author" are followed by how many of the threads you wrote in are
 resolved ("To re-check · 3 of 5 resolved"), when you wrote in one that can be resolved; so is
 "Approved by you" while one of them is open.
+Comments by the users of **Ignore comments from** (Settings → Merge Requests) count in no state,
+alert, dot or reminder. A thread one of them started is left out too, unless someone besides them
+and the merge request's author wrote in it: it then counts as that person's. Their approval still
+shows and alerts, but isn't a review; their pushes, the threads they resolve and their own merge
+requests count as anyone's.
 "State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
@@ -832,19 +837,21 @@ thread, from the app's start, whether the page shows or not; never while the swi
 or token is set, or no project is subscribed. Refresh restarts the interval, and when GitLab answers
 "too many requests" the next check waits as long as it asks. A merge request's comments, pushes (for
 its state) and approvals are read again only once it was updated since the last check, or once you
-became or stopped being one of its reviewers; those where a thread you wrote in is open are read at
-every check, and so are your own merge requests, with their pipeline. The stored token is read once
-per run: at the app's start while the switch is on and a project is subscribed (on Linux a locked
-keyring asks to unlock then), else the first time the page or the Merge Requests settings page
+became or stopped being one of its reviewers, or **Ignore comments from** changed; those where a
+thread you wrote in is open are read at every check, and so are your own merge requests, with their
+pipeline. The stored token is read once per run: at the app's start while the switch is on and a
+project is subscribed (on Linux a locked keyring asks to unlock then), else the first time the page
+or the Merge Requests settings page
 shows.
 
 Checks alert you with a toast (title: the merge request's title; text: its project and !iid and what
 happened): someone else opened a merge request, not a Draft ("Opened by Name"), or moved one out of
 Draft ("Ready for review, out of Draft"); someone commented or replied on one of yours, Drafts
-included ("Name commented", or "N new comments" since you last opened it), approved one ("Approved
-by Name", or "Approved by 2") or resolved its last open thread ("No open threads"); the pipeline of
-one of yours failed ("Pipeline failed", once per pipeline, also one your own push started); or the
-author of someone else's pushed, or answered in a thread you wrote in, after your last comment, or
+included ("Name commented", or "N new comments" since you last opened it; not the users of **Ignore
+comments from**), approved one ("Approved by Name", or "Approved by 2") or resolved its last open
+thread ("No open threads"); the pipeline of one of yours failed ("Pipeline failed", once per
+pipeline, also one your own push started); or the author of someone else's pushed, or answered in a
+thread you wrote in, after your last comment, or
 pushed after your approval ("To re-check", once until you comment or approve again); or all the
 threads you wrote in on someone else's are resolved, by anyone, or answered by the author ("All your
 threads are dealt with", or "Your thread is dealt with", also once until you comment or approve
@@ -1161,6 +1168,11 @@ moved on GitLab keeps its subscription and shows its new path once a search list
 Merge Requests page switch off, the rows and the button are disabled and the subscriptions
 kept. **Check every** sets how often the subscribed projects' open merge requests are listed
 again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the switch off.
+**Ignore comments from** (`gitlab_ignore_comments_from`, empty by default) lists usernames,
+separated by commas, whose comments don't count: bots such as SonarQube or CI ("sonarqube, ci-bot";
+whole usernames in any case, an "@" in front allowed; your own is without effect). See
+[Merge Requests page](#merge-requests-page). A change checks at once and reads every merge request
+again; it is disabled with the switch off, value kept.
 
 **Show reviewers** (`gitlab_show_reviewers`, off by default) says on each merge request's row who
 the reviewers assigned on GitLab are, you first and in bold; nothing when nobody is assigned (see
