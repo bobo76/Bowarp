@@ -1238,6 +1238,16 @@ fn count_one(cx: &mut TestAppContext, server: &Server, name: &str) -> std::path:
     dir
 }
 
+fn subscribe_to(cx: &mut TestAppContext, id: u64) {
+    cx.update(|cx| subscribe(URL, project(id), cx));
+    cx.run_until_parked();
+}
+
+fn unsubscribe_from(cx: &mut TestAppContext, id: u64) {
+    cx.update(|cx| unsubscribe(URL, id, cx));
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn removing_the_token_leaves_no_count(cx: &mut TestAppContext) {
     let server = setup(cx, &[3]);
@@ -1252,7 +1262,7 @@ fn removing_the_token_leaves_no_count(cx: &mut TestAppContext) {
 fn unsubscribing_leaves_no_count_and_forgets_what_was_seen(cx: &mut TestAppContext) {
     let server = setup(cx, &[3]);
     let dir = count_one(cx, &server, "count-unsubscribed");
-    update_settings(cx, |settings| settings.gitlab_subscriptions.remove(URL, 3));
+    unsubscribe_from(cx, 3);
     assert_eq!(count(cx), 0);
 
     // Subscribed again: listed as at first sight, not as news since.
@@ -1260,9 +1270,7 @@ fn unsubscribing_leaves_no_count_and_forgets_what_was_seen(cx: &mut TestAppConte
         &path(3),
         list(&[merge_request(1, 2, false), merge_request(2, 2, false)]),
     );
-    update_settings(cx, |settings| {
-        settings.gitlab_subscriptions.subscribe(URL, project(3))
-    });
+    subscribe_to(cx, 3);
     assert_eq!(shown(cx).sections.to_review.len(), 2);
     assert_eq!((raised(cx).0, count(cx)), (1, 0), "only the first alert");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1274,7 +1282,7 @@ fn subscribing_forgets_what_another_instance_kept_of_the_project(cx: &mut TestAp
     let dir = count_one(cx, &server, "count-resubscribed");
     let file = dir.join("merge_requests.json");
     let kept = std::fs::read(&file).unwrap();
-    update_settings(cx, |settings| settings.gitlab_subscriptions.remove(URL, 3));
+    unsubscribe_from(cx, 3);
     // The other instance, still with the old settings, checks and saves the project again.
     std::fs::write(&file, kept).unwrap();
 
@@ -1282,9 +1290,33 @@ fn subscribing_forgets_what_another_instance_kept_of_the_project(cx: &mut TestAp
         &path(3),
         list(&[merge_request(1, 2, false), merge_request(2, 2, false)]),
     );
-    update_settings(cx, |settings| {
-        settings.gitlab_subscriptions.subscribe(URL, project(3))
-    });
+    subscribe_to(cx, 3);
     assert_eq!((raised(cx).0, count(cx)), (1, 0), "only the first alert");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_subscription_made_in_another_instance_keeps_what_it_saw(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = count_one(cx, &server, "count-other-instance");
+    let (seen, settings) = (dir.join("merge_requests.json"), dir.join("settings.json"));
+    let kept = std::fs::read(&seen).unwrap();
+    unsubscribe_from(cx, 3);
+    cx.update(|cx| settings_file::save_to_for_test(settings.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 0);
+
+    // The other instance subscribes and finds the merge request new.
+    let mut other = workspace_model::SettingsFile::load(settings);
+    other
+        .update(|settings| settings.gitlab_subscriptions.subscribe(URL, project(3)))
+        .unwrap();
+    std::fs::write(&seen, kept).unwrap();
+
+    // Opening the settings page here reads the file again.
+    cx.update(settings_file::reload);
+    cx.run_until_parked();
+    assert_eq!(shown(cx).sections.to_review.len(), 1, "polled here too");
+    assert_eq!(count(cx), 1, "still new");
     let _ = std::fs::remove_dir_all(&dir);
 }

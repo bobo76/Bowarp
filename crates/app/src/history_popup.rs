@@ -322,6 +322,7 @@ impl TerminalView {
         };
         popup.scope = scope;
         popup.selection = HistorySelection::default();
+        popup.waiting = None;
         self.refresh_history(cx);
         cx.notify();
     }

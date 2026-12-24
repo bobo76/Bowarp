@@ -250,6 +250,14 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_within_a_huge_command_skips_the_rest_of_it() {
+        let command = [&b"one\x1b]0;"[..], &vec![b'a'; 2 * 1024 * 1024]].concat();
+        let (original, copy) = copied_midway(&command, b"end\x07two");
+        assert_eq!(original, ["onetwo", "", ""]);
+        assert_eq!(copy, original);
+    }
+
+    #[test]
     fn a_snapshot_keeps_a_synchronized_update_in_progress() {
         let (original, copy) = copied_midway(b"one\x1b[?2026h\x1b[2;1Htwo", b" more\x1b[?2026l!");
         assert_eq!(original, ["one", "two more!", ""]);

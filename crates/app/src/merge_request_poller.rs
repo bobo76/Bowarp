@@ -37,7 +37,7 @@ use workspace_model::gitlab::merge_requests::{
     Sections,
 };
 use workspace_model::gitlab::pipelines::{self, Pipeline};
-use workspace_model::gitlab::projects::Project;
+use workspace_model::gitlab::projects::{Project, Subscriptions};
 use workspace_model::gitlab::reminder_hold::{ReminderChoice, ReminderHold};
 use workspace_model::gitlab::reminders::{self, ReminderDelays, ReminderState, Reminders};
 use workspace_model::gitlab::review_state::{self, Activity, CONCURRENT_REVIEWS, Key, Page};
@@ -84,8 +84,6 @@ pub struct MergeRequestPoller {
     polling: Option<(Target, Duration)>,
     /// The poll loop: dropping it stops polling and drops a poll under way.
     task: Option<Task<()>>,
-    /// The projects subscribed as last followed, to tell which go.
-    subscribed: Option<Subscribed>,
     /// The URL the board's lists come from.
     board_url: Arc<str>,
     board: Board,
@@ -276,6 +274,39 @@ fn choose_reminders(
     });
 }
 
+/// The user subscribes to `project` of the GitLab at `url`.
+pub fn subscribe(url: &str, project: Project, cx: &mut App) {
+    let id = project.id;
+    change_subscription(url, id, cx, |subscriptions| {
+        subscriptions.subscribe(url, project)
+    });
+}
+
+/// The user unsubscribes from project `id` of the GitLab at `url`.
+pub fn unsubscribe(url: &str, id: u64, cx: &mut App) {
+    change_subscription(url, id, cx, |subscriptions| subscriptions.remove(url, id));
+}
+
+/// Change the subscription to project `id` and forget what `merge_requests.json` holds of it:
+/// unsubscribed, it goes (no check does it: another instance may have subscribed since this one
+/// read the settings); subscribed, it starts anew (an instance that didn't know it went may have
+/// put it back). Only for the user's own change: one read from the settings file was made in
+/// another instance, whose marks and snoozes stay.
+fn change_subscription(url: &str, id: u64, cx: &mut App, change: impl FnOnce(&mut Subscriptions)) {
+    let mut changed = false;
+    settings_file::update(cx, |settings| {
+        let subscriptions = &mut settings.gitlab_subscriptions;
+        let before = subscriptions.is_subscribed(url, id);
+        change(subscriptions);
+        changed = subscriptions.is_subscribed(url, id) != before;
+    });
+    if changed {
+        change_seen_on(url.into(), cx, move |seen, url| {
+            seen.forget_projects(url, &[id])
+        });
+    }
+}
+
 /// The local time in seconds since 1970.
 fn now() -> i64 {
     jiff::Timestamp::now().as_second()
@@ -413,7 +444,6 @@ fn sync(cx: &mut App) {
     follow_reminders_switch(cx);
     follow_notify_scope(cx);
     follow_review_order(cx);
-    forget_changed_subscriptions(cx);
     let wanted = wanted(cx);
     let current = cx
         .try_global::<MergeRequestPoller>()
@@ -468,46 +498,6 @@ fn follow_review_order(cx: &mut App) {
         let poller = poller_mut(cx);
         poller.review_order = order;
         poller.list_sections();
-    }
-}
-
-/// The projects subscribed on a URL.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Subscribed {
-    url: Arc<str>,
-    projects: BTreeSet<u64>,
-}
-
-/// Projects unsubscribed since the last look: what was seen of them leaves
-/// `merge_requests.json` (another instance's checks may not know they went, so no check does
-/// it). So does what is there of the projects newly subscribed: such an instance may have put it
-/// back.
-fn forget_changed_subscriptions(cx: &mut App) {
-    let settings = settings_file::settings(cx);
-    let url = settings.gitlab_url.as_str();
-    let projects = settings.gitlab_subscriptions.projects(url);
-    let subscribed = Subscribed {
-        url: url.into(),
-        projects: projects.iter().map(|project| project.id).collect(),
-    };
-    let before = cx
-        .try_global::<MergeRequestPoller>()
-        .and_then(|poller| poller.subscribed.clone());
-    if before.as_ref() == Some(&subscribed) {
-        return;
-    }
-    let changed: Vec<u64> = before
-        .filter(|before| before.url == subscribed.url)
-        .map(|before| &before.projects ^ &subscribed.projects)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    let url = subscribed.url.clone();
-    poller_mut(cx).subscribed = Some(subscribed);
-    if !changed.is_empty() {
-        change_seen_on(url, cx, move |seen, url| {
-            seen.forget_projects(url, &changed)
-        });
     }
 }
 
