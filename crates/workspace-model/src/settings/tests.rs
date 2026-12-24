@@ -1278,6 +1278,23 @@ fn checking_out_the_branch_defaults_off_round_trips_and_falls_back_when_mistyped
 }
 
 #[test]
+fn running_in_a_worktree_defaults_off_round_trips_and_falls_back_when_mistyped() {
+    for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
+        assert!(!settings.gitlab_run_in_worktree);
+    }
+    let on = Settings {
+        gitlab_run_in_worktree: true,
+        ..Settings::default()
+    };
+    let json = on.to_json().unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["gitlab_run_in_worktree"], Value::Bool(true));
+    assert_eq!(Settings::from_json(&json).unwrap(), on);
+    let wrong = r#"{"gitlab_run_in_worktree": "yes"}"#;
+    assert!(!Settings::from_json(wrong).unwrap().gitlab_run_in_worktree);
+}
+
+#[test]
 fn agent_prompts_are_empty_and_run_with_claude_with_no_settings_file() {
     for settings in [Settings::default(), Settings::from_json("{}").unwrap()] {
         assert_eq!(settings.prompt_agent(), CLAUDE);

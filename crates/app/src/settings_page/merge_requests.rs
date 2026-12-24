@@ -57,6 +57,14 @@ const PROMPT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "agent", "prompt", "claud
 const CHECKOUT_KEYWORDS: [&str; 6] = ["gitlab", "merge", "branch", "checkout", "fetch", "switch"];
 /// The checkout switch's title, also named by the fork refusal (`AgentRun::checkout_refusal`).
 const CHECKOUT_TITLE: &str = "Check out the merge request's branch first";
+const CHECKOUT_DESCRIPTION: &str = "Before a run in a project's folder, fetch the merge request's \
+    branch from origin and switch to it there, as the Git page's branch picker does. Refused while \
+    the folder has uncommitted changes: nothing is stashed or discarded. Not for merge requests \
+    from forks.";
+const WORKTREE_KEYWORDS: [&str; 6] = [
+    "gitlab", "merge", "branch", "worktree", "folder", "separate",
+];
+const WORKTREE_TITLE: &str = "Run in a separate worktree";
 /// "Remind after" and "Remind again every": whole hours, 1 to a week.
 const REMINDER_SLIDER: SliderRange = SliderRange {
     min: ReminderHours::MIN as f32,
@@ -84,13 +92,13 @@ pub fn merge_request_groups(cx: &App) -> Vec<SettingGroup> {
         subscriptions_group(cx),
         reviewers_group(),
         reminders_group(),
-        agent_prompts_group(),
+        agent_prompts_group(cx),
     ]
 }
 
 /// "Run with" (disabled while the page's switch is off), then one prompt per state waiting on
 /// the user (`PromptSlot`), single-line: a line break would submit early.
-fn agent_prompts_group() -> SettingGroup {
+fn agent_prompts_group(cx: &App) -> SettingGroup {
     SettingGroup::new()
         .title("Agent prompts")
         .description(
@@ -99,24 +107,52 @@ fn agent_prompts_group() -> SettingGroup {
              projects above), else the selected tab's. {iid}, {url}, {project} and {branch} are \
              filled in with its number, link, project path and source branch. Empty: no action.",
         )
-        .items([prompt_agent_row(), checkout_row()])
+        .items([prompt_agent_row(), checkout_row(cx), worktree_row()])
         .items(PromptSlot::ALL.map(prompt_row))
 }
 
-/// "Check out the merge request's branch first" (disabled while the page's switch is off).
-fn checkout_row() -> SettingItem {
+/// "Check out the merge request's branch first" (disabled while the page's switch is off, or runs
+/// get a separate worktree, as its description then says).
+fn checkout_row(cx: &App) -> SettingItem {
     gated_switch_row(
         CHECKOUT_TITLE,
-        "Before a run in a project's folder, fetch the merge request's branch from origin and \
-         switch to it there, as the Git page's branch picker does. Refused while the folder has \
-         uncommitted changes: nothing is stashed or discarded. Not for merge requests from forks.",
+        checkout_description(settings_file::settings(cx).gitlab_run_in_worktree),
         SettingsField::new(
             |settings| settings.gitlab_checkout_branch,
             |settings, value| settings.gitlab_checkout_branch = value,
         ),
-        subscriptions_editable,
+        checkout_editable,
     )
     .keywords(CHECKOUT_KEYWORDS)
+}
+
+fn checkout_description(worktree_on: bool) -> String {
+    let mut description = CHECKOUT_DESCRIPTION.to_owned();
+    if worktree_on {
+        description.push_str(&format!(" Not used while {WORKTREE_TITLE} is on."));
+    }
+    description
+}
+
+/// Whether the checkout switch can change: the page's switch is on and runs don't get a worktree.
+fn checkout_editable(cx: &App) -> bool {
+    subscriptions_editable(cx) && !settings_file::settings(cx).gitlab_run_in_worktree
+}
+
+/// "Run in a separate worktree" (disabled while the page's switch is off).
+fn worktree_row() -> SettingItem {
+    gated_switch_row(
+        WORKTREE_TITLE,
+        "A run in a project's folder opens in a git worktree of its own for the merge request, \
+         next to that folder, so your uncommitted work there stays as it is. Used instead of \
+         checking out the branch. The worktree has no ignored files (dependencies, .env).",
+        SettingsField::new(
+            |settings| settings.gitlab_run_in_worktree,
+            |settings, value| settings.gitlab_run_in_worktree = value,
+        ),
+        subscriptions_editable,
+    )
+    .keywords(WORKTREE_KEYWORDS)
 }
 
 fn prompt_agent_row() -> SettingItem {
@@ -632,6 +668,26 @@ mod tests {
     use super::*;
 
     const URL: &str = "https://gitlab.example.com";
+
+    #[gpui::test]
+    fn the_checkout_switch_is_off_limits_while_runs_get_a_worktree(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            settings_file::init_in_memory(cx);
+            settings_file::update(cx, |settings| settings.gitlab_checkout_branch = true);
+            assert!(checkout_editable(cx) && subscriptions_editable(cx));
+            settings_file::update(cx, |settings| settings.gitlab_run_in_worktree = true);
+            assert!(!checkout_editable(cx) && subscriptions_editable(cx));
+            assert!(settings_file::settings(cx).gitlab_checkout_branch, "kept");
+            settings_file::update(cx, |settings| {
+                settings.gitlab_run_in_worktree = false;
+                settings.merge_requests_page = FeatureSwitch::new(false);
+            });
+            assert!(!checkout_editable(cx) && !subscriptions_editable(cx));
+        });
+        let end = "Not used while Run in a separate worktree is on.";
+        assert!(checkout_description(true).ends_with(end));
+        assert!(!checkout_description(false).contains(end));
+    }
 
     struct TokenPage {
         focus: FocusHandle,

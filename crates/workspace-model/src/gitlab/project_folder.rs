@@ -151,6 +151,20 @@ pub struct TabRepo<Tab, Group> {
     pub top: Option<PathBuf>,
 }
 
+/// Count the `tabs` in a working tree of `worktrees` (where the app makes a repository's merge
+/// request worktrees) as in repository `repo` itself: by top folder each would be another one.
+pub fn count_worktrees_as<Tab, Group>(
+    tabs: &mut [TabRepo<Tab, Group>],
+    worktrees: &Path,
+    repo: &Path,
+) {
+    for top in tabs.iter_mut().filter_map(|tab| tab.top.as_mut()) {
+        if top.starts_with(worktrees) {
+            *top = repo.to_path_buf();
+        }
+    }
+}
+
 /// The tab a run in repository `repo` opens right below, `tabs` in sidebar order; `None`:
 /// below the selected tab, as without a folder (the selected tab is in that repository, or no
 /// tab is). Else the first tab of that repository gives the group, and the new tab goes after

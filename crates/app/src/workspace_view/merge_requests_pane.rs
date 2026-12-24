@@ -53,14 +53,18 @@ pub(super) struct MergeRequestsPane {
     _switch: Option<Subscription>,
     /// [`merge_request_poller::alerts`]'s poll count last toasted (or held back).
     alerts_seen: u64,
-    /// Follows the poller for new alerts and the count (`follow_merge_request_poller`).
+    /// [`merge_request_poller::closed_worktrees`]'s poll count last followed.
+    closed_polls_seen: u64,
+    /// Follows the poller for new alerts, worktrees to remove and the count
+    /// (`follow_merge_request_poller`).
     _alerts: Option<Subscription>,
     /// [`merge_request_poller::new_count`] as last drawn.
     new_count: usize,
     /// [`merge_request_poller::counts_a_reminder`] as last drawn (the tooltip's words).
     counts_reminder: bool,
-    /// The working trees (their top folders) a run checks its branch out in, or asks about it:
-    /// each held by its [`checkout`], so it is free however that ends.
+    /// The working trees (their top folders) a run checks its branch out in, makes or updates, or
+    /// asks about it, or that are being removed: each held by its [`checkout`], [`worktree_run`] or
+    /// [`worktree_removal`], so it is free however that ends.
     checkouts: HashMap<PathBuf, Weak<()>>,
     /// The alerts' toasts and system notifications raised while the window was inactive.
     background_toasts: BackgroundToasts,
@@ -87,6 +91,7 @@ impl MergeRequestsPane {
             enabled: settings_file::merge_requests_page(cx),
             _switch: Some(switch),
             alerts_seen: merge_request_poller::alerts(cx).0,
+            closed_polls_seen: merge_request_poller::closed_worktrees(cx).0,
             _alerts: Some(alerts),
             new_count: merge_request_poller::new_count(cx),
             counts_reminder: merge_request_poller::counts_a_reminder(cx),
@@ -230,9 +235,11 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The poller changed: toast its new alerts, redraw a changed count.
+    /// The poller changed: toast its new alerts, remove the worktrees it found can go, redraw a
+    /// changed count.
     fn follow_merge_request_poller(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_merge_request_alerts(window, cx);
+        self.remove_closed_worktrees(window, cx);
         let count = merge_request_poller::new_count(cx);
         let counts_reminder = merge_request_poller::counts_a_reminder(cx);
         if (count, counts_reminder)
@@ -329,7 +336,8 @@ impl WorkspaceView {
     /// selected tab, in its folder, on its host when remote) and select it, the page hiding
     /// behind its row. The prompt is the first start's argument only (`open_tab_once`). A
     /// folder set for the merge request's project changes the folder and place (`folder_run`),
-    /// and its branch may be checked out there first (`checkout`).
+    /// and its branch may be checked out there first (`checkout`), or the tab open in a worktree of
+    /// its own (`worktree_run`).
     pub(super) fn run_agent(
         &mut self,
         run: &AgentRun,
@@ -337,11 +345,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         if let Some(folder) = project_folder(run.project_id, cx) {
-            let branch = match settings_file::settings(cx).gitlab_checkout_branch {
-                true => Branch::CheckOutFirst,
-                false => Branch::AsIs,
-            };
-            return self.run_agent_in(run, folder, branch, window, cx);
+            return self.run_agent_in(run, folder, Branch::from_settings(cx), window, cx);
         }
         let spec = match self.agent_spec(run.agent, cx) {
             Ok(spec) => spec,
@@ -412,6 +416,8 @@ mod background_toasts;
 mod checkout;
 mod folder_run;
 mod toast_run;
+mod worktree_removal;
+mod worktree_run;
 use self::background_toasts::BackgroundToasts;
 use self::folder_run::{Branch, project_folder};
 #[cfg(test)]

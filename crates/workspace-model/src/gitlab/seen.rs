@@ -11,7 +11,8 @@
 //! something new ("Count", the rows' dot). The same check gives the reminders due (the reminder
 //! entries): when each merge request was last reminded (the local clock) and whether the user saw
 //! it since ([`SeenState::reminder_unseen`], the rows' clock), and a snooze or stop of its
-//! reminders ([`SeenState::choose_reminders`], `super::reminder_hold`).
+//! reminders ([`SeenState::choose_reminders`], `super::reminder_hold`). The file also keeps which
+//! git worktrees the app made for merge requests ([`WorktreeRecord`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -43,11 +44,69 @@ pub struct SeenState {
     instances: BTreeMap<String, Instance>,
 }
 
-/// One instance's subscribed projects, by id: each one's open merge requests by !iid.
+/// One instance's subscribed projects, by id: each one's open merge requests by !iid; and the
+/// worktrees made for its merge requests, apart: a closed merge request, or one of a project
+/// unsubscribed from, still has its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Instance {
     #[serde(default)]
     projects: BTreeMap<u64, Requests>,
+    #[serde(default, deserialize_with = "readable_records")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worktrees: Vec<WorktreeRecord>,
+}
+
+/// The worktree records that can be read: a malformed one doesn't lose the others.
+fn readable_records<'de, D>(deserializer: D) -> Result<Vec<WorktreeRecord>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let records: Vec<serde_json::Value> = crate::settings::lenient(deserializer)?;
+    let readable = |record| serde_json::from_value(record).ok();
+    Ok(records.into_iter().filter_map(readable).collect())
+}
+
+/// A git worktree the app made to run an agent on a merge request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeRecord {
+    pub project_id: u64,
+    pub iid: u64,
+    /// The main working tree of its repository.
+    pub main: PathBuf,
+    pub path: PathBuf,
+    /// GitLab said its merge request is merged or closed: not asked again, until the merge request
+    /// is listed again.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+    /// The user was told why it is kept: never said again.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub told_kept: bool,
+}
+
+impl WorktreeRecord {
+    /// The worktree just made at `path` for merge request `key`.
+    pub fn new((project_id, iid): Key, main: PathBuf, path: PathBuf) -> Self {
+        Self {
+            project_id,
+            iid,
+            main,
+            path,
+            closed: false,
+            told_kept: false,
+        }
+    }
+
+    /// Its merge request.
+    pub fn key(&self) -> Key {
+        (self.project_id, self.iid)
+    }
+
+    /// Whether `other` records the same worktree, whatever was learned of it since.
+    fn is_same(&self, other: &Self) -> bool {
+        self.key() == other.key() && self.main == other.main && self.path == other.path
+    }
 }
 
 type Requests = BTreeMap<u64, Seen>;
@@ -314,6 +373,7 @@ impl SeenState {
         let mut alerts = Vec::new();
         for (project, list) in &polled.projects {
             if let Ok(list) = list {
+                instance.keep_open_worktrees(project.id, list);
                 alerts.extend(instance.check_project(&poll, project.id, list));
             }
         }
@@ -329,6 +389,60 @@ impl SeenState {
         let before = instance.projects.len();
         instance.projects.retain(|id, _| !projects.contains(id));
         instance.projects.len() != before
+    }
+
+    /// The app made the worktree in `record` for a merge request of instance `url`; one recorded at
+    /// the same path before is gone. Whether anything changed.
+    pub fn record_worktree(&mut self, url: &str, record: WorktreeRecord) -> bool {
+        let instance = self.instances.entry(url.to_owned()).or_default();
+        if instance.worktrees.contains(&record) {
+            return false;
+        }
+        instance.worktrees.retain(|known| known.path != record.path);
+        instance.worktrees.push(record);
+        true
+    }
+
+    /// GitLab said that merge requests `keys` of instance `url` are merged or closed. Whether
+    /// anything changed.
+    pub fn mark_closed(&mut self, url: &str, keys: &BTreeSet<Key>) -> bool {
+        let Some(instance) = self.instances.get_mut(url) else {
+            return false;
+        };
+        let mut changed = false;
+        for record in &mut instance.worktrees {
+            if keys.contains(&record.key()) && !record.closed {
+                record.closed = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The user is about to be told why the worktree in `record` is kept; false when they were.
+    pub fn tell_kept(&mut self, url: &str, record: &WorktreeRecord) -> bool {
+        let instance = self.instances.get_mut(url);
+        let known = instance.and_then(|instance| {
+            let mut worktrees = instance.worktrees.iter_mut();
+            worktrees.find(|known| known.is_same(record))
+        });
+        known.is_some_and(|known| !std::mem::replace(&mut known.told_kept, true))
+    }
+
+    /// The worktree in `record` is gone. Whether anything changed.
+    pub fn forget_worktree(&mut self, url: &str, record: &WorktreeRecord) -> bool {
+        let Some(instance) = self.instances.get_mut(url) else {
+            return false;
+        };
+        let before = instance.worktrees.len();
+        instance.worktrees.retain(|known| !known.is_same(record));
+        instance.worktrees.len() != before
+    }
+
+    /// The worktrees made for merge requests of instance `url`.
+    pub fn worktrees(&self, url: &str) -> &[WorktreeRecord] {
+        let instance = self.instances.get(url);
+        instance.map_or(&[], |instance| &instance.worktrees)
     }
 
     /// The user opened merge request `key` of instance `url`, last updated at `time`:
@@ -482,6 +596,16 @@ impl Instance {
             return reminders;
         };
         poll.check(list, requests)
+    }
+
+    /// The merge requests in project `project_id`'s good `list` are open (again).
+    fn keep_open_worktrees(&mut self, project_id: u64, list: &[MergeRequest]) {
+        for record in &mut self.worktrees {
+            let listed = || list.iter().any(|request| request.iid == record.iid);
+            if record.closed && record.project_id == project_id && listed() {
+                record.closed = false;
+            }
+        }
     }
 }
 
@@ -912,6 +1036,26 @@ impl SeenFile {
     /// [`SeenState::forget_projects`] on the file.
     pub fn forget_projects(&self, url: &str, projects: &[u64]) -> Changed<bool> {
         self.change(|state| state.forget_projects(url, projects))
+    }
+
+    /// [`SeenState::record_worktree`] on the file.
+    pub fn record_worktree(&self, url: &str, record: WorktreeRecord) -> Changed<bool> {
+        self.change(|state| state.record_worktree(url, record))
+    }
+
+    /// [`SeenState::mark_closed`] on the file.
+    pub fn mark_closed(&self, url: &str, keys: &BTreeSet<Key>) -> Changed<bool> {
+        self.change(|state| state.mark_closed(url, keys))
+    }
+
+    /// [`SeenState::tell_kept`] on the file.
+    pub fn tell_kept(&self, url: &str, record: &WorktreeRecord) -> Changed<bool> {
+        self.change(|state| state.tell_kept(url, record))
+    }
+
+    /// [`SeenState::forget_worktree`] on the file.
+    pub fn forget_worktree(&self, url: &str, record: &WorktreeRecord) -> Changed<bool> {
+        self.change(|state| state.forget_worktree(url, record))
     }
 
     /// [`SeenState::mark_read`] on the file.

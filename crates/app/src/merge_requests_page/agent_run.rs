@@ -35,7 +35,7 @@ pub(super) fn offers(key: Key, cx: &App) -> Vec<Offer> {
     settings
         .agent_prompts(mine, request)
         .into_iter()
-        .map(|prompt| agent_prompt::offer(prompt, request, agent, program, cfg!(windows)))
+        .map(|prompt| agent_prompt::offer(prompt, mine, request, agent, program, cfg!(windows)))
         .collect()
 }
 

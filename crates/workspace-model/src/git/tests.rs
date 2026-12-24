@@ -2,6 +2,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::file_tree::without_verbatim_prefix;
 
 /// A fresh empty folder under the system temp dir, removed on drop.
 pub struct TempDir(pub PathBuf);
@@ -16,7 +17,9 @@ impl TempDir {
         );
         let path = std::env::temp_dir().join(name);
         fs::create_dir_all(&path).unwrap();
-        Self(path)
+        // As git prints it: the system's may be a short name (`RUNNER~1`) or go through a link.
+        let real = fs::canonicalize(&path).unwrap();
+        Self(without_verbatim_prefix(&real, cfg!(windows)))
     }
 }
 

@@ -215,6 +215,11 @@ pub struct Settings {
     /// (Settings → Merge Requests, Agent prompts; off by default: it changes a working tree).
     #[serde(deserialize_with = "lenient")]
     pub gitlab_checkout_branch: bool,
+    /// Whether a run in a project's folder opens in a git worktree of its own for the merge request
+    /// (Settings → Merge Requests, Agent prompts; off by default); used instead of
+    /// `gitlab_checkout_branch`.
+    #[serde(deserialize_with = "lenient")]
+    pub gitlab_run_in_worktree: bool,
     /// The prompt for Mine's "N threads to address" ([`PromptSlot`]); empty: no action.
     #[serde(deserialize_with = "lenient")]
     pub gitlab_prompt_mine_threads: String,

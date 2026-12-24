@@ -34,6 +34,27 @@ pub struct Checkout {
     pub error: Option<String>,
 }
 
+/// The option of `git switch` and `git merge` for [`IgnoredFiles::Keep`].
+pub(super) const KEEP_IGNORED: &str = "--no-overwrite-ignore";
+
+/// What a checkout does with an ignored file when the branch tracks one of that name.
+#[derive(Clone, Copy)]
+pub(super) enum IgnoredFiles {
+    /// Git's default: the branch's file replaces it.
+    Overwrite,
+    /// Git refuses, naming the file.
+    Keep,
+}
+
+impl IgnoredFiles {
+    fn option(self) -> Option<&'static str> {
+        match self {
+            Self::Overwrite => None,
+            Self::Keep => Some(KEEP_IGNORED),
+        }
+    }
+}
+
 impl Checkout {
     fn refused(reason: String) -> Self {
         Self {
@@ -52,28 +73,40 @@ pub fn check_out_branch(root: &Path, branch: &str) -> Checkout {
     if let Some(reason) = tree_blocker(root) {
         return Checkout::refused(reason);
     }
-    if let Err(err) = fetch_branch(root, branch) {
-        return Checkout::refused(format!("Couldn't fetch {branch} from {REMOTE}: {err}"));
+    if let Err(reason) = fetch_branch(root, branch) {
+        return Checkout::refused(reason);
     }
-    let plan = match read_branches(root) {
-        Ok(branches) => switch_plan(&branches, &BranchChoice::Remote(origin_branch(branch))),
-        Err(err) => return Checkout::refused(err.to_string()),
-    };
-    match plan {
-        SwitchPlan::Refuse(_) => Checkout::refused(format!(
+    check_out_fetched(root, branch, IgnoredFiles::Overwrite)
+}
+
+/// [`check_out_branch`] once `branch` is fetched, in a working tree known to have no changes.
+pub(super) fn check_out_fetched(root: &Path, branch: &str, ignored: IgnoredFiles) -> Checkout {
+    match plan_fetched(root, branch) {
+        Err(reason) => Checkout::refused(reason),
+        Ok(SwitchPlan::Run(args)) => switch_then_fast_forward(root, branch, args, ignored),
+        Ok(_) => fast_forward(root, branch, ignored),
+    }
+}
+
+/// How the working tree at `root` gets to fetched `branch`, or why it can't (never
+/// [`SwitchPlan::Refuse`]): a local branch of that name tracking something else, or diverged.
+pub(super) fn plan_fetched(root: &Path, branch: &str) -> Result<SwitchPlan, String> {
+    let branches = read_branches(root).map_err(|err| err.to_string())?;
+    let plan = switch_plan(&branches, &BranchChoice::Remote(origin_branch(branch)));
+    if matches!(plan, SwitchPlan::Refuse(_)) {
+        return Err(format!(
             "A local branch \"{branch}\" already exists and doesn't track {REMOTE}/{branch}: \
              rename it, or check the merge request out yourself."
-        )),
-        SwitchPlan::Nothing | SwitchPlan::Run(_) if diverged(root, branch) => {
-            Checkout::refused(format!(
-                "{branch} has diverged from {REMOTE}/{branch}: it can't be fast-forwarded, so \
-                 it wasn't switched to. Rebase or reset it yourself, or check the merge request \
-                 out yourself."
-            ))
-        }
-        SwitchPlan::Nothing => fast_forward(root, branch),
-        SwitchPlan::Run(args) => switch_then_fast_forward(root, branch, &args),
+        ));
     }
+    if diverged(root, branch) {
+        return Err(format!(
+            "{branch} has diverged from {REMOTE}/{branch}: it can't be fast-forwarded, so it \
+             wasn't switched to. Rebase or reset it yourself, or check the merge request out \
+             yourself."
+        ));
+    }
+    Ok(plan)
 }
 
 /// Whether local `branch` exists and neither it nor `origin/<branch>` contains the other: a
@@ -81,7 +114,7 @@ pub fn check_out_branch(root: &Path, branch: &str) -> Checkout {
 /// then reports its own error).
 fn diverged(root: &Path, branch: &str) -> bool {
     let local = format!("refs/heads/{branch}");
-    let remote = format!("refs/remotes/{REMOTE}/{branch}");
+    let remote = remote_reference(branch);
     let succeeds = |args: &[&str]| {
         let deadline = Instant::now() + CONFIG_TIMEOUT;
         let output = execute(root, args, None, Access::Read, deadline);
@@ -118,16 +151,25 @@ pub fn is_branch_name(name: &str) -> bool {
 fn origin_branch(branch: &str) -> RemoteBranch {
     RemoteBranch {
         name: format!("{REMOTE}/{branch}"),
-        reference: format!("refs/remotes/{REMOTE}/{branch}"),
+        reference: remote_reference(branch),
         branch: branch.to_string(),
     }
 }
 
-/// Fetch `branch` of `origin` into `refs/remotes/origin/<branch>`, failing rather than asking
-/// for a password or passphrase.
-fn fetch_branch(root: &Path, branch: &str) -> Result<(), GitError> {
-    let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
-    let args = ["fetch", "--no-tags", "--quiet", REMOTE, refspec.as_str()];
+/// Fetch `branch` of `origin` into `refs/remotes/origin/<branch>`, or why it couldn't.
+pub(super) fn fetch_branch(root: &Path, branch: &str) -> Result<(), String> {
+    let refspec = format!("+refs/heads/{branch}:{}", remote_reference(branch));
+    fetch(root, &refspec).map_err(|err| format!("Couldn't fetch {branch} from {REMOTE}: {err}"))
+}
+
+/// The remote-tracking reference of `origin`'s `branch`.
+pub(super) fn remote_reference(branch: &str) -> String {
+    format!("refs/remotes/{REMOTE}/{branch}")
+}
+
+/// Fetch `refspec` from `origin`, failing rather than asking for a password or passphrase.
+pub(super) fn fetch(root: &Path, refspec: &str) -> Result<(), GitError> {
+    let args = ["fetch", "--no-tags", "--quiet", REMOTE, refspec];
     let deadline = Instant::now() + FETCH_TIMEOUT;
     let env = fetch_env(root);
     execute_with_env(root, &args, &env, Access::Write, deadline)?.into_result()?;
@@ -188,9 +230,16 @@ fn ssh_program(command: &str) -> String {
 }
 
 /// Run a switch, then fast-forward the branch it checked out.
-fn switch_then_fast_forward(root: &Path, branch: &str, args: &[String]) -> Checkout {
-    match switch_branch(root, args) {
-        Ok(_) => fast_forward(root, branch),
+fn switch_then_fast_forward(
+    root: &Path,
+    branch: &str,
+    mut args: Vec<String>,
+    ignored: IgnoredFiles,
+) -> Checkout {
+    // Right after `switch`: a branch name may follow a `--`.
+    args.splice(1..1, ignored.option().map(str::to_string));
+    match switch_branch(root, &args) {
+        Ok(_) => fast_forward(root, branch, ignored),
         Err(err) => Checkout {
             ran: true,
             error: Some(err.to_string()),
@@ -200,9 +249,11 @@ fn switch_then_fast_forward(root: &Path, branch: &str, args: &[String]) -> Check
 
 /// Fast-forward the checked-out `branch` to `origin/<branch>`; nothing when it is up to date
 /// or ahead.
-fn fast_forward(root: &Path, branch: &str) -> Checkout {
-    let target = format!("refs/remotes/{REMOTE}/{branch}");
-    let args = ["merge", "--ff-only", "--quiet", target.as_str()];
+pub(super) fn fast_forward(root: &Path, branch: &str, ignored: IgnoredFiles) -> Checkout {
+    let target = remote_reference(branch);
+    let mut args = vec!["merge", "--ff-only", "--quiet"];
+    args.extend(ignored.option());
+    args.push(&target);
     let deadline = Instant::now() + MERGE_DEADLINE;
     let merged = execute(root, &args, None, Access::Write, deadline);
     let error = merged.and_then(|output| output.into_result()).err();
@@ -212,4 +263,4 @@ fn fast_forward(root: &Path, branch: &str) -> Checkout {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

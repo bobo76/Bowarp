@@ -820,19 +820,47 @@ on one waiting for your review: a new agent tab opens below the selected tab, in
 host when remote), and is selected, with the keyboard on its terminal; with a folder set for the
 merge request's project (Settings → Merge Requests, Subscribed projects) it opens in that folder on
 this machine: below the selected tab when that tab is in the same git repository (same top folder: a
-linked worktree is another one), else after the tabs of that repository in the group of its first
-tab in the sidebar (a collapsed group expands), else below the selected tab. A folder that no longer
-exists opens nothing and an error toast names it; the page stays behind its sidebar row. With
-**Check out the merge request's branch first** on (Settings → Merge Requests → Agent prompts), a run
-in a project's folder first fetches the merge request's branch from `origin` (never asking for a
-password or passphrase; given up after a minute) and switches to it there as the Git page's branch
-picker does: a new local branch tracking it, else the existing one, fast-forwarded. A static
-"Checking out <branch>…" toast shows meanwhile and the tab opens only once the branch is checked
-out. Busy tabs or unsaved files in that working tree are asked about first, as for a switch;
-uncommitted changes (never stashed or discarded), a failed fetch, a local branch of that name
-tracking something else or that diverged from `origin` (nothing is switched), a merge request from a
-fork or a folder outside any git repository open no tab and show an error toast with the reason (A
-again retries). The prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's
+linked worktree is another one, except those the app made for its merge requests), else after the
+tabs of that repository in the group of its first tab in the sidebar (a collapsed group expands),
+else below the selected tab. A folder that no longer exists opens nothing and an error toast names
+it; the page stays behind its sidebar row. With **Check out the merge request's branch first** on
+(Settings → Merge Requests → Agent prompts), a run in a project's folder first fetches the merge
+request's branch from `origin` (never asking for a password or passphrase; given up after a minute)
+and switches to it there as the Git page's branch picker does: a new local branch tracking it, else
+the existing one, fast-forwarded. A static "Checking out <branch>…" toast shows meanwhile and the
+tab opens only once the branch is checked out. Busy tabs or unsaved files in that working tree are
+asked about first, as for a switch; uncommitted changes (never stashed or discarded), a failed
+fetch, a local branch of that name tracking something else or that diverged from `origin` (nothing
+is switched), a merge request from a fork or a folder outside any git repository open no tab and
+show an error toast with the reason (A again retries).
+
+With **Run in a separate worktree** on (same settings, used instead of the checkout), a run in a
+project's folder opens in a git worktree of its own for the merge request, so uncommitted work in
+that folder stays as it is and blocks nothing: `mr-<iid>` in a folder named after the repository's
+main folder and beside it (`C:\dev\app` gives `C:\dev\app-worktrees\mr-112`), in the same subfolder
+when the project's folder is one. One you review, or one from a fork, gets the merge request's head
+without a local branch (fetched from `origin`, forks included); your own gets its branch, like the
+checkout, or opens where that branch is already checked out, as it is. Its tab goes with the
+project's tabs. A static "Preparing the worktree of !112…" toast shows meanwhile. A second run
+reuses the worktree and first brings it to the merge request's current head, after a question when a
+busy tab or an unsaved file is in it. Uncommitted changes in it, commits of its own that are neither
+pushed nor on a branch (also when its folder is gone: the toast names the commit and how to keep
+it), an ignored file the new head would overwrite, a failed fetch, or something else already at that
+place open no tab and show an error toast with the reason; nothing is ever stashed, reset or
+discarded. A new worktree has no ignored files (dependencies, `.env`).
+
+Once the merge request is merged or closed, the app removes the worktree it made by itself, at a
+check for merge requests, and the `-worktrees` folder once empty. **Ignored files in it (`.env`,
+build output, dependencies) are deleted with it**; a local branch stays. It is kept, and tried again
+at later checks, while a tab or an open file of this window is in it, or while it holds uncommitted
+changes (untracked files included), commits of its own that are neither pushed nor on a branch, an
+unfinished rebase, merge or bisect, or another git repository; the first time such work keeps it, a
+toast says why and where it is. Links to folders in it (a `node_modules` joined to another one) go,
+never what they lead to. When a program is using it, part of the folder may stay: a toast says so
+once, and you delete the rest. Nothing is ever forced. To keep a worktree, lock it
+(`git worktree lock <folder>`).
+
+The prompt is the agent's launch argument (Claude Code's prompt, Copilot CLI's
 `-i`), submitted once the agent is ready (after a folder-trust question, if any); it is used once,
 never saved in `tabs.json` nor reused by Restart or Duplicate. A merge request's values holding a
 control character, or a prompt starting with `-`, aren't run (an error toast); on Windows an agent
@@ -1182,26 +1210,26 @@ also when leaving Settings; changing the token resets them.
 **Subscribed projects** lists the projects subscribed on the current GitLab URL
 (`gitlab_subscriptions` in `settings.json`, per server URL, each project by id and path), each
 with its folder and a × that unsubscribes at once. The folder (`folder` in the project's entry)
-is where the project's agent runs open (see [Merge Requests page](#merge-requests-page)); empty,
-the selected tab's folder. **Browse…** opens the system folder dialog (when there is none, as on
-Linux without a desktop portal, a warning says to type the path). The line under it says what
-the folder holds, checked off the UI thread when saved and each time Settings show, never
-refusing it: the repository's top folder, or a warning: "Folder not found", "Not a git
-repository" (runs open there, below the selected tab), "Its origin is <path>, not this project"
-(a fork or mirror) or "It has no origin remote". With no folder set, the open local tabs' git
-repositories whose `origin` is the project on this server (ssh or https) are suggested ("Open
-in a tab: <folder>", the selected tab's first, "and N others" with all of them in the tooltip)
-with **Use** to set it. **Add projects…** opens the project picker (see
-[Merge Requests page](#merge-requests-page)), and needs the GitLab URL. A project renamed or
-moved on GitLab keeps its subscription and shows its new path once a search lists it. With the
-Merge Requests page switch off, the rows and the button are disabled and the subscriptions
-kept. **Check every** sets how often the subscribed projects' open merge requests are listed
-again, 1 to 60 minutes (5 by default; `gitlab_check_minutes`), disabled with the switch off.
-**Ignore comments from** (`gitlab_ignore_comments_from`, empty by default) lists usernames,
-separated by commas, whose comments don't count: bots such as SonarQube or CI ("sonarqube, ci-bot";
-whole usernames in any case, an "@" in front allowed; your own is without effect). See
-[Merge Requests page](#merge-requests-page). A change checks at once and reads every merge request
-again; it is disabled with the switch off, value kept.
+is where the project's agent runs open, or start from with a separate worktree (see [Merge Requests
+page](#merge-requests-page)); empty, the selected tab's folder. **Browse…** opens the system folder
+dialog (when there is none, as on Linux without a desktop portal, a warning says to type the path).
+The line under it says what the folder holds, checked off the UI thread when saved and each time
+Settings show, never refusing it: the repository's top folder, or a warning: "Folder not found",
+"Not a git repository" (runs open there, below the selected tab), "Its origin is <path>, not this
+project" (a fork or mirror) or "It has no origin remote". With no folder set, the open local tabs'
+git repositories whose `origin` is the project on this server (ssh or https) are suggested ("Open in
+a tab: <folder>", the selected tab's first, "and N others" with all of them in the tooltip) with
+**Use** to set it. **Add projects…** opens the project picker (see [Merge Requests
+page](#merge-requests-page)), and needs the GitLab URL. A project renamed or moved on GitLab keeps
+its subscription and shows its new path once a search lists it. With the Merge Requests page switch
+off, the rows and the button are disabled and the subscriptions kept. **Check every** sets how often
+the subscribed projects' open merge requests are listed again, 1 to 60 minutes (5 by default;
+`gitlab_check_minutes`), disabled with the switch off. **Ignore comments from**
+(`gitlab_ignore_comments_from`, empty by default) lists usernames, separated by commas, whose
+comments don't count: bots such as SonarQube or CI ("sonarqube, ci-bot"; whole usernames in any
+case, an "@" in front allowed; your own is without effect). See [Merge Requests
+page](#merge-requests-page). A change checks at once and reads every merge request again; it is
+disabled with the switch off, value kept.
 
 **Show reviewers** (`gitlab_show_reviewers`, off by default) says on each merge request's row who
 the reviewers assigned on GitLab are, you first and in bold; nothing when nobody is assigned (see
@@ -1230,8 +1258,12 @@ re-check** and **Reviewed by others** (`gitlab_prompt_review_waiting`,
 `{branch}` are filled in with the merge request's number, link, project path and source branch;
 other braces stay as written. Empty (the default): no Run for that state. **Check out the merge
 request's branch first** (`gitlab_checkout_branch`, off by default): a run in a project's folder
-checks the merge request's branch out there before its tab opens (see [Merge Requests
-page](#merge-requests-page)). Disabled with the Merge Requests page switch off, values kept.
+checks the merge request's branch out there before its tab opens. **Run in a separate worktree**
+(`gitlab_run_in_worktree`, off by default): it opens in a git worktree of its own for the merge
+request, beside that folder, instead; while on, the checkout switch is disabled, value kept. The app
+removes that worktree once the merge request is merged or closed, with the ignored files in it, such
+as `.env` and build output. See [Merge Requests page](#merge-requests-page). All are disabled with
+the Merge Requests page switch off, values kept.
 
 ### Remote hosts
 

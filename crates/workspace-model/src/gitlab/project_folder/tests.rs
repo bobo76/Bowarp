@@ -262,6 +262,24 @@ fn else_it_goes_after_the_repositorys_last_tab_in_the_first_ones_group() {
 }
 
 #[test]
+fn tabs_in_the_repositorys_merge_request_worktrees_count_as_its_own() {
+    let mut tabs = [
+        tab(1, None, Some("/src/other")),
+        tab(2, Some('a'), Some("/src/app-worktrees/mr-112")),
+        tab(3, Some('a'), Some("/src/app-worktrees-old")),
+        tab(4, None, None),
+    ];
+    let repo = Path::new("/src/app");
+    count_worktrees_as(&mut tabs, Path::new("/src/app-worktrees"), repo);
+    let tops = tabs.each_ref().map(|tab| tab.top.as_deref());
+    let other = Some(Path::new("/src/other"));
+    let old = Some(Path::new("/src/app-worktrees-old"));
+    assert_eq!(tops, [other, Some(repo), old, None]);
+    assert_eq!(tab_to_follow(&tabs, Some(1), repo), Some(2));
+    assert_eq!(tab_to_follow(&tabs, Some(2), repo), None);
+}
+
+#[test]
 fn with_no_tab_in_the_repository_the_selected_tab_decides() {
     let tabs = [
         tab(1, Some('a'), Some("/src/other")),

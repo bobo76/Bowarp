@@ -18,20 +18,20 @@ use crate::gitlab_connection::GitLabFetch;
 use crate::gitlab_token::CredentialStore;
 use crate::gitlab_token::tests::MemoryStore;
 
-const URL: &str = "https://gitlab.example.com";
+pub(super) const URL: &str = "https://gitlab.example.com";
 const TOKEN: &str = "glpat-secret";
 const USER: &str = r#"{"id":1,"username":"ada","name":"Ada"}"#;
-const FIVE_MINUTES: Duration = Duration::from_secs(300);
+pub(super) const FIVE_MINUTES: Duration = Duration::from_secs(300);
 
 /// GitLab's answers by path (404 otherwise), changed as a test goes, and the paths asked.
 #[derive(Clone, Default)]
-struct Server {
+pub(super) struct Server {
     replies: Arc<Mutex<HashMap<String, HttpOutcome>>>,
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl Server {
-    fn reply(&self, path: &str, outcome: HttpOutcome) {
+    pub(super) fn reply(&self, path: &str, outcome: HttpOutcome) {
         self.replies
             .lock()
             .unwrap()
@@ -48,7 +48,7 @@ impl Server {
     }
 
     /// Every path asked since the last call.
-    fn take_all(&self) -> Vec<String> {
+    pub(super) fn take_all(&self) -> Vec<String> {
         std::mem::take(&mut *self.requests.lock().unwrap())
     }
 
@@ -63,7 +63,7 @@ impl Server {
     }
 }
 
-fn status(status: u16) -> HttpOutcome {
+pub(super) fn status(status: u16) -> HttpOutcome {
     HttpOutcome::Answer {
         status,
         body: String::new(),
@@ -71,7 +71,7 @@ fn status(status: u16) -> HttpOutcome {
     }
 }
 
-fn ok(body: &str) -> HttpOutcome {
+pub(super) fn ok(body: &str) -> HttpOutcome {
     HttpOutcome::Answer {
         status: 200,
         body: body.to_owned(),
@@ -79,7 +79,7 @@ fn ok(body: &str) -> HttpOutcome {
     }
 }
 
-fn merge_request(iid: u64, author: u64, draft: bool) -> String {
+pub(super) fn merge_request(iid: u64, author: u64, draft: bool) -> String {
     format!(
         r#"{{"iid":{iid},"title":"MR {iid}","web_url":"{URL}/g/a/-/merge_requests/{iid}",
             "author":{{"id":{author},"name":"User {author}"}},"draft":{draft},
@@ -87,7 +87,7 @@ fn merge_request(iid: u64, author: u64, draft: bool) -> String {
     )
 }
 
-fn list(requests: &[String]) -> HttpOutcome {
+pub(super) fn list(requests: &[String]) -> HttpOutcome {
     ok(&format!("[{}]", requests.join(",")))
 }
 
@@ -99,7 +99,7 @@ fn project(id: u64) -> Project {
     }
 }
 
-fn path(id: u64) -> String {
+pub(super) fn path(id: u64) -> String {
     merge_requests::list_path(id, 1)
 }
 
@@ -132,7 +132,7 @@ const BOB_THREAD: &str = r#"[{"notes":[{"author":{"id":2},"created_at":"2026-12-
 
 /// Settings with `URL`, the switch on and `projects` subscribed; the token stored and read;
 /// GitLab answering the user and an empty list for each project.
-fn setup(cx: &mut TestAppContext, projects: &[u64]) -> Server {
+pub(super) fn setup(cx: &mut TestAppContext, projects: &[u64]) -> Server {
     setup_with_store(cx, projects).0
 }
 
@@ -161,12 +161,12 @@ fn setup_with_store(cx: &mut TestAppContext, projects: &[u64]) -> (Server, Arc<M
     (server, store)
 }
 
-fn start_polling(cx: &mut TestAppContext) {
+pub(super) fn start_polling(cx: &mut TestAppContext) {
     cx.update(start);
     cx.run_until_parked();
 }
 
-fn advance(cx: &mut TestAppContext, by: Duration) {
+pub(super) fn advance(cx: &mut TestAppContext, by: Duration) {
     cx.executor().advance_clock(by);
     cx.run_until_parked();
 }
@@ -784,7 +784,7 @@ fn start_reads_the_token_while_the_switch_is_on_and_a_project_is_subscribed(
 const BOB_COMMENT: &str = r#"[{"notes":[{"author":{"id":2,"name":"Bob"},
     "created_at":"2026-12-05T10:00:00Z","system":false}]}]"#;
 
-fn seen_dir(name: &str) -> std::path::PathBuf {
+pub(super) fn seen_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("agentws-poller-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
@@ -1033,7 +1033,7 @@ fn a_failed_pipeline_alerts_and_counts_even_when_the_review_read_fails(cx: &mut 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn limited() -> HttpOutcome {
+pub(super) fn limited() -> HttpOutcome {
     HttpOutcome::Answer {
         status: 429,
         body: String::new(),
@@ -1404,7 +1404,7 @@ fn subscribe_to(cx: &mut TestAppContext, id: u64) {
     cx.run_until_parked();
 }
 
-fn unsubscribe_from(cx: &mut TestAppContext, id: u64) {
+pub(super) fn unsubscribe_from(cx: &mut TestAppContext, id: u64) {
     cx.update(|cx| unsubscribe(URL, id, cx));
     cx.run_until_parked();
 }

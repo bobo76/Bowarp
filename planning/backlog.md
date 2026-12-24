@@ -9,17 +9,6 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
-### Merge Requests
-
-On the Merge Requests page, to shorten the wait between the steps of a review.
-
-#### C. Reacting to alerts
-
-- **Add a setting to run the agent in a separate git worktree**, so uncommitted work in the
-  project's folder doesn't block a review. An alternative to "Check out the merge request's branch
-  first", off by default. Settle first where the worktrees go, whether a second run on the same
-  merge request reuses its worktree, and when they are removed (never with uncommitted changes).
-
 ### General
 
 - **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)

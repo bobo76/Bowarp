@@ -468,6 +468,82 @@ fn a_file_from_before_the_count_reads_as_opened() {
     assert!(!seen.unopened && seen.reminded == 0 && !seen.reminder_unseen);
 }
 
+#[test]
+fn a_worktree_stays_recorded_once_its_merge_request_closed_or_its_project_is_unsubscribed() {
+    let dir = temp_dir("worktrees");
+    let file = SeenFile::new(dir.join("merge_requests.json"));
+    let record =
+        |iid: u64, path: &str| WorktreeRecord::new((APP, iid), "/dev/app".into(), path.into());
+    let first = record(1, "/dev/app-worktrees/mr-1");
+    assert!(file.record_worktree(URL, first.clone()).result);
+    assert!(!file.record_worktree(URL, first.clone()).result, "once");
+    let listed = polled(vec![request(APP, 1, BOB, false)], Vec::new());
+    file.check(URL, &listed, &Reminding::default());
+    file.check(URL, &polled(Vec::new(), Vec::new()), &Reminding::default());
+    file.forget_projects(URL, &[APP]);
+    let state = file.load().unwrap();
+    assert!(state.seen(URL, (APP, 1)).is_none(), "closed");
+    assert_eq!(state.worktrees(URL), std::slice::from_ref(&first));
+    assert!(state.worktrees("https://other.example.com").is_empty());
+
+    // Another one, then one made again at the first's path.
+    let second = record(2, "/dev/app-worktrees/mr-2");
+    let again = record(3, "/dev/app-worktrees/mr-1");
+    file.record_worktree(URL, second.clone());
+    file.record_worktree(URL, again.clone());
+    assert_eq!(file.load().unwrap().worktrees(URL), [second, again]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_closed_merge_requests_worktree_is_remembered_until_it_is_listed_again_or_gone() {
+    let mut state = SeenState::default();
+    let record = |iid: u64| {
+        let path = format!("/dev/app-worktrees/mr-{iid}");
+        WorktreeRecord::new((APP, iid), "/dev/app".into(), path.into())
+    };
+    state.record_worktree(URL, record(1));
+    state.record_worktree(URL, record(2));
+    let keys = BTreeSet::from([(APP, 1), (LIB, 2)]);
+    assert!(state.mark_closed(URL, &keys));
+    assert!(!state.mark_closed(URL, &keys), "once");
+    let closed = |state: &SeenState| -> Vec<bool> {
+        let worktrees = state.worktrees(URL).iter();
+        worktrees.map(|record| record.closed).collect()
+    };
+    assert_eq!(closed(&state), [true, false]);
+    let text = serde_json::to_string(&state).unwrap();
+    assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
+
+    // Told once, whatever is known of it since it was read.
+    assert!(state.tell_kept(URL, &record(1)));
+    assert!(!state.tell_kept(URL, &record(1)));
+    assert!(!state.tell_kept(URL, &record(3)), "not recorded");
+
+    let other = polled(vec![request(APP, 2, BOB, false)], Vec::new());
+    state.check(URL, &other, &Reminding::default());
+    assert_eq!(closed(&state), [true, false], "not listed");
+    let reopened = polled(vec![request(APP, 1, BOB, false)], Vec::new());
+    state.check(URL, &reopened, &Reminding::default());
+    assert_eq!(closed(&state), [false, false]);
+    assert!(!state.tell_kept(URL, &record(1)), "told already");
+
+    assert!(state.forget_worktree(URL, &record(1)));
+    assert!(!state.forget_worktree(URL, &record(1)));
+    assert_eq!(state.worktrees(URL), [record(2)]);
+}
+
+#[test]
+fn a_malformed_worktree_record_doesnt_lose_the_others() {
+    let good = r#"{"project_id": 10, "iid": 2, "main": "/dev/app", "path": "/dev/mr-2"}"#;
+    let text = format!(
+        r#"{{"instances": {{"{URL}": {{"worktrees": [{{"iid": "one"}}, {good}, null]}}}}}}"#
+    );
+    let state: SeenState = serde_json::from_str(&text).unwrap();
+    let iids: Vec<_> = state.worktrees(URL).iter().map(|known| known.iid).collect();
+    assert_eq!(iids, [2]);
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("agentws-seen-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

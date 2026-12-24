@@ -12,7 +12,7 @@ use super::status::{Change, DiffSide, FileStatus, Head};
 /// halfway leaves `.git/index.lock` behind, and every later git command fails until it is
 /// removed by hand. A slow hook or LFS filter is waited for. This only keeps the deadline
 /// arithmetic finite.
-const WRITE_DEADLINE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub(super) const WRITE_DEADLINE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How long finding a folder's repository waits for `git rev-parse`.
 const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
 /// At most this many lines of a failed commit's message are shown (a hook may print a lot).

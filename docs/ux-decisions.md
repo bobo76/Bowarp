@@ -779,11 +779,11 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   value) and filling it in silently (a second clone or worktree may be the one meant).
   [UX agent; line placement reworded: pipeline]
 - **The tab's place with a folder set**: the selected tab when it is in that repository (same
-  git top folder, so a linked worktree is another one) keeps today's rule; else the first tab
-  of that repository in sidebar order gives the group, the new tab going after the last tab of
-  that group in that repository, so a repository's tabs stay together; else the selected tab's
-  group, below it, as today. A collapsed group expands, as selecting a tab in it does. Groups
-  keep storing no folder. [UX agent]
+  git top folder, so a linked worktree is another one (except those the app made for its merge
+  requests)) keeps today's rule; else the first tab of that repository in sidebar order gives the
+  group, the new tab going after the last tab of that group in that repository, so a repository's
+  tabs stay together; else the selected tab's group, below it, as today. A collapsed group expands,
+  as selecting a tab in it does. Groups keep storing no folder. [UX agent]
 - **"Check out the merge request's branch first"**: one switch in the Agent prompts group, off
   by default (it changes a working tree), acting only on projects with a folder set. Rejected
   for now: a switch per project (a fourth control in each row); revisit if users ask. The run
@@ -798,6 +798,28 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   no picker to point at, and a local branch that diverged from `origin`, refused before any
   switch so the tree stays where it was) [pipeline]; A again retries. Tabs in that working tree re-read their
   branch, as after a Git page switch. [UX agent]
+- **"Run in a separate worktree"**: a second switch after it, off by default, which disables it
+  while on; rejected: one dropdown for both, replacing a shipped switch. For projects with a folder
+  set. One worktree per merge request, in "<project folder>-worktrees" beside it: same disk, short
+  paths, easy to find; rejected: the app's data folder. To review and forks get the merge request's
+  head without a branch; the user's own gets its branch, or opens where that branch is already
+  checked out. A second run reuses the worktree, brought up to date; with uncommitted changes or
+  unpushed commits in it, it is refused with the reason. Its tab goes with the project's tabs. [UX
+  agent] Its folder gone with commits only it held: refused, naming the commit and how to keep it;
+  an ignored file the new head tracks: refused, naming the file (the checkout in the project's
+  folder keeps git's default, which replaces it). [pipeline]
+- **A merge request's worktree is removed by itself once it is merged or closed**, only if the app
+  made it, no tab is in it and nothing is uncommitted or unpushed; else it is kept, said once in a
+  toast, and tried again later. Never forced; the branch stays. Rejected: a question, hours after
+  the work, and a menu item on a row that is gone by then. [UX agent] An unfinished rebase, merge or
+  bisect keeps it and is said too; a tab in it, or a removal git refuses, isn't. The toast follows
+  the alerts' switches, but shows also while the page does, which says nothing of it. Another git
+  repository anywhere in it keeps it, said the same way: it may be the user's work. Links to folders
+  are taken out first, never followed; rejected: keeping a worktree with links, as pnpm makes them.
+  "Made by the app" is a mark in the worktree's own git folder; without it, kept without a word. Its
+  folder gone: only the app's record is dropped, as the user may have moved it. Part of the folder
+  left because a program uses it: said once, "Delete <folder> yourself.", never tried again. A run
+  that would open in a worktree being removed is refused as while one is prepared. [pipeline]
 
 ## Remote hosts (Settings page)
 

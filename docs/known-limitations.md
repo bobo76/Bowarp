@@ -469,15 +469,38 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   check.
 - Merge request checkout ("Check out the merge request's branch first"): a merge request from a
   fork isn't checked out (its branch is in another project; an error toast says so): check it
-  out yourself or turn the switch off. The branch is always fetched from the `origin` remote,
-  whatever remote points at the project. A fetch needing a password, a passphrase or an unknown
-  host's confirmation fails instead of asking (ssh in batch mode); `GIT_SSH` alone (no
-  `GIT_SSH_COMMAND` or `core.sshCommand`) keeps ssh as configured, without batch mode; PuTTY's
-  `plink` gets `-batch` and TortoisePlink nothing (an `ssh.variant` override isn't read). A
-  branch whose local copy has diverged from `origin` is refused before switching (an error
-  toast says so, nothing changes, no tab opens): reconcile it yourself. A second
+  out yourself, turn the switch off, or turn on "Run in a separate worktree", which takes forks. The
+  branch is always fetched from the `origin` remote, whatever remote points at the project. A fetch
+  needing a password, a passphrase or an unknown host's confirmation fails instead of asking (ssh in
+  batch mode); `GIT_SSH` alone (no `GIT_SSH_COMMAND` or `core.sshCommand`) keeps ssh as configured,
+  without batch mode; PuTTY's `plink` gets `-batch` and TortoisePlink nothing (an `ssh.variant`
+  override isn't read). A branch whose local copy has diverged from `origin` is refused before
+  switching (an error toast says so, nothing changes, no tab opens): reconcile it yourself. A second
   run in the same folder is refused while the first checks out or asks, but only within one app
   instance.
+- Merge request worktrees ("Run in a separate worktree"): ignored files (dependencies, build output,
+  `.env`) and submodules' contents aren't in a worktree. An agent may ask to trust each new folder.
+  `origin` must be the project itself, not a fork of it: the merge request's number is looked up
+  there. A fetch has the checkout's limits above, and so has a second run (one app instance). While
+  your own branch is being rebased in another working tree, git refuses it to the worktree. A
+  worktree whose folder is gone is made again; if it was only renamed or moved, the old folder then
+  shares git's state with the new one, so put it back first when it has uncommitted changes. An
+  older version of the app writing `merge_requests.json` drops the list of the worktrees made.
+- Removing merge request worktrees: only those of subscribed projects, while the page is on, and
+  only the ones the app recorded and marked when it made them (not those made by a version without
+  the removal). Tabs of another app instance, other programs, and a tab whose shell doesn't report
+  its folder (cmd.exe) gone there with `cd` aren't seen. Kept without a word, until removed by hand
+  (`git worktree remove <folder>`): one with a submodule fetched or files in a submodule's folder, a
+  locked one, one with another worktree of the repository in it, one with files marked
+  `--skip-worktree` or `--assume-unchanged`, one with references of its own (`refs/worktree`), one
+  with a junction in place of a tracked folder, one with a folder that can't be read, one whose
+  merge request GitLab no longer shows (asked again every hour). Commits left behind on a detached
+  HEAD in it, on no branch, go with its reflog. A bare repository in an ignored folder isn't
+  recognized, and goes with it. On Windows, git deletes what a junction leads to when a program
+  makes that junction while git removes the worktree. The links to folders are taken out first, so a
+  removal git then refuses leaves the worktree without them. A worktree whose folder is gone is only
+  forgotten: git may still list it until `git worktree prune`. When the app is closed during a
+  removal that a program in the folder then stops halfway, nothing says that part of it is left.
 - Merge request count: it shows only after the first check of each run, and a merge request opened
   in another instance leaves this one's count at the next check. Your own new merge requests never
   count until someone else comments, their pipeline fails or they become ready to merge. Merge

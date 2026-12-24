@@ -5,6 +5,7 @@
 pub mod agent_prompt;
 pub mod alert_notice;
 pub mod approvals;
+pub mod closed_worktrees;
 pub mod connection;
 pub mod ignored_users;
 mod last_review;

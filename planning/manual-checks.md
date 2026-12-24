@@ -73,6 +73,29 @@ not what was already tested. Remove an entry once checked; a failed check become
   error. The switch row's hover, focus and disabled look (the page's switch off) in light and
   dark themes.
 
+- Merge request worktrees (a real GitLab over ssh and https, Windows included, with Claude Code and
+  Copilot CLI; gpui tests drove it against a local bare origin): with "Run in a separate worktree"
+  on and a project folder with uncommitted changes, A on a merge request to review, then on one from
+  a fork, shows "Preparing the worktree of !<iid>…", then the agent's tab in
+  `<folder>-worktrees/mr-<iid>` next to the project's tabs, the folder untouched; note whether the
+  agent asks to trust the new folder. After a push by the author, A again brings the worktree to it.
+  On one of your own, the agent can commit and push. In Settings → Merge Requests → Agent prompts,
+  turning the switch on disables "Check out the merge request's branch first" at once, its
+  description ending "Not used while Run in a separate worktree is on."; both rows' hover, focus and
+  disabled looks in light and dark themes.
+
+- Removing merge request worktrees (a real GitLab, Windows included; tests used a stand-in server
+  and local repositories): with a worktree made by a run, close its tab and merge the merge request:
+  at the next check its folder is gone, and "<folder>-worktrees" once empty, without a toast, also
+  with installed dependencies in it (long paths on Windows). With an untracked file in it: one toast
+  "Worktree of !<iid> kept: it has uncommitted changes (<folder>)", as a system notification too
+  with that switch on and the window inactive, not again at later checks nor after a restart; its
+  click shows the page. With the agent's tab still open: nothing, until it is closed. On Windows,
+  with dependencies installed by pnpm (junctions) and a `node_modules` joined to the project's own:
+  the worktree goes, the project's `node_modules` and pnpm's store stay whole. With a program
+  running in the worktree outside the app: one toast "Worktree of !<iid> only partly removed: a
+  program was using it. Delete <folder> yourself.", not again at later checks.
+
 - Merge request agent prompts (a real GitLab, Claude Code and Copilot CLI; tests checked the
   launch arguments with a stand-in session, nothing ran a real agent): set To review's "Waiting
   for review" to `/gitlab-mr-review !{iid}`; right-click a merge request waiting for your review

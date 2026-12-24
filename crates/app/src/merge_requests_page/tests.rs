@@ -1323,6 +1323,8 @@ fn review(prompt: &str) -> AgentRun {
         agent: workspace_model::agents::CLAUDE,
         prompt: prompt.to_owned(),
         project_id: 3,
+        iid: 1,
+        mine: false,
         branch: String::new(),
         from_fork: false,
     }
@@ -1414,19 +1416,22 @@ fn open_with_two_prompts(cx: &mut TestAppContext) -> Harness {
     h
 }
 
+fn fix(prompt: &str) -> AgentRun {
+    AgentRun {
+        mine: true,
+        ..review(prompt)
+    }
+}
+
 #[gpui::test]
 fn a_runs_the_first_prompt_set_of_those_that_apply(cx: &mut TestAppContext) {
     let mut h = open_with_two_prompts(cx);
     let runs = runs(&mut h);
     h.press("down a");
-    assert_eq!(*runs.borrow(), [review("rebase !1")]);
+    assert_eq!(*runs.borrow(), [fix("rebase !1")]);
     set_slot_prompt(&mut h, PromptSlot::MineConflicts, "");
     h.press("a");
-    assert_eq!(
-        runs.borrow().last(),
-        Some(&review("fix !1")),
-        "the next set"
-    );
+    assert_eq!(runs.borrow().last(), Some(&fix("fix !1")), "the next set");
     set_slot_prompt(&mut h, PromptSlot::MinePipeline, "");
     set_slot_prompt(&mut h, PromptSlot::MineReady, "merge !{iid}");
     h.press("a");
@@ -1444,7 +1449,7 @@ fn the_row_menu_offers_each_prompt_that_applies_in_order(cx: &mut TestAppContext
         h.cx.simulate_keystrokes(keys);
         h.cx.run_until_parked();
     }
-    assert_eq!(*runs.borrow(), [review("rebase !1"), review("fix !1")]);
+    assert_eq!(*runs.borrow(), [fix("rebase !1"), fix("fix !1")]);
 }
 
 /// The ages and the snoozes' words follow the clock, which notifies nobody.

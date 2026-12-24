@@ -4,7 +4,7 @@ use super::*;
 use crate::git::tests::{TempDir, git, init_repo};
 
 /// A bare "origin" with `main` and `feature` (one commit ahead), and a clone of it on `main`.
-fn origin_and_clone() -> Option<(TempDir, TempDir)> {
+pub fn origin_and_clone() -> Option<(TempDir, TempDir)> {
     let work = init_repo()?;
     commit(&work.0, "a.txt");
     assert!(git(&work.0, &["switch", "-q", "-c", "feature"]));
@@ -35,13 +35,13 @@ fn origin_and_clone() -> Option<(TempDir, TempDir)> {
 }
 
 /// Add and commit file `name` in `repo`.
-fn commit(repo: &Path, name: &str) {
+pub fn commit(repo: &Path, name: &str) {
     fs::write(repo.join(name), format!("{name}\n")).unwrap();
     assert!(git(repo, &["add", "."]));
     assert!(git(repo, &["commit", "-q", "-m", name]));
 }
 
-fn head_of(repo: &Path, reference: &str) -> String {
+pub fn head_of(repo: &Path, reference: &str) -> String {
     let output = std::process::Command::new("git")
         .args(["rev-parse", reference])
         .current_dir(repo)
@@ -55,7 +55,7 @@ fn current_branch(root: &Path) -> String {
 }
 
 /// Push a new commit adding file `name` to `origin`'s `feature` from another clone.
-fn advance_origin_feature(origin: &TempDir, name: &str) {
+pub fn advance_origin_feature(origin: &TempDir, name: &str) {
     let other = TempDir::new();
     fs::remove_dir_all(&other.0).unwrap();
     let args = [
@@ -105,6 +105,23 @@ fn an_existing_tracking_branch_is_switched_to_and_fast_forwarded() {
     advance_origin_feature(&origin, "d.txt");
     assert_eq!(check_out_branch(&clone.0, "feature").error, None);
     assert_eq!(head_of(&clone.0, "HEAD"), head_of(&origin.0, "feature"));
+}
+
+#[test]
+fn an_ignored_file_the_branch_tracks_is_replaced_as_git_does_by_default() {
+    let Some((origin, clone)) = origin_and_clone() else {
+        return;
+    };
+    let exclude = clone.0.join(".git").join("info").join("exclude");
+    fs::write(exclude, "b.txt\nc.txt\n").unwrap();
+    let replaced = |name: &str| {
+        fs::write(clone.0.join(name), "mine").unwrap();
+        assert_eq!(check_out_branch(&clone.0, "feature").error, None);
+        fs::read_to_string(clone.0.join(name)).unwrap() != "mine"
+    };
+    assert!(replaced("b.txt"), "by the switch");
+    advance_origin_feature(&origin, "c.txt");
+    assert!(replaced("c.txt"), "by the fast-forward");
 }
 
 #[test]

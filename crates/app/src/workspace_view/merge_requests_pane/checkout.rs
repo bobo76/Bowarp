@@ -87,9 +87,10 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Take the working tree at `top` for one checkout; `None` while another has it: both would
-    /// succeed, and the first run's agent work on the second's branch.
-    fn claim_working_tree(&mut self, top: &Path) -> Option<Arc<()>> {
+    /// Take the working tree at `top` (made or not) for one run, or its removal; `None` while
+    /// another has it: two runs would both succeed, the first one's agent working on the second's
+    /// branch.
+    pub(super) fn claim_working_tree(&mut self, top: &Path) -> Option<Arc<()>> {
         let checkouts = &mut self.merge_requests.checkouts;
         checkouts.retain(|_, claim| claim.strong_count() > 0);
         if checkouts.contains_key(top) {
@@ -98,6 +99,12 @@ impl WorkspaceView {
         let claim = Arc::new(());
         checkouts.insert(top.to_path_buf(), Arc::downgrade(&claim));
         Some(claim)
+    }
+
+    /// Whether a run, or its removal, has the working tree at `top`.
+    pub(super) fn is_claimed(&self, top: &Path) -> bool {
+        let claim = self.merge_requests.checkouts.get(top);
+        claim.is_some_and(|claim| claim.strong_count() > 0)
     }
 
     /// Say why the working tree can't switch, or ask about what is in use in it, or check out.
