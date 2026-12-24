@@ -784,3 +784,15 @@ Remote hosts, folder choice in the `+` menu (Windows app, Linux host):
   folder gives the server's error toast; the new tab gets the keyboard once it opens.
 - `settings.json`: the host gets `last_folder` and `last_program`, and keeps them when edited
   on the settings page.
+
+- Tabs starting in the background (Windows and Linux; tests used stand-in sessions and programs
+  that don't exist): with many saved tabs, the window shows at once with all of them, the selected
+  one usable first, and each fills in with its folder and branch; clicking one still waiting starts
+  it; text typed right after opening a tab reaches the shell; a tab with a folder on a slow share
+  shows "Starting…" centered in the terminal, readable in light and dark themes; a Copilot tab still
+  reports its status; Restart, Resume and an agent's exit to a shell switch without a visible flash;
+  closing the window while tabs still start leaves no process and reopens them all next time.
+
+- Cached file explorer and Merge Requests page (tests counted draws and checked the known inputs):
+  hover, selection, rename field, menus, scrolling, resizing the panes, a theme change and the
+  panel opacity all show at once in both.

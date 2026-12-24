@@ -5,6 +5,14 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Startup and new tabs: the window opens without waiting for the saved tabs' programs, which start
+  one after the other in the background, the selected tab's first. A new or restarted tab no
+  longer freezes the window while its program starts; a slow start shows "Starting…" in the tab.
+
+- Less work while agents and builds run: the file explorer and the Merge Requests page are no
+  longer drawn again with every terminal update, an agent animating its title redraws nothing
+  when the tab has its own name, and `git status` runs less often in large repositories.
+
 - File viewer: a file renamed in the explorer stays open under its new name, unsaved edits
   included; saving no longer brings the old file back. New lines in a file with Windows line
   endings are saved with them. JSON and Gherkin files starting with a byte order mark are shown

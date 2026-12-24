@@ -22,7 +22,7 @@ impl TerminalView {
         matches!(self.process, ProcessState::Exited(_))
     }
 
-    /// Marks a restart that runs off this thread (a remote tab's) as under way; `false`
+    /// Marks a restart, which runs off this thread, as under way; `false`
     /// (nothing done) unless [`Self::can_restart`].
     pub fn begin_restart(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_restart() {

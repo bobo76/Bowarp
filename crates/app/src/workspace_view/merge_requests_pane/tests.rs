@@ -749,9 +749,9 @@ fn a_run_with_a_project_folder_opens_there_after_that_repositorys_tabs(
     let (first, in_repo, other, group) = h.cx.update(|window, cx| {
         workspace.update(cx, |w, cx| {
             let first = w.tabs[0].id;
-            w.open_tab(shell_in(&inside), window, cx).unwrap();
+            w.open_tab_or_notify(shell_in(&inside), window, cx);
             let in_repo = w.tabs.last().unwrap().id;
-            w.open_tab(shell_in(&elsewhere), window, cx).unwrap();
+            w.open_tab_or_notify(shell_in(&elsewhere), window, cx);
             let other = w.tabs.last().unwrap().id;
             let group = w.layout.new_group_with(in_repo, "G").unwrap();
             w.layout.move_to_group(other, group);

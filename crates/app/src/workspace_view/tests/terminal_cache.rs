@@ -44,7 +44,7 @@ impl CacheHarness {
                 )
             });
             workspace.update(cx, |workspace, cx| {
-                workspace.open_tab(spec, window, cx).unwrap();
+                workspace.open_tab_or_notify(spec, window, cx);
             });
             *capture.borrow_mut() = Some(workspace.clone());
             Root::new(workspace, window, cx)

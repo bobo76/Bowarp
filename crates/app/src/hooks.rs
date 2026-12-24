@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use agent_status::{AGENT_ENV, HookMessage, HookServer, PIPE_ENV, SESSION_ENV, default_pipe_name};
@@ -66,12 +67,74 @@ pub struct AgentHooks {
     server: HookServer,
     hook_program: PathBuf,
     artifacts: HashMap<AgentId, PathBuf>,
+    /// Held while plugin folders are written or removed, so neither on the UI thread.
+    removed: Arc<Mutex<RemovedPlugins>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The sessions whose plugin folders are gone for good: one still starting must not write its
+/// own after that.
+#[derive(Default)]
+struct RemovedPlugins {
+    sessions: HashSet<u64>,
+    /// The app is quitting.
+    all: bool,
+}
+
+#[derive(Default)]
 pub struct HookAttachment {
     pub reporting: HookReporting,
-    pub diagnostics: Vec<String>,
+    /// The plugin folders the launch now names, to write before its program starts.
+    pub plugins: Option<PluginFiles>,
+}
+
+/// A session's plugin folders, one per agent that takes one, not written yet.
+pub struct PluginFiles {
+    session: u64,
+    hook_program: PathBuf,
+    /// Each agent's folder of plugins, which holds one per session.
+    roots: Vec<(AgentId, PathBuf)>,
+    removed: Arc<Mutex<RemovedPlugins>>,
+}
+
+impl PluginFiles {
+    /// Write the folders, off the UI thread (the disk may be slow); nothing once the session
+    /// was removed. `spec` starts without a folder that can't be written; in an agent's tab
+    /// the returned warning says so.
+    pub fn write(&self, spec: &mut LaunchSpec) -> Option<String> {
+        let removed = self.removed.lock().unwrap_or_else(PoisonError::into_inner);
+        if removed.all || removed.sessions.contains(&self.session) {
+            return None;
+        }
+        let mut warning = None;
+        for (agent, root) in &self.roots {
+            let Err(error) = self.write_plugin(*agent, root) else {
+                continue;
+            };
+            remove_artifact(&root.join(self.session.to_string()));
+            if spec.kind.agent().is_none() {
+                spec.env.remove(agent.hook_artifact_plan().shell_env);
+                log::warn!("{} hooks unavailable in shells: {error}", agent.label());
+                continue;
+            }
+            // The launch flag and the folder, which `attach` put first.
+            spec.args.drain(..2);
+            warning = Some(format!(
+                "{} hooks unavailable; using progress: {error}",
+                agent.label()
+            ));
+        }
+        warning
+    }
+
+    fn write_plugin(&self, agent: AgentId, root: &Path) -> io::Result<()> {
+        create_private_dir(root)?;
+        let plugin = root.join(self.session.to_string());
+        create_private_dir(&plugin)?;
+        for file in agent.hook_artifact(&self.hook_program)? {
+            write_private(&plugin.join(file.name), file.contents.as_bytes())?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -132,18 +195,23 @@ impl AgentHooks {
             server,
             hook_program,
             artifacts,
+            removed: Arc::default(),
         })
     }
 
     /// Attach the provider's declared reporting artifact without changing user arguments. A
     /// shell with integration (attach that first) gets every agent's hooks in its environment
-    /// instead ([`Self::attach_shell`]).
+    /// instead ([`Self::attach_shell`]). Writes nothing: see [`HookAttachment::plugins`].
     pub fn attach(&self, session: u64, spec: &mut LaunchSpec) -> HookAttachment {
         let Some(agent) = spec.kind.agent() else {
-            if spec.mark_token.is_some() {
-                self.attach_shell(session, spec);
+            if spec.mark_token.is_none() {
+                return HookAttachment::default();
             }
-            return HookAttachment::default();
+            self.attach_shell(session, spec);
+            return HookAttachment {
+                reporting: HookReporting::None,
+                plugins: self.plugin_files(session, self.artifacts.keys().copied()),
+            };
         };
         spec.env.insert(SESSION_ENV.into(), session.to_string());
         spec.env
@@ -156,28 +224,11 @@ impl AgentHooks {
                 self.hook_program.to_string_lossy().into_owned(),
             );
         }
-        let path = match self.artifact(agent, session) {
-            Ok(path) => path,
-            Err(error) => {
-                self.remove_session(session);
-                let fallback = match agent.activity() {
-                    ActivityPolicy::FullHooks => "using output activity",
-                    ActivityPolicy::ProgressWithAttentionHooks => "using progress",
-                };
-                return HookAttachment {
-                    reporting: HookReporting::None,
-                    diagnostics: vec![format!(
-                        "{} hooks unavailable; {fallback}: {error}",
-                        agent.label()
-                    )],
-                };
-            }
-        };
         spec.args.splice(
             0..0,
             [
                 agent.hook_artifact_plan().launch_flag.into(),
-                path.to_string_lossy().into_owned(),
+                self.artifact(agent, session),
             ],
         );
         let reporting = match agent.activity() {
@@ -186,14 +237,14 @@ impl AgentHooks {
         };
         HookAttachment {
             reporting,
-            diagnostics: Vec::new(),
+            plugins: self.plugin_files(session, [agent]),
         }
     }
 
     /// What an agent tab gets, without the launch flag: the session, the socket, the hook
     /// program and each agent's artifact path in its own variable (`shell_env`), for an agent
     /// started at the prompt to run in place (its `N` mark). No agent variable: the hook program
-    /// reads the event name leniently. An artifact that could not be made is left out.
+    /// reads the event name leniently.
     fn attach_shell(&self, session: u64, spec: &mut LaunchSpec) {
         spec.env.insert(SESSION_ENV.into(), session.to_string());
         spec.env
@@ -203,36 +254,43 @@ impl AgentHooks {
             self.hook_program.to_string_lossy().into_owned(),
         );
         for &agent in self.artifacts.keys() {
-            match self.artifact(agent, session) {
-                Ok(path) => {
-                    spec.env.insert(
-                        agent.hook_artifact_plan().shell_env.into(),
-                        path.to_string_lossy().into_owned(),
-                    );
-                }
-                Err(error) => log::warn!("{} hooks unavailable in shells: {error}", agent.label()),
+            spec.env.insert(
+                agent.hook_artifact_plan().shell_env.into(),
+                self.artifact(agent, session),
+            );
+        }
+    }
+
+    /// Where the agent's hook artifact for `session` is: the shared settings file, or the
+    /// session's own plugin folder.
+    fn artifact(&self, agent: AgentId, session: u64) -> String {
+        let path = &self.artifacts[&agent];
+        match agent.hook_artifact_kind() {
+            HookArtifactKind::SettingsFile => path.to_string_lossy().into_owned(),
+            HookArtifactKind::PluginDirectory => {
+                let plugin = path.join(session.to_string());
+                plugin.to_string_lossy().into_owned()
             }
         }
     }
 
-    /// The agent's hook artifact for `session`: the shared settings file, or the session's own
-    /// plugin folder, made now.
-    fn artifact(&self, agent: AgentId, session: u64) -> io::Result<PathBuf> {
-        match agent.hook_artifact_kind() {
-            HookArtifactKind::SettingsFile => Ok(self.artifacts[&agent].clone()),
-            HookArtifactKind::PluginDirectory => self.plugin(agent, session),
-        }
-    }
-
-    fn plugin(&self, agent: AgentId, session: u64) -> io::Result<PathBuf> {
-        let plugin_root = &self.artifacts[&agent];
-        create_private_dir(plugin_root)?;
-        let plugin = plugin_root.join(session.to_string());
-        create_private_dir(&plugin)?;
-        for file in agent.hook_artifact(&self.hook_program)? {
-            write_private(&plugin.join(file.name), file.contents.as_bytes())?;
-        }
-        Ok(plugin)
+    /// The plugin folders `session` needs for `agents`, if any.
+    fn plugin_files(
+        &self,
+        session: u64,
+        agents: impl IntoIterator<Item = AgentId>,
+    ) -> Option<PluginFiles> {
+        let roots: Vec<_> = agents
+            .into_iter()
+            .filter(|agent| agent.hook_artifact_kind() == HookArtifactKind::PluginDirectory)
+            .map(|agent| (agent, self.artifacts[&agent].clone()))
+            .collect();
+        (!roots.is_empty()).then(|| PluginFiles {
+            session,
+            hook_program: self.hook_program.clone(),
+            roots,
+            removed: self.removed.clone(),
+        })
     }
 
     /// Remove a session's plugin after its process exits or its tab closes, on a thread of its
@@ -246,15 +304,22 @@ impl AgentHooks {
             .filter(|(agent, _)| agent.hook_artifact_kind() == HookArtifactKind::PluginDirectory)
             .map(|(_, path)| path.join(session.to_string()))
             .collect();
+        let removed = self.removed.clone();
         thread::Builder::new()
             .name("agentws-remove-plugin".into())
-            .spawn(move || plugins.iter().for_each(|plugin| remove_artifact(plugin)))
+            .spawn(move || {
+                let mut removed = removed.lock().unwrap_or_else(PoisonError::into_inner);
+                removed.sessions.insert(session);
+                plugins.iter().for_each(|plugin| remove_artifact(plugin));
+            })
             .inspect_err(|err| log::warn!("no thread to remove plugin directory: {err}"))
             .ok()
     }
 
     /// Delete the app-owned settings and plugins when all sessions are shutting down.
     pub fn remove_settings(&self) {
+        let mut removed = self.removed.lock().unwrap_or_else(PoisonError::into_inner);
+        removed.all = true;
         for (agent, path) in &self.artifacts {
             match agent.hook_artifact_kind() {
                 HookArtifactKind::PluginDirectory => remove_artifact(path),

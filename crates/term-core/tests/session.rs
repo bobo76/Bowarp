@@ -8,7 +8,9 @@ use term_core::alacritty_terminal::index::{Column, Line, Point, Side};
 use term_core::alacritty_terminal::selection::SelectionType;
 use term_core::alacritty_terminal::term::ClipboardType;
 use term_core::alacritty_terminal::vte::ansi::Rgb;
-use term_core::{LaunchSpec, Palette, Session, SessionEvent, SessionKind, TermDimensions};
+use term_core::{
+    LaunchSpec, Palette, Session, SessionEvent, SessionKind, SessionStart, TermDimensions,
+};
 use workspace_model::ProgressState;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -316,4 +318,52 @@ fn process_exists(pid: u32) -> bool {
         .args(["-0", &pid.to_string()])
         .status()
         .is_ok_and(|status| status.success())
+}
+
+fn prepare_sh(script: &str) -> (Session, SessionStart, LaunchSpec, Receiver<SessionEvent>) {
+    let spec = LaunchSpec::new(
+        SessionKind::Shell,
+        Some("sh".into()),
+        vec!["-c".into(), script.into()],
+        None,
+    );
+    let (tx, rx) = mpsc::channel();
+    let callback = Arc::new(move |event| {
+        let _ = tx.send(event);
+    });
+    let size = TermDimensions::new(80, 24);
+    let (session, start) = Session::prepare(1, spec.kind, size, Palette::default(), callback);
+    (session, start, spec, rx)
+}
+
+#[test]
+fn a_session_can_be_typed_in_and_resized_before_its_program_starts() {
+    let (session, start, spec, rx) = prepare_sh("read line; echo \"got $line\"; stty size");
+    session.write(b"early\r".as_slice());
+    session.resize(TermDimensions::new(50, 10));
+    start.run(&spec).unwrap();
+    wait_for_exit(&rx);
+    let text = session.visible_text().join("\n");
+    assert!(text.contains("got early"), "{text}");
+    assert!(text.contains("10 50"), "{text}");
+}
+
+#[test]
+fn a_session_dropped_before_its_start_runs_nothing() {
+    let marker = std::env::temp_dir().join(format!("agentws-late-start-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let (session, start, spec, _rx) = prepare_sh(&format!("touch '{}'", marker.display()));
+    drop(session);
+    start.run(&spec).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn a_failed_start_is_reported() {
+    let (session, start, mut spec, _rx) = prepare_sh("");
+    spec.program = Some("/nonexistent/agentws-missing".into());
+    assert!(start.run(&spec).is_err());
+    session.write(b"x".as_slice());
+    assert!(!session.has_exited());
 }

@@ -28,7 +28,7 @@ pub use prompt::{ExecutedCommand, OutputTap, PromptEvent, PromptInput};
 pub use search::{SearchRefresh, TerminalSearch};
 pub use session::{
     EventCallback, FolderProbe, RemoteLink, Session, SessionEvent, SessionFeed, SessionListener,
-    TermDimensions,
+    SessionStart, TermDimensions,
 };
 pub use snapshot::snapshot;
 pub use workspace_model::SessionKind;

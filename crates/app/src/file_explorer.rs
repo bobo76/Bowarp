@@ -2133,7 +2133,11 @@ mod tests {
         let runs = |cx: &VisualTestContext| explorer.read_with(cx, |e, _| e.status_runs);
         let ran = runs(&cx);
         let reread = |explorer: &mut FileExplorer, cx: &mut Context<FileExplorer>| {
-            explorer.reread(HashSet::from([folder.clone()]), &[file.clone()], cx);
+            explorer.reread(
+                HashSet::from([folder.clone()]),
+                std::slice::from_ref(&file),
+                cx,
+            );
         };
 
         fs::write(&file, "changed").unwrap();

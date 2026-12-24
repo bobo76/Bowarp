@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -119,12 +120,55 @@ impl Dimensions for TermDimensions {
     }
 }
 
+/// The program on this machine, for a session whose program doesn't run elsewhere.
+enum Program {
+    /// Not started yet ([`SessionStart::run`]): what is typed meanwhile waits for it.
+    Starting(Vec<Cow<'static, [u8]>>),
+    Running(RunningProgram),
+    /// It never started, or the session was dropped.
+    Gone,
+}
+
+struct RunningProgram {
+    sender: EventLoopSender,
+    /// Process id of the program started in the pty, when the platform reports one.
+    child_pid: Option<u32>,
+    io_thread: JoinHandle<(EventLoop<SessionPty, SessionListener>, State)>,
+}
+
+impl RunningProgram {
+    fn send(&self, message: Msg) {
+        if let Err(err) = self.sender.send(message) {
+            log::debug!("pty message dropped: {err}");
+        }
+    }
+
+    /// Hang up the program, and kill it when it ignores that.
+    fn end(self) {
+        self.send(Msg::Shutdown);
+        // Dropping the pty sends SIGHUP and then waits for the child with no time limit, so reap
+        // it off the caller's (UI) thread, and kill a child that ignores the hangup.
+        let (reaped_tx, reaped_rx) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            drop(self.io_thread.join());
+            drop(reaped_tx);
+        });
+        let child_pid = self.child_pid;
+        thread::spawn(move || {
+            if reaped_rx.recv_timeout(EXIT_GRACE) == Err(RecvTimeoutError::Timeout) {
+                kill_child(child_pid);
+            }
+        });
+    }
+}
+
 /// State shared between the [`Session`] handle and its I/O thread.
 struct Shared {
     callback: EventCallback,
     /// Replaced when the user picks other terminal colors (`Session::set_palette`).
     palette: Mutex<Palette>,
-    sender: OnceLock<EventLoopSender>,
+    /// Never held while taking the terminal lock: the I/O thread writes under that one.
+    program: Mutex<Program>,
     /// Set for a session whose program runs elsewhere ([`Session::remote`]).
     link: Option<Box<dyn RemoteLink>>,
     size: Mutex<TermDimensions>,
@@ -162,7 +206,7 @@ impl Shared {
         Self {
             callback,
             palette: Mutex::new(palette),
-            sender: OnceLock::new(),
+            program: Mutex::new(Program::Starting(Vec::new())),
             link,
             size: Mutex::new(size),
             wakeup_pending: AtomicBool::new(false),
@@ -195,11 +239,10 @@ impl Shared {
             link.write(bytes);
             return;
         }
-        let Some(sender) = self.sender.get() else {
-            return;
-        };
-        if let Err(err) = sender.send(Msg::Input(bytes)) {
-            log::debug!("pty write dropped: {err}");
+        match &mut *self.program.lock().unwrap() {
+            Program::Starting(typed) => typed.push(bytes),
+            Program::Running(program) => program.send(Msg::Input(bytes)),
+            Program::Gone => {}
         }
     }
 
@@ -376,20 +419,138 @@ fn current_dir(shared: &Shared) -> Option<PathBuf> {
     shared.prompt.folder()
 }
 
-/// A running child process attached to a pty and a terminal emulator.
+/// A child process attached to a pty and a terminal emulator, running or about to
+/// ([`Session::prepare`]).
 pub struct Session {
     id: u64,
     kind: SessionKind,
-    /// Process id of the program started in the pty, when the platform reports one.
-    child_pid: Option<u32>,
     term: Arc<FairMutex<Term<SessionListener>>>,
     shared: Arc<Shared>,
-    io_thread: Option<JoinHandle<(EventLoop<SessionPty, SessionListener>, State)>>,
 }
 
 type SessionPty = MarkedPty<tty::Pty, SessionListener>;
 
+/// Starts the program of a prepared session ([`Session::prepare`]).
+pub struct SessionStart {
+    id: u64,
+    term: Arc<FairMutex<Term<SessionListener>>>,
+    shared: Arc<Shared>,
+}
+
+impl SessionStart {
+    /// Create the pty and start `spec` in it. Takes tens of milliseconds, or far more in a slow
+    /// folder: call it off the UI thread. A session dropped before or meanwhile leaves nothing
+    /// running, which is not an error.
+    pub fn run(self, spec: &LaunchSpec) -> io::Result<()> {
+        self.run_with_tap(spec, None)
+    }
+
+    fn run_with_tap(self, spec: &LaunchSpec, tap: Option<OutputTap>) -> io::Result<()> {
+        let started = self.start(spec, tap);
+        if started.is_err() {
+            *self.shared.program.lock().unwrap() = Program::Gone;
+        }
+        started
+    }
+
+    fn start(&self, spec: &LaunchSpec, tap: Option<OutputTap>) -> io::Result<()> {
+        let shared = &self.shared;
+        if matches!(*shared.program.lock().unwrap(), Program::Gone) {
+            return Ok(());
+        }
+        let size = *shared.size.lock().unwrap();
+        let options = pty_options(spec);
+        let pty = tty::new(&options, size.window_size(), self.id)?;
+        let child_pid = child_pid(&pty);
+        if let Some(pid) = child_pid {
+            shared.prompt.set_child_pid(pid);
+        }
+        let progress_callback = shared.callback.clone();
+        let pty = MarkedPty::new(
+            pty,
+            self.term.clone(),
+            shared.prompt.clone(),
+            spec.mark_token.as_deref(),
+            Box::new(move |state| {
+                let at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_micros() as u64);
+                progress_callback(SessionEvent::ProgressChanged { state, at });
+            }),
+            tap,
+        );
+        let listener = SessionListener(shared.clone());
+        let event_loop = EventLoop::new(
+            self.term.clone(),
+            listener,
+            pty,
+            options.drain_on_exit,
+            false,
+        )?;
+        // Held until the program is known as running: the I/O thread's first answers wait.
+        let mut state = shared.program.lock().unwrap();
+        let program = RunningProgram {
+            sender: event_loop.channel(),
+            child_pid,
+            io_thread: event_loop.spawn(),
+        };
+        let Program::Starting(typed) = &mut *state else {
+            drop(state);
+            program.end();
+            return Ok(());
+        };
+        let resized = *shared.size.lock().unwrap();
+        if resized != size {
+            program.send(Msg::Resize(resized.window_size()));
+        }
+        for bytes in typed.drain(..) {
+            program.send(Msg::Input(bytes));
+        }
+        *state = Program::Running(program);
+        Ok(())
+    }
+}
+
 impl Session {
+    /// A session whose program starts with the returned [`SessionStart`]. It works meanwhile:
+    /// what is typed reaches the program once it runs, and it starts at the size set last.
+    pub fn prepare(
+        id: u64,
+        kind: SessionKind,
+        size: TermDimensions,
+        palette: Palette,
+        callback: EventCallback,
+    ) -> (Self, SessionStart) {
+        let (term, shared) = Self::parts(size, palette, callback, None);
+        let start = SessionStart {
+            id,
+            term: term.clone(),
+            shared: shared.clone(),
+        };
+        let session = Self {
+            id,
+            kind,
+            term,
+            shared,
+        };
+        (session, start)
+    }
+
+    fn parts(
+        size: TermDimensions,
+        palette: Palette,
+        callback: EventCallback,
+        link: Option<Box<dyn RemoteLink>>,
+    ) -> (Arc<FairMutex<Term<SessionListener>>>, Arc<Shared>) {
+        let shared = Arc::new(Shared::new(size, palette, callback, link));
+        let term = Arc::new(FairMutex::new(Term::new(
+            term::Config::default(),
+            &size,
+            SessionListener(shared.clone()),
+        )));
+        (term, shared)
+    }
+
     pub fn spawn(
         id: u64,
         spec: &LaunchSpec,
@@ -410,46 +571,9 @@ impl Session {
         callback: EventCallback,
         tap: Option<OutputTap>,
     ) -> io::Result<Self> {
-        let shared = Arc::new(Shared::new(size, palette, callback, None));
-        let listener = SessionListener(shared.clone());
-        let term = Arc::new(FairMutex::new(Term::new(
-            term::Config::default(),
-            &size,
-            listener.clone(),
-        )));
-
-        let options = pty_options(spec);
-        let pty = tty::new(&options, size.window_size(), id)?;
-        let child_pid = child_pid(&pty);
-        if let Some(pid) = child_pid {
-            shared.prompt.set_child_pid(pid);
-        }
-        let progress_callback = shared.callback.clone();
-        let pty = MarkedPty::new(
-            pty,
-            term.clone(),
-            shared.prompt.clone(),
-            spec.mark_token.as_deref(),
-            Box::new(move |state| {
-                let at = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |elapsed| elapsed.as_micros() as u64);
-                progress_callback(SessionEvent::ProgressChanged { state, at });
-            }),
-            tap,
-        );
-        let event_loop = EventLoop::new(term.clone(), listener, pty, options.drain_on_exit, false)?;
-        let _ = shared.sender.set(event_loop.channel());
-        let io_thread = event_loop.spawn();
-
-        Ok(Self {
-            id,
-            kind: spec.kind,
-            child_pid,
-            term,
-            shared,
-            io_thread: Some(io_thread),
-        })
+        let (session, start) = Self::prepare(id, spec.kind, size, palette, callback);
+        start.run_with_tap(spec, tap)?;
+        Ok(session)
     }
 
     /// A session whose program runs elsewhere, on a remote server: what the user types and
@@ -463,12 +587,7 @@ impl Session {
         callback: EventCallback,
         link: Box<dyn RemoteLink>,
     ) -> (Self, SessionFeed) {
-        let shared = Arc::new(Shared::new(size, palette, callback, Some(link)));
-        let term = Arc::new(FairMutex::new(Term::new(
-            term::Config::default(),
-            &size,
-            SessionListener(shared.clone()),
-        )));
+        let (term, shared) = Self::parts(size, palette, callback, Some(link));
         let feed = SessionFeed {
             term: term.clone(),
             parser: Mutex::new(Processor::new()),
@@ -477,10 +596,8 @@ impl Session {
         let session = Self {
             id,
             kind,
-            child_pid: None,
             term,
             shared,
-            io_thread: None,
         };
         (session, feed)
     }
@@ -653,8 +770,8 @@ impl Session {
         self.term.lock().resize(size);
         if let Some(link) = &self.shared.link {
             link.resize(size);
-        } else if let Some(sender) = self.shared.sender.get() {
-            let _ = sender.send(Msg::Resize(size.window_size()));
+        } else if let Program::Running(program) = &*self.shared.program.lock().unwrap() {
+            program.send(Msg::Resize(size.window_size()));
         }
     }
 
@@ -735,25 +852,10 @@ impl Drop for Session {
         if let Some(link) = &self.shared.link {
             link.close();
         }
-        if let Some(sender) = self.shared.sender.get() {
-            let _ = sender.send(Msg::Shutdown);
+        let program = mem::replace(&mut *self.shared.program.lock().unwrap(), Program::Gone);
+        if let Program::Running(program) = program {
+            program.end();
         }
-        let Some(io_thread) = self.io_thread.take() else {
-            return;
-        };
-        // Dropping the pty sends SIGHUP and then waits for the child with no time limit, so reap
-        // it off the caller's (UI) thread, and kill a child that ignores the hangup.
-        let (reaped_tx, reaped_rx) = mpsc::channel::<()>();
-        thread::spawn(move || {
-            drop(io_thread.join());
-            drop(reaped_tx);
-        });
-        let child_pid = self.child_pid;
-        thread::spawn(move || {
-            if reaped_rx.recv_timeout(EXIT_GRACE) == Err(RecvTimeoutError::Timeout) {
-                kill_child(child_pid);
-            }
-        });
     }
 }
 

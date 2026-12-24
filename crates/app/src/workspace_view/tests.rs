@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use workspace_model::RemoteHosts;
 
+mod background_start;
 mod keyboard;
 mod panel_cache;
 pub(super) mod terminal_cache;
@@ -76,7 +77,7 @@ fn last_command_events_and_history_deletion_are_flushed_with_the_final_snapshot(
             );
             spec.mark_token = Some("test".into());
             for _ in 0..2 {
-                workspace.open_tab(spec.clone(), window, cx).unwrap();
+                workspace.open_tab_or_notify(spec.clone(), window, cx);
                 wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
             }
         });
@@ -226,7 +227,7 @@ fn arranging_tabs_saves_them_at_once(cx: &mut gpui_kit::TestAppContext) {
                 None,
             );
             for _ in 0..2 {
-                workspace.open_tab(spec.clone(), window, cx).unwrap();
+                workspace.open_tab_or_notify(spec.clone(), window, cx);
                 wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
             }
         });
@@ -340,7 +341,7 @@ impl PanesHarness {
                 )
             });
             workspace.update(cx, |workspace, cx| {
-                workspace.open_tab(spec, window, cx).unwrap();
+                workspace.open_tab_or_notify(spec, window, cx);
                 wait_for_exit(&workspace.tabs[0].view.read(cx).session);
             });
             *capture.borrow_mut() = Some(workspace.clone());
@@ -1385,7 +1386,7 @@ fn duplicate_shortcut_does_not_send_eof_to_the_original_terminal(
             )
         });
         workspace.update(cx, |workspace, cx| {
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
         });
         *capture.borrow_mut() = Some(workspace.clone());
         Root::new(workspace, window, cx)
@@ -1618,7 +1619,7 @@ fn closed_tabs_release_their_terminal_view(cx: &mut gpui_kit::TestAppContext) {
     h.cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             let spec = workspace.tabs[0].spec.clone();
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
         })
     });
@@ -1676,7 +1677,7 @@ fn busy_tabs_are_asked_about_before_closing(cx: &mut gpui_kit::TestAppContext) {
         workspace.update(cx, |workspace, cx| {
             for _ in 0..3 {
                 let spec = workspace.tabs[0].spec.clone();
-                workspace.open_tab(spec, window, cx).unwrap();
+                workspace.open_tab_or_notify(spec, window, cx);
                 wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
             }
         })
@@ -1806,7 +1807,7 @@ fn back_forward_and_last_tab_follow_the_selected_tabs(cx: &mut gpui_kit::TestApp
         workspace.update(cx, |workspace, cx| {
             for _ in 0..3 {
                 let spec = workspace.tabs[0].spec.clone();
-                workspace.open_tab(spec, window, cx).unwrap();
+                workspace.open_tab_or_notify(spec, window, cx);
                 wait_for_exit(&workspace.tabs.last().unwrap().view.read(cx).session);
             }
         })
@@ -2462,7 +2463,7 @@ fn running_commands_are_saved_only_while_restarting_them_is_on(cx: &mut gpui_kit
                 None,
             );
             spec.mark_token = Some("test".into());
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs[0].view.read(cx).session);
         });
         *capture.borrow_mut() = Some(workspace.clone());
@@ -3240,7 +3241,7 @@ fn window_title_and_attention_follow_the_tabs(cx: &mut gpui_kit::TestAppContext)
     h.cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             let spec = workspace.tabs[0].spec.clone();
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs[1].view.read(cx).session);
             workspace.tabs[1].meta.rename("other");
         })
@@ -3293,7 +3294,7 @@ fn mark_as_ready_for_review_lasts_until_the_tab_is_selected_again(
             let mut spec = workspace.tabs[0].spec.clone();
             let shell_env = CLAUDE.hook_artifact_plan().shell_env;
             spec.env.insert(shell_env.into(), "artifact".into());
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs[1].view.read(cx).session);
         })
     });
@@ -3402,7 +3403,7 @@ fn an_interrupt_key_sent_to_claude_ends_its_turn_until_the_next_hook(
             let mut spec = workspace.tabs[0].spec.clone();
             let shell_env = CLAUDE.hook_artifact_plan().shell_env;
             spec.env.insert(shell_env.into(), "artifact".into());
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs[1].view.read(cx).session);
         })
     });
@@ -3510,7 +3511,7 @@ fn the_subagent_count_is_still_and_keeps_its_width(cx: &mut gpui_kit::TestAppCon
             let mut spec = workspace.tabs[0].spec.clone();
             let shell_env = CLAUDE.hook_artifact_plan().shell_env;
             spec.env.insert(shell_env.into(), "artifact".into());
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs[1].view.read(cx).session);
             // Animations on, as on a hardware-rendered, visible window.
             workspace.pulse_running = true;
@@ -3649,7 +3650,7 @@ fn a_failed_start_shows_the_error_until_a_tab_opens(cx: &mut gpui_kit::TestAppCo
     );
     h.cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.open_tab(shell, window, cx).unwrap();
+            workspace.open_tab_or_notify(shell, window, cx);
             wait_for_exit(&workspace.tabs[0].view.read(cx).session);
         })
     });
@@ -3701,7 +3702,7 @@ fn enter_on_an_exited_tab_restarts_its_launch_in_place(cx: &mut gpui_kit::TestAp
         let workspace =
             cx.new(|cx| WorkspaceView::new(Rc::from([]), None, messages, writer, window, cx));
         workspace.update(cx, |workspace, cx| {
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             workspace.tabs[0].meta.custom_name = Some("mine".into());
             workspace.tabs[0].meta.color = Some(TabColor::Pink);
             wait_for_exit(&workspace.tabs[0].view.read(cx).session);
@@ -3794,7 +3795,7 @@ fn a_failed_local_restart_keeps_the_exited_view_and_toasts_once(cx: &mut gpui_ki
         let workspace =
             cx.new(|cx| WorkspaceView::new(Rc::from([]), None, messages, writer, window, cx));
         workspace.update(cx, |workspace, cx| {
-            workspace.open_tab(spec, window, cx).unwrap();
+            workspace.open_tab_or_notify(spec, window, cx);
             wait_for_exit(&workspace.tabs[0].view.read(cx).session);
         });
         *capture.borrow_mut() = Some(workspace.clone());

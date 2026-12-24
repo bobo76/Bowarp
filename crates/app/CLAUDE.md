@@ -16,6 +16,9 @@ follow them yet is listed in `reviews/combined-review.md` (Performance 6 and 7).
   the running one and runs once more after it (`FileExplorer::check_changes`). Writes are
   never cancelled: the next one waits for the one running (`FileViewer::start_save`).
 
+- Starting a tab's program is such work too: `WorkspaceView::run_start` runs it in the
+  background, the tab showing meanwhile (`workspace_view/session_start.rs`).
+
 ## Redraw only when needed
 
 - Every `cx.notify()` redraws the window and every view above the notifier. The terminal, the

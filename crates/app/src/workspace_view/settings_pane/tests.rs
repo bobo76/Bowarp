@@ -44,6 +44,7 @@ fn settings_toggle_focuses_then_closes_and_restores_the_terminal(cx: &mut TestAp
                 spec,
                 meta: TabMeta::default(),
                 viewer: None,
+                replacing: false,
                 _view_events: events,
             });
             workspace.layout.add(1);

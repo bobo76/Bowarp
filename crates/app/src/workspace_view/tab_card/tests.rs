@@ -68,6 +68,7 @@ fn card_settings_stop_existing_clocks_and_skip_disabled_work(cx: &mut gpui_kit::
                     ..Default::default()
                 },
                 viewer: None,
+                replacing: false,
                 _view_events: events,
             });
             workspace.layout.add(1);
