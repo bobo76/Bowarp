@@ -16,16 +16,21 @@ follow them yet is listed in `reviews/combined-review.md` (Performance 6 and 7).
   the running one and runs once more after it (`FileExplorer::check_changes`). Writes are
   never cancelled: the next one waits for the one running (`FileViewer::start_save`).
 
+- Starting a tab's program is such work too: `WorkspaceView::run_start` runs it in the
+  background, the tab showing meanwhile (`workspace_view/session_start.rs`).
+
 ## Redraw only when needed
 
 - Every `cx.notify()` redraws the window and every view above the notifier. The terminal, the
-  file viewer and the perf readout are cached views: each is redrawn only when it (or a view
-  it renders as a child) notifies, its size changes or the window refreshes (focus, window
-  activation, theme, keymap). Everything it draws must come from its own state; a global it
-  reads needs an `observe_global` that notifies it (`TerminalView::new` for the settings), and a
-  plain entity it reads (not rendered as a view) does not redraw it when that entity notifies.
-  A change to what the terminal shows without its `cx.notify()` leaves it stale.
-- A new panel that changes on its own (like the explorer or the git page) should be its own
+  file viewer, the file explorer, the Merge Requests page and the perf readout are cached
+  views: each is redrawn only when it (or a view it renders as a child) notifies, its size
+  changes or the window refreshes (focus, window activation, theme, keymap). Everything it
+  draws must come from its own state; a global it reads needs an `observe_global` that notifies
+  it (`TerminalView::new` for the settings), the clock a timer
+  (`MergeRequestsPage::run_clock`), and a plain entity it reads (not rendered as a view) does
+  not redraw it when that entity notifies. A change to what one of them shows without its
+  `cx.notify()` leaves it stale.
+- A new panel that changes on its own (like the explorer) should be its own
   entity shown as a cached view, drawing only from its own state, so its updates don't
   rebuild the terminal and terminal frames don't rebuild it.
 - When applying a result, compare with the current state and notify or emit only if

@@ -4,6 +4,7 @@ mod context_menu;
 mod link_hover;
 mod paste;
 mod pointer;
+mod program_start;
 mod remote;
 mod rerun;
 mod restart;
@@ -54,6 +55,8 @@ use self::agent_tracker::AgentTracker;
 use self::context_menu::TerminalMenu;
 use self::link_hover::LinkHover;
 use self::pointer::PointerState;
+pub use self::program_start::{ProgramStart, StartOutcome};
+use self::program_start::{StartProgram, Starting};
 use self::remote::Disconnect;
 pub use self::remote::RemoteAction;
 use self::rerun::PendingRestart;
@@ -63,6 +66,7 @@ pub use self::resume::{ResumeConversation, ResumeFailed};
 use crate::file_viewer::FilePlace;
 use crate::history;
 use crate::history_popup::HistoryPopup;
+use crate::hooks::PluginFiles;
 use crate::keymap;
 use crate::keys;
 use crate::launcher;
@@ -179,9 +183,13 @@ impl RunningCommand {
 /// PowerShell reads as a key chord).
 const HIDDEN_CD_KEYS: &[u8] = b"\x1b[24;8~";
 
-/// Emitted when what the sidebar and title bar show changes: title, status, activity, folder
-/// or branch.
+/// Emitted when what the sidebar and title bar show changes: status, activity, folder or
+/// branch.
 pub struct TabChanged;
+
+/// Emitted when the program set another title. Apart from [`TabChanged`]: an agent animates its
+/// title while it works, and a tab with its own name doesn't show it.
+pub struct TitleChanged;
 
 /// Emitted when a Claude Code or Copilot CLI session's program exited: the tab goes on as a
 /// shell.
@@ -293,7 +301,9 @@ pub struct TerminalView {
     /// A remote tab's host, as its launch named it.
     host: Option<String>,
     process: ProcessState,
-    /// A remote exited tab's restart is under way (off this thread): set by
+    /// The program was not started yet ([`Self::prepare`]).
+    starting: Option<Starting>,
+    /// An exited tab's restart is under way (off this thread): set by
     /// [`Self::begin_restart`], cleared by [`Self::end_restart`] when it fails; on success the
     /// view is replaced.
     restarting: bool,
@@ -372,40 +382,46 @@ impl SessionEvents {
 }
 
 impl TerminalView {
-    /// Start `spec` as session `id` on this machine, tracking hook status when hooks were
-    /// installed.
-    pub fn spawn(
+    /// Session `id` for `spec` on this machine, tracking hook status when hooks were installed.
+    /// Its program runs once the returned start did, off this thread, and
+    /// [`Self::program_started`] was told; `plugins` are written just before.
+    pub fn prepare(
         id: u64,
         spec: &LaunchSpec,
         reporting: StatusReporting,
+        plugins: Option<PluginFiles>,
         shell_key: String,
         cx: &mut App,
-    ) -> io::Result<Entity<Self>> {
-        if spec.host.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a remote launch starts with start_remote",
-            ));
-        }
+    ) -> (Entity<Self>, ProgramStart) {
+        debug_assert!(
+            spec.host.is_none(),
+            "a remote launch starts with start_remote"
+        );
         let events = SessionEvents::new(spec, cx);
-        #[cfg(test)]
-        if cx.has_global::<test_sessions::DetachedSessions>() {
-            cx.set_global(test_sessions::LastDetachedLaunch(spec.clone()));
-            let session = test_sessions::detached_session(id, spec.kind, events.callback.clone());
-            return Ok(Self::with_session(
-                session, events, spec, reporting, shell_key, cx,
-            ));
-        }
-        let session = Session::spawn(
+        let (session, start) = Session::prepare(
             id,
-            &events.spec,
+            spec.kind,
             events.size,
             events.palette,
             events.callback.clone(),
-        )?;
-        Ok(Self::with_session(
-            session, events, spec, reporting, shell_key, cx,
-        ))
+        );
+        let start: StartProgram = Box::new(move |spec| start.run(spec));
+        #[cfg(test)]
+        let (session, start) = if cx.has_global::<test_sessions::DetachedSessions>() {
+            cx.set_global(test_sessions::LastDetachedLaunch(spec.clone()));
+            let callback = events.callback.clone();
+            let detached = test_sessions::detached_session(id, spec.kind, callback);
+            (detached, Box::new(|_: &LaunchSpec| Ok(())) as StartProgram)
+        } else {
+            (session, start)
+        };
+        let start = ProgramStart::new(events.spec, plugins, start);
+        let view = cx.new(|cx| {
+            let mut view = Self::new(session, spec, reporting, shell_key, Task::ready(()), cx);
+            view.starting = Some(Starting::new(events.receiver, cx));
+            view
+        });
+        (view, start)
     }
 
     /// Start `spec` as session `id` on its host (docs/remote.md), off this thread: the
@@ -437,19 +453,25 @@ impl TerminalView {
         shell_key: String,
         cx: &mut App,
     ) -> Entity<Self> {
-        let mut receiver = events.receiver;
         cx.new(|cx| {
-            let session_events = cx.spawn(async move |this, cx| {
-                while let Some(event) = receiver.next().await {
-                    if this
-                        .update(cx, |view: &mut Self, cx| view.on_session_event(event, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            });
+            let session_events = Self::listen(events.receiver, cx);
             Self::new(session, spec, reporting, shell_key, session_events, cx)
+        })
+    }
+
+    fn listen(
+        mut events: mpsc::UnboundedReceiver<SessionEvent>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if this
+                    .update(cx, |view, cx| view.on_session_event(event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
         })
     }
 
@@ -537,6 +559,7 @@ impl TerminalView {
             title: None,
             host: spec.host.clone(),
             process: ProcessState::Running,
+            starting: None,
             restarting: false,
             paste_question_open: false,
             running_command: None,
@@ -882,8 +905,8 @@ impl TerminalView {
     }
 
     /// Tell the sidebar something changed, refreshing the folder and branch too: a shell's
-    /// title changes and output bursts end around `cd` and `git checkout`, and hook events
-    /// follow Claude Code's commands, so the location is read then instead of polled.
+    /// output bursts end around `cd` and `git checkout`, and hook events follow Claude Code's
+    /// commands, so the location is read then instead of polled.
     fn refresh_location_and_notify(&mut self, cx: &mut Context<Self>) {
         self.refresh_location(cx);
         cx.emit(TabChanged);
@@ -1045,8 +1068,8 @@ impl TerminalView {
                 }
             }
             SessionEvent::TitleChanged(title) => {
-                self.title = title;
-                self.refresh_location_and_notify(cx);
+                self.on_title_changed(title, cx);
+                return;
             }
             SessionEvent::Bell => {
                 if !self.on_bell(cx) {
@@ -1084,6 +1107,19 @@ impl TerminalView {
         }
         self.refresh_history(cx);
         cx.notify();
+    }
+
+    /// A shell sets its title at each prompt, so around `cd` and `git checkout` (also to the
+    /// same title); an agent's folder is read on its status changes instead.
+    fn on_title_changed(&mut self, title: Option<String>, cx: &mut Context<Self>) {
+        if self.status_kind().is_shell() {
+            self.refresh_location(cx);
+        }
+        if title == self.title {
+            return;
+        }
+        self.title = title;
+        cx.emit(TitleChanged);
     }
 
     fn on_wakeup(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1246,6 +1282,19 @@ impl TerminalView {
 
     fn on_exited(&mut self, code: Option<i32>, cx: &mut Context<Self>) {
         self.notify_exit(code, cx);
+        self.end_process(code, cx);
+        if self.resume_failed(code) {
+            cx.emit(ResumeFailed);
+            return;
+        }
+        // A failed agent keeps its last screen, so its error can be read.
+        if self.kind().has_shell_fallback() && code == Some(0) {
+            cx.emit(AgentExited);
+        }
+    }
+
+    /// No program runs in the tab from now on.
+    fn end_process(&mut self, code: Option<i32>, cx: &mut Context<Self>) {
         self.process = ProcessState::Exited(code);
         let had = self.restartable_command().is_some();
         self.running_command = None;
@@ -1258,14 +1307,6 @@ impl TerminalView {
         }
         self.subagents.clear();
         cx.emit(TabChanged);
-        if self.resume_failed(code) {
-            cx.emit(ResumeFailed);
-            return;
-        }
-        // A failed agent keeps its last screen, so its error can be read.
-        if self.kind().has_shell_fallback() && code == Some(0) {
-            cx.emit(AgentExited);
-        }
     }
 
     /// Tell the sidebar once the running command has run for [`RUNNING_AFTER`], when its status
@@ -1586,6 +1627,7 @@ fn is_shift_only(modifiers: &Modifiers) -> bool {
 }
 
 impl EventEmitter<TabChanged> for TerminalView {}
+impl EventEmitter<TitleChanged> for TerminalView {}
 impl EventEmitter<AgentExited> for TerminalView {}
 impl EventEmitter<AgentNotice> for TerminalView {}
 impl EventEmitter<OpenFileRequest> for TerminalView {}
@@ -1667,6 +1709,7 @@ impl Render for TerminalView {
         let search_bar = self.render_terminal_search(cx);
         let clipboard_banner = self.clipboard_banner(cx);
         let resume_banner = self.resume_banner(cx);
+        let start_notice = self.start_notice();
         // The banner sits below the grid, which shrinks by its height, so no output is hidden.
         div()
             .size_full()
@@ -1683,6 +1726,7 @@ impl Render for TerminalView {
                     .flex()
                     .flex_col()
                     .child(TerminalElement::new(cx.entity(), self.focus_handle.clone()))
+                    .children(start_notice)
                     .children(exit_banner)
                     .children(history_popup)
                     .children(context_menu),
@@ -1855,11 +1899,17 @@ pub(crate) mod test_sessions {
 
     use term_core::{EventCallback, Palette, RemoteLink, Session, SessionKind, TermDimensions};
 
-    /// While set, [`super::TerminalView::spawn`] starts a [`detached_session`] instead of
+    /// While set, [`super::TerminalView::prepare`] makes a [`detached_session`] instead of
     /// the program, for tests opening tabs through the workspace.
     pub(crate) struct DetachedSessions;
 
     impl gpui_kit::Global for DetachedSessions {}
+
+    /// While set, tabs start their programs on the background executor, as in the app. Without
+    /// it a start runs at once, so a test can wait for its program before the UI tasks run.
+    pub(crate) struct BackgroundStarts;
+
+    impl gpui_kit::Global for BackgroundStarts {}
 
     /// The launch the last [`detached_session`] stood in for, hooks and all.
     pub(crate) struct LastDetachedLaunch(pub(crate) term_core::LaunchSpec);

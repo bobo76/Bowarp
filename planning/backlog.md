@@ -14,10 +14,9 @@ user would notice; the details after it are for whoever builds it. The target is
 - **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)
   runs on the UI thread before the first frame: `launcher::discover` (PATH search, WSL
   distros), `start_hooks`, `shell_integration::scripts_warning` (writes the scripts),
-  `InstanceLock::acquire`, settings and `tabs_file::load`, then each restored tab's spawn.
-  Measure each first (timing log, a network or WSL folder), then move what the first frame
-  doesn't need to a background thread (`cx.background_spawn`, crates/app/CLAUDE.md) and
-  apply it when ready: the window shows at once, tabs fill in as their sessions start.
+  `InstanceLock::acquire`, settings and `tabs_file::load`. Measure each first (timing log, a
+  network or WSL folder), then move what the first frame doesn't need to a background thread
+  (`cx.background_spawn`, crates/app/CLAUDE.md) and apply it when ready.
 - **Add a switch to bring the window to the front when the wheel scrolls over it in the
   background.** "Wheel brings the window to the front" (`wheel_activates_window`, off by
   default; a plain `bool`, so the lenient default fits). Today a wheel over an inactive window

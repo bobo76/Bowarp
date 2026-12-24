@@ -11,6 +11,7 @@ fn test_hooks(server: HookServer, root: PathBuf, hook_program: PathBuf) -> Agent
             (claude, root.join("claude-settings.json")),
             (COPILOT, root.join("copilot")),
         ]),
+        removed: Arc::default(),
     }
 }
 
@@ -38,11 +39,11 @@ fn attachments_are_provider_driven_and_keep_hooks_before_user_arguments() {
     );
     let mut copilot = agent_spec("copilot");
     copilot.args = vec!["--mode".into(), "plan".into()];
-    assert_eq!(
-        hooks.attach(12, &mut copilot).reporting,
-        HookReporting::Supplemental
-    );
+    let attachment = hooks.attach(12, &mut copilot);
+    assert_eq!(attachment.reporting, HookReporting::Supplemental);
     let plugin = root.join("copilot").join("12");
+    assert!(!plugin.exists(), "written off the UI thread");
+    assert_eq!(attachment.plugins.unwrap().write(&mut copilot), None);
     assert_eq!(
         copilot.args,
         ["--plugin-dir", plugin.to_str().unwrap(), "--mode", "plan"]
@@ -71,7 +72,9 @@ fn attachments_are_provider_driven_and_keep_hooks_before_user_arguments() {
     assert_eq!(hooks.attach(13, &mut shell).reporting, HookReporting::None);
     assert!(shell.env.is_empty());
     shell.mark_token = Some("t0k".into());
-    assert_eq!(hooks.attach(13, &mut shell).reporting, HookReporting::None);
+    let attachment = hooks.attach(13, &mut shell);
+    assert_eq!(attachment.reporting, HookReporting::None);
+    assert_eq!(attachment.plugins.unwrap().write(&mut shell), None);
     assert!(shell.args.is_empty());
     let shell_plugin = root.join("copilot").join("13");
     assert_eq!(shell.env[SESSION_ENV], "13");
@@ -128,12 +131,47 @@ fn failed_supplemental_attachment_reports_diagnostic_and_keeps_progress() {
     );
     let mut copilot = agent_spec("copilot");
     copilot.args = vec!["--yolo".into()];
-    let attachment = hooks.attach(12, &mut copilot);
-    assert_eq!(attachment.reporting, HookReporting::None);
-    assert_eq!(attachment.diagnostics.len(), 1);
-    assert!(attachment.diagnostics[0].contains("using progress"));
+    let plugins = hooks.attach(12, &mut copilot).plugins.unwrap();
+    let warning = plugins.write(&mut copilot).unwrap();
+    assert!(warning.contains("using progress"), "{warning}");
     assert_eq!(copilot.args, ["--yolo"]);
     assert_eq!(copilot.env["AGENTWS_HOOK"], "agentws-hook");
+
+    let mut shell = LaunchSpec::shell(None);
+    shell.mark_token = Some("t0k".into());
+    let plugins = hooks.attach(13, &mut shell).plugins.unwrap();
+    assert_eq!(plugins.write(&mut shell), None, "only logged for a shell");
+    assert!(!shell.env.contains_key("AGENTWS_COPILOT_PLUGIN"));
+    assert!(shell.env.contains_key("AGENTWS_CLAUDE_SETTINGS"));
+}
+
+/// A tab closed, or the app quit, while its program was starting.
+#[test]
+fn no_plugin_is_written_once_its_session_or_the_app_ended() {
+    let root = std::env::temp_dir().join(format!(
+        "agentws-late-plugin-test-{}",
+        agent_status::now_micros()
+    ));
+    fs::create_dir(&root).unwrap();
+    let hooks = test_hooks(
+        server("late-plugin-test"),
+        root.clone(),
+        PathBuf::from("agentws-hook"),
+    );
+    let attach = |session| {
+        let mut spec = agent_spec("copilot");
+        let plugins = hooks.attach(session, &mut spec).plugins.unwrap();
+        (plugins, spec)
+    };
+    let (closed, mut closed_spec) = attach(1);
+    let (left, mut left_spec) = attach(2);
+    hooks.remove_session(1).unwrap().join().unwrap();
+    assert_eq!(closed.write(&mut closed_spec), None);
+    assert!(!root.join("copilot").exists(), "its tab closed");
+    hooks.remove_settings();
+    assert_eq!(left.write(&mut left_spec), None);
+    assert!(!root.join("copilot").exists(), "the app quit");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -39,19 +39,26 @@ impl WorkspaceView {
     }
 
     fn restart_here(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tabs[index].view.read(cx).can_restart() {
+        if self.tabs[index].replacing || !self.tabs[index].view.read(cx).can_restart() {
             return;
         }
         let spec = self.restart_spec(index, cx);
         let name = launch_name(&spec).to_owned();
-        if let Err(err) = self.replace_tab_session(index, spec, window, cx) {
-            log::error!("failed to restart {name}: {err}");
-            let message = format!("Failed to restart {name}: {err}");
-            window.push_notification(Notification::error(message), cx);
-            return;
-        }
-        // Its folder may have changed.
-        self.save_tabs(cx);
+        let old = self.tabs[index].view.clone();
+        old.update(cx, |view, cx| view.begin_restart(cx));
+        let done =
+            move |workspace: &mut Self, result, window: &mut Window, cx: &mut Context<Self>| {
+                if let Err(err) = result {
+                    old.update(cx, |view, cx| view.end_restart(cx));
+                    log::error!("failed to restart {name}: {err}");
+                    let message = format!("Failed to restart {name}: {err}");
+                    window.push_notification(Notification::error(message), cx);
+                    return;
+                }
+                // Its folder may have changed.
+                workspace.save_tabs(cx);
+            };
+        self.replace_tab_session(index, spec, done, window, cx);
     }
 
     /// Tab `index`'s launch, with the saved arguments only, in the folder it was last in.

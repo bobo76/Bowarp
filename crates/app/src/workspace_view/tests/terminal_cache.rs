@@ -12,14 +12,14 @@ use crate::terminal_view::SelectAll;
 use crate::terminal_view::test_sessions::DetachedSessions;
 
 /// A window with one shell tab whose session has no program, drawn once.
-struct CacheHarness {
-    cx: VisualTestContext,
-    workspace: Entity<WorkspaceView>,
-    terminal: Entity<TerminalView>,
+pub(in crate::workspace_view) struct CacheHarness {
+    pub(in crate::workspace_view) cx: VisualTestContext,
+    pub(in crate::workspace_view) workspace: Entity<WorkspaceView>,
+    pub(in crate::workspace_view) terminal: Entity<TerminalView>,
 }
 
 impl CacheHarness {
-    fn new(cx: &mut gpui_kit::TestAppContext) -> Self {
+    pub(in crate::workspace_view) fn new(cx: &mut gpui_kit::TestAppContext) -> Self {
         cx.update(|cx| {
             gpui_kit::init(cx);
             settings_file::init_in_memory(cx);
@@ -44,7 +44,7 @@ impl CacheHarness {
                 )
             });
             workspace.update(cx, |workspace, cx| {
-                workspace.open_tab(spec, window, cx).unwrap();
+                workspace.open_tab_or_notify(spec, window, cx);
             });
             *capture.borrow_mut() = Some(workspace.clone());
             Root::new(workspace, window, cx)
@@ -62,7 +62,7 @@ impl CacheHarness {
     }
 
     /// Runs what is pending and draws a frame.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.cx.run_until_parked();
         self.cx.update(|window, cx| window.draw(cx).clear(cx));
     }
@@ -79,7 +79,7 @@ impl CacheHarness {
         self.terminal.read_with(&self.cx, |view, _| view.renders())
     }
 
-    fn change_settings(&mut self, change: impl FnOnce(&mut workspace_model::Settings)) {
+    pub(super) fn change_settings(&mut self, change: impl FnOnce(&mut workspace_model::Settings)) {
         self.cx.update(|_, cx| settings_file::update(cx, change));
     }
 }

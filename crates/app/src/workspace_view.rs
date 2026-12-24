@@ -8,6 +8,8 @@ mod palette;
 mod reconnect;
 mod renamed_files;
 mod restart;
+mod restore;
+mod session_start;
 mod settings_pane;
 mod sidebar_rows;
 mod spinner_clock;
@@ -51,6 +53,8 @@ use self::merge_requests_pane::MergeRequestsPane;
 pub(crate) use self::merge_requests_pane::close_merge_request_toast;
 use self::open_in_folder::OpenInFolder;
 use self::palette::OpenPalette;
+use self::restore::Restoring;
+use self::session_start::{StartDone, notify_start_failed};
 use self::settings_pane::SettingsPane;
 use self::spinner_clock::SpinnerClock;
 use self::start_failure::StartFailure;
@@ -71,7 +75,6 @@ use crate::open_menu::OpenMenu;
 use crate::perf_readout::PerfReadoutHandle;
 use crate::settings_file;
 use crate::settings_page::{self, SettingsFileButton};
-use crate::shell_integration;
 use crate::shortcuts::{
     self, ATTENTION_KEY, CLOSE_TAB_KEY, COMMAND_PALETTE_KEYS, DUPLICATE_TAB_KEY, EXPLORER_KEY,
     GIT_PAGE_KEYS, MERGE_REQUESTS_PAGE_KEYS, NEW_TAB_KEY, SEARCH_KEY, SIDEBAR_KEY,
@@ -82,7 +85,7 @@ use crate::tabs_file;
 use crate::terminal_view::{
     AgentExited, AgentNotice, LastCommandChanged, OpenFileRequest, RemoteAction, RestartTab,
     ResumeConversation, ResumeFailed, RunningCommandChanged, StatusReporting, StatusSeen,
-    TabChanged, TerminalView,
+    TabChanged, TerminalView, TitleChanged,
 };
 use crate::window_bounds;
 
@@ -229,7 +232,7 @@ pub enum TabOwnership {
 }
 
 /// What the workspace follows of a tab's session view (`listen_to_tab`).
-type TabSubscriptions = [Subscription; 11];
+type TabSubscriptions = [Subscription; 12];
 
 struct Tab {
     /// The first session's id, which stays with the tab when tabs move (and when an agent's
@@ -241,6 +244,8 @@ struct Tab {
     meta: TabMeta,
     /// The file the tab shows beside its terminal; `None` when the viewer is closed.
     viewer: Option<TabViewer>,
+    /// Another session is starting to take `view`'s place (`replace_tab_session`).
+    replacing: bool,
     _view_events: TabSubscriptions,
 }
 
@@ -366,6 +371,8 @@ pub struct WorkspaceView {
     /// Why start-up left the window without a tab, shown in the empty state (set by
     /// `show_start_failure`, cleared for good when a tab opens).
     start_failure: Option<StartFailure>,
+    /// The tabs of the last run still to start, until all did.
+    restoring: Option<Restoring>,
     /// The sidebar menu (tab, group, `+`) that is open, if any.
     menu: OpenMenu,
     search: TabSearch,
@@ -526,6 +533,7 @@ impl WorkspaceView {
             focus_empty_default: false,
             last_closed_folder: None,
             start_failure: None,
+            restoring: None,
             menu: OpenMenu::default(),
             search: TabSearch::new(window, cx),
             tab_list: TabList::new(cx),
@@ -575,56 +583,63 @@ impl WorkspaceView {
         }
     }
 
-    /// Start `spec` in a new tab right below the selected one and select it.
-    pub fn open_tab(
-        &mut self,
-        spec: LaunchSpec,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> io::Result<()> {
-        self.open_tab_in(spec, self.below_selected(), window, cx)
-    }
-
     /// Right below the selected tab, else at the end of the (empty) list.
     fn below_selected(&self) -> NewTabPlace {
         self.active_tab()
             .map_or(NewTabPlace::End, |tab| NewTabPlace::After(tab.id))
     }
 
-    /// Start `spec` in a new tab at `place` and select it. A remote launch only starts here:
-    /// its tab opens once connected (see [`Self::start_remote_tab`]).
-    fn open_tab_in(
-        &mut self,
-        spec: LaunchSpec,
-        place: NewTabPlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> io::Result<()> {
-        self.open_tab_once(spec, Vec::new(), place, window, cx)
-    }
-
-    /// [`Self::open_tab_in`], the first start also getting `first_start_args` before
-    /// `spec`'s arguments (after the hooks' flag): a merge
-    /// request's prompt. The tab keeps `spec` alone, so tabs.json, Restart and Duplicate never
-    /// see them.
+    /// Open `spec` in a new tab at `place` and select it, its program starting meanwhile; `done`
+    /// then learns how that went (the tab is gone again when it failed). A remote launch's tab
+    /// opens once connected (see [`Self::start_remote_tab`]). The first start also gets
+    /// `first_start_args` before `spec`'s arguments (after the hooks' flag): a merge request's
+    /// prompt. The tab keeps `spec` alone, so tabs.json, Restart and Duplicate never see them.
     fn open_tab_once(
         &mut self,
         spec: LaunchSpec,
         first_start_args: Vec<String>,
         place: NewTabPlace,
+        done: StartDone,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> io::Result<()> {
+    ) {
         let mut launch = spec.clone();
         launch.args.splice(0..0, first_start_args);
         if spec.host.is_some() {
-            return self.start_remote_tab(launch, spec, place, window, cx);
+            if let Err(err) = self.start_remote_tab(launch, spec, place, window, cx) {
+                done(self, Err(err), window, cx);
+            }
+            return;
         }
+        let selected_before = self.active_tab().map(|tab| tab.id);
         let id = self.next_session_id;
-        let (view, view_events) = self.start_session(id, &launch, window, cx)?;
-        self.push_tab(id, view, view_events, spec, TabMeta::default());
+        let session = self.prepare_session(id, &launch, window, cx);
+        self.push_tab(
+            id,
+            session.view,
+            session.view_events,
+            spec,
+            TabMeta::default(),
+        );
         self.place_new_tab(id, place, window, cx);
-        Ok(())
+        let done: StartDone = Box::new(move |workspace, result, window, cx| {
+            if workspace.tab_index(id).is_none() {
+                return;
+            }
+            if result.is_err() {
+                workspace.drop_failed_tab(id, selected_before, window, cx);
+            } else {
+                workspace.forget_empty_state();
+            }
+            done(workspace, result, window, cx);
+        });
+        self.run_start(session.start, done, window, cx);
+    }
+
+    /// A tab opened: what the empty state would show and use is outdated.
+    fn forget_empty_state(&mut self) {
+        self.last_closed_folder = None;
+        self.start_failure = None;
     }
 
     /// Put new tab `id` at `place` and select it.
@@ -635,8 +650,6 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.last_closed_folder = None;
-        self.start_failure = None;
         match place {
             NewTabPlace::End => self.layout.add(id),
             NewTabPlace::After(tab) => self.layout.add_after(id, tab),
@@ -690,6 +703,7 @@ impl WorkspaceView {
                         let view_events = workspace.listen_to_tab(id, &view, window, cx);
                         workspace.push_tab(id, view, view_events, saved, TabMeta::default());
                         workspace.place_new_tab(id, place, window, cx);
+                        workspace.forget_empty_state();
                     }
                     Err(err) => {
                         let program = launch_name(&saved);
@@ -709,20 +723,6 @@ impl WorkspaceView {
         Ok(())
     }
 
-    /// Start `spec` in a new tab that is not in the layout yet. Returns its session id.
-    fn spawn_tab(
-        &mut self,
-        spec: LaunchSpec,
-        meta: TabMeta,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> io::Result<u64> {
-        let id = self.next_session_id;
-        let (view, view_events) = self.start_session(id, &spec, window, cx)?;
-        self.push_tab(id, view, view_events, spec, meta);
-        Ok(id)
-    }
-
     /// Add tab `id`, showing `view`, to the tabs; not to the layout yet.
     fn push_tab(
         &mut self,
@@ -738,57 +738,9 @@ impl WorkspaceView {
             spec,
             meta,
             viewer: None,
+            replacing: false,
             _view_events: view_events,
         });
-    }
-
-    /// Start `spec` as a new session for tab `tab_id`, listening to it.
-    fn start_session(
-        &mut self,
-        tab_id: u64,
-        spec: &LaunchSpec,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> io::Result<(Entity<TerminalView>, TabSubscriptions)> {
-        // Used up even when the start fails: the failed session's plugin folder is removed on
-        // another thread, which must not find the next session's folder there.
-        let session_id = self.next_session_id;
-        self.next_session_id += 1;
-        let mut launch = spec.clone();
-        // First: a shell with integration also gets the agents' hooks.
-        let typed_agents = settings_file::settings(cx).typed_agent_status.is_on();
-        shell_integration::attach(&mut launch, typed_agents);
-        let attachment = self.hooks.as_ref().map_or_else(Default::default, |hooks| {
-            hooks.attach(session_id, &mut launch)
-        });
-        let reporting = if attachment.reports_full_activity() {
-            StatusReporting::Hooks
-        } else {
-            StatusReporting::OutputActivity
-        };
-        let diagnostics = attachment.diagnostics;
-        let shell_key = launcher::shell_key(&self.launchers, spec);
-        let view = TerminalView::spawn(session_id, &launch, reporting, shell_key, cx).inspect_err(
-            |_| {
-                if let Some(hooks) = &self.hooks {
-                    hooks.remove_session(session_id);
-                }
-            },
-        )?;
-        struct AgentHooksUnavailable;
-        for diagnostic in diagnostics {
-            log::warn!("{diagnostic}");
-            cx.defer_in(window, move |_, window, cx| {
-                window.push_notification(
-                    Notification::warning(diagnostic)
-                        .id::<AgentHooksUnavailable>()
-                        .autohide(false),
-                    cx,
-                );
-            });
-        }
-        let view_events = self.listen_to_tab(tab_id, &view, window, cx);
-        Ok((view, view_events))
     }
 
     /// Follow tab `tab_id`'s session view: what it shows, its agent exiting, files it opens,
@@ -804,6 +756,11 @@ impl WorkspaceView {
         let changed = cx.subscribe(view, |workspace, _, _: &TabChanged, cx| {
             workspace.sync_explorer(cx);
             cx.notify();
+        });
+        let title = cx.subscribe(view, move |workspace, _, _: &TitleChanged, cx| {
+            if workspace.shows_title(tab_id, cx) {
+                cx.notify();
+            }
         });
         let exited = cx.subscribe_in(
             view,
@@ -865,6 +822,7 @@ impl WorkspaceView {
         );
         [
             changed,
+            title,
             exited,
             open_file,
             notice,
@@ -896,16 +854,21 @@ impl WorkspaceView {
         };
         let mut spec = base.clone();
         spec.args.extend(resume);
-        if let Err(err) = self.replace_tab_session(index, spec, window, cx) {
-            window.push_notification(
-                Notification::error(format!("Failed to resume the conversation: {err}")),
-                cx,
-            );
-            return;
-        }
-        let tab = &mut self.tabs[index];
-        tab.spec = base;
-        tab.view.update(cx, |view, _| view.mark_resumed(id));
+        let done =
+            move |workspace: &mut Self, result, window: &mut Window, cx: &mut Context<Self>| {
+                let index: usize = match result {
+                    Ok(index) => index,
+                    Err(err) => {
+                        let message = format!("Failed to resume the conversation: {err}");
+                        window.push_notification(Notification::error(message), cx);
+                        return;
+                    }
+                };
+                let tab = &mut workspace.tabs[index];
+                tab.spec = base;
+                tab.view.update(cx, |view, _| view.mark_resumed(id));
+            };
+        self.replace_tab_session(index, spec, done, window, cx);
     }
 
     /// The agent no longer had the conversation it was asked to resume: start it again on a
@@ -916,13 +879,19 @@ impl WorkspaceView {
         };
         let spec = self.tabs[index].spec.clone();
         let label = spec.kind.agent().map_or("The agent", |agent| agent.label());
-        let message = match self.replace_tab_session(index, spec, window, cx) {
-            Ok(()) => format!(
-                "Couldn't resume the conversation: {label} no longer has it. Started a new one."
-            ),
-            Err(err) => format!("Couldn't resume the conversation, nor start a new one: {err}"),
+        let done = move |_: &mut Self, result, window: &mut Window, cx: &mut Context<Self>| {
+            let message = match result {
+                Ok(_) => format!(
+                    "Couldn't resume the conversation: {label} no longer has it. Started a new \
+                     one."
+                ),
+                Err(err) => {
+                    format!("Couldn't resume the conversation, nor start a new one: {err}")
+                }
+            };
+            window.push_notification(Notification::warning(message), cx);
         };
-        window.push_notification(Notification::warning(message), cx);
+        self.replace_tab_session(index, spec, done, window, cx);
     }
 
     fn notify_agent(
@@ -990,16 +959,17 @@ impl WorkspaceView {
         let Some(spec) = self.fallback_shell_spec(index, cx) else {
             return;
         };
-        if let Err(err) = self.replace_tab_session(index, spec.clone(), window, cx) {
-            log::error!("failed to start {}: {err}", launch_name(&spec));
-            window.push_notification(
-                Notification::error(format!("Failed to start {}: {err}", launch_name(&spec))),
-                cx,
-            );
-            return;
-        }
-        // It reopens as a shell from now on.
-        self.save_tabs(cx);
+        let program = launch_name(&spec).to_owned();
+        let done =
+            move |workspace: &mut Self, result, window: &mut Window, cx: &mut Context<Self>| {
+                if let Err(err) = result {
+                    notify_start_failed(&program, &err, window, cx);
+                    return;
+                }
+                // It reopens as a shell from now on.
+                workspace.save_tabs(cx);
+            };
+        self.replace_tab_session(index, spec, done, window, cx);
     }
 
     /// The default shell in tab `index`'s folder, on its host for a remote tab.
@@ -1015,19 +985,6 @@ impl WorkspaceView {
         let shell = launcher::default_shell(&self.launchers, settings.default_shell())?;
         // The child is gone: the last folder it reported, else the one it started in.
         shell.spec(view.current_folder(), settings.wsl_start_folder)
-    }
-
-    fn replace_tab_session(
-        &mut self,
-        index: usize,
-        spec: LaunchSpec,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> io::Result<()> {
-        let tab_id = self.tabs[index].id;
-        let (view, view_events) = self.start_session(tab_id, &spec, window, cx)?;
-        self.swap_tab_view(index, view, view_events, spec, window, cx);
-        Ok(())
     }
 
     /// Show `view` (a new session started from `spec`) in tab `index` instead of its
@@ -1127,64 +1084,6 @@ impl WorkspaceView {
         viewer.read(cx).is_open().then(|| viewer.clone())
     }
 
-    /// Reopen the tabs saved when the window last closed, each in its last folder, with the
-    /// same layout and selection. A tab that fails to start is left out and reported. The
-    /// groups come back even when no tab does (none saved, or none started). Returns whether
-    /// any tab opened.
-    pub fn restore(
-        &mut self,
-        state: TabsState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let mut failures = Vec::new();
-        let restarts = settings_file::workspace_features(cx).restarts_running_commands();
-        let (layout, selected) = state.layout.filter_map_selected(state.selected, |saved| {
-            let spec = tabs_file::launch_spec(&saved);
-            match self.spawn_tab(spec.clone(), saved.meta, window, cx) {
-                Ok(id) => {
-                    if let Some(index) = self.tab_index(id) {
-                        self.tabs[index].view.update(cx, |view, cx| {
-                            view.restore_last_command(saved.last_command, cx);
-                            if restarts && let Some(command) = saved.running_command {
-                                view.restart_command(command, cx);
-                            }
-                            if let Some(conversation) = saved.conversation {
-                                view.offer_resume(conversation, cx);
-                            }
-                        });
-                    }
-                    Some(id)
-                }
-                Err(err) => {
-                    failures.push(format!("{}: {err}", launch_name(&spec)));
-                    None
-                }
-            }
-        });
-        if !failures.is_empty() {
-            let message = format!("Could not reopen {}", failures.join("; "));
-            log::error!("{message}");
-            // The notification layer is set up once the window's root view exists.
-            cx.defer_in(window, move |_, window, cx| {
-                window.push_notification(Notification::error(message), cx);
-            });
-        }
-        self.layout = Layout::restore(layout);
-        self.sync_order(cx);
-        if self.tabs.is_empty() {
-            return false;
-        }
-        let selected = selected.or_else(|| self.tabs.first().map(|tab| tab.id));
-        for tab in self.tabs.iter().filter(|tab| Some(tab.id) != selected) {
-            tab.view.update(cx, |view, _| view.hide());
-        }
-        if let Some(index) = selected.and_then(|id| self.tab_index(id)) {
-            self.activate(index, window, cx);
-        }
-        true
-    }
-
     /// The tabs as they are now, for reopening them at the next start. Nothing is saved when
     /// another instance owns the tabs (`instance_lock`) or "Restore previous tabs" is off.
     pub fn save_tabs(&self, cx: &App) {
@@ -1274,13 +1173,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let program = launch_name(&spec).to_string();
-        if let Err(err) = self.open_tab_once(spec, first_start_args, place, window, cx) {
-            log::error!("failed to start {program}: {err}");
-            window.push_notification(
-                Notification::error(format!("Failed to start {program}: {err}")),
-                cx,
-            );
-        }
+        let done: StartDone = Box::new(move |_, result, window, cx| {
+            if let Err(err) = result {
+                notify_start_failed(&program, &err, window, cx);
+            }
+        });
+        self.open_tab_once(spec, first_start_args, place, done, window, cx);
     }
 
     /// Folder for new tabs: the selected tab's current one; with no tab, the last closed
@@ -1567,6 +1465,7 @@ impl WorkspaceView {
         view.update(cx, |view, cx| view.show(cx));
         self.sync_explorer(cx);
         cx.notify();
+        self.start_restored(id, window, cx);
         Some(view)
     }
 
@@ -1712,6 +1611,15 @@ impl WorkspaceView {
         }
         self.save_tabs(cx);
         cx.notify();
+    }
+
+    /// Whether tab `tab_id`'s program title is on screen or read by it: a tab with its own name
+    /// shows it only in its hover card, and the tab search matches it.
+    fn shows_title(&self, tab_id: u64, cx: &App) -> bool {
+        let own_name = self
+            .tab_index(tab_id)
+            .is_some_and(|index| self.tabs[index].meta.custom_name.is_some());
+        !own_name || self.cards.is_shown(tab_id) || !self.search.query(cx).is_empty()
     }
 
     /// The name shown in the sidebar: the custom name, else the program's title.
@@ -2083,7 +1991,8 @@ impl WorkspaceView {
 
     /// Keep the window's title and the OS attention request in step with the tabs. Runs on
     /// every notify of the workspace: selecting a tab, renaming one, showing a page and a tab's
-    /// status or title changing (`TabChanged`) all notify it, also while the window is hidden.
+    /// status or title changing (`TabChanged`, `TitleChanged`) all notify it, also while the
+    /// window is hidden.
     fn sync_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.any_tab_turned_to_want_user(cx) {
             self.request_attention(window, cx);
@@ -2626,7 +2535,13 @@ impl WorkspaceView {
             .flex_none()
             .w(px(self.explorer_width(cx)))
             .h_full()
-            .child(self.explorer.clone())
+            // Cached, as the terminal: it draws again when it notifies, on a focus or window
+            // change and when its bounds change.
+            .child(
+                self.explorer
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
             .child(
                 div()
                     .id("explorer-divider")
@@ -2986,7 +2901,13 @@ impl Render for WorkspaceView {
                                 )
                             })
                             .children(git_page)
-                            .children(merge_requests_page),
+                            // Cached: its list is not virtualized, so spinner frames and
+                            // other tabs' changes reuse its last drawing.
+                            .children(
+                                merge_requests_page.map(|page| {
+                                    page.cached(StyleRefinement::default().size_full())
+                                }),
+                            ),
                     )
                     .when_some(viewer, |content, viewer| {
                         content.child(self.viewer_divider(cx)).child(

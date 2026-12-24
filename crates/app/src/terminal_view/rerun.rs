@@ -54,10 +54,15 @@ impl TerminalView {
         }
         let line = format!("{command}\r");
         let task = cx.spawn(async move |this, cx| {
-            for _ in 0..PROMPT_POLLS {
-                let Ok(ready) = this.read_with(cx, |view, _| view.at_empty_prompt()) else {
+            let mut checks = 0;
+            while checks < PROMPT_POLLS {
+                let Ok((starting, ready)) =
+                    this.read_with(cx, |view, _| (view.is_starting(), view.at_empty_prompt()))
+                else {
                     return;
                 };
+                // The shell may wait for the other restored tabs before it starts.
+                checks += u32::from(!starting);
                 if ready {
                     let _ = this.update(cx, |view, cx| {
                         // Taken first, so typing it doesn't count as the user cancelling it.
