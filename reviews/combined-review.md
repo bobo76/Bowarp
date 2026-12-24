@@ -20,6 +20,7 @@ other open items were not re-checked line by line. Items keep their source IDs (
 5. UX/UI
 6. Headless UI tests (proposal)
 7. Resolved
+8. Confirmed but unlikely (Rust review 2026-12-23)
 
 ## 1. Claude tab lag (investigation, backlog "Bugs")
 
@@ -378,3 +379,85 @@ reported again.
   #11 step 1 taskbar flash, #13, #14, #15 start failures in the window, #17 restart an exited
   tab, #21, #22, #24, E1 terminal right-click menu (with Clear scrollback), E4, E5, E11, F1–F3,
   F5 explorer trash, F6 multi-line paste warning, F9, `RenameTab`, `LastTab`; M2 merged into #11.
+
+## 8. Confirmed but unlikely (Rust review 2026-12-23)
+
+Moved here on 2026-12-23 from [rust-review-2026-12-23.md](rust-review-2026-12-23.md), with their
+original numbers. Each was checked against the source, but needs an unusual trigger. **[R]** means
+the failure was reproduced outside the app. Problems 1, 2, 4, 18 and 47 lose work when they do
+happen.
+
+### Major
+
+**Problem 1: [Major] [R] `crates/workspace-model/src/git/actions.rs:162-166, 187-190` - Discarding a
+deleted file destroys the folder that replaced it**
+
+- **Trigger:** tracked `foo` is replaced by a folder `foo/`, and the `D foo` row is discarded.
+  "Discard all" does the same.
+- **Effect:** `git restore` deletes the whole folder, including untracked and ignored files, and
+  exits 0. The prompt only mentions `foo`.
+- **Fix:** before restoring, refuse or warn when a tracked path is now a directory.
+
+**Problem 2: [Major] [R] `crates/app/src/file_explorer.rs:1333, 1462` - Renaming a symlink to its
+target's name destroys the target (Windows)**
+
+- **Cause:** `same_entry` follows the link, so the no-replace check is skipped.
+- **Effect:** the real file is replaced by a link to itself, and the UI reports success.
+- **Fix:** take that path only when the two names differ by case alone.
+
+**Problem 4: [Major] `crates/workspace-model/src/settings.rs:656` - After one failed save, newer
+edits on disk are overwritten**
+
+- **Cause:** `Loaded(_) if self.save_error.is_some()` discards the good file, and the next
+  `update` writes the old in-memory settings.
+- **Effect:** hand edits or another instance's changes since the failure are lost.
+- **Fix:** take the file and re-apply only the keys that failed to save.
+
+**Problem 7: [Major] [R] `crates/workspace-model/src/file_view.rs:221, 242-245` - A small nested
+JSON file exhausts memory**
+
+- **Cause:** indentation grows with the square of the depth, and `IgnoredAny` has no depth limit.
+- **Effect:** 40 KB of brackets produces 800 MB. About 200 KB would need 20 GB (calculated), which
+  would abort the app and every tab.
+- **Fix:** cap the depth or the output size and fall back to the source view.
+
+**Problem 12: [Major] [R] `crates/term-core/src/session.rs:292-303`,
+`crates/term-core/src/mirror.rs:74-86` - An unfinished synchronized update freezes a remote tab**
+
+- **Trigger:** a program dies between `?2026h` and `?2026l`.
+- **Effect:** nothing more shows, including after a reconnect. Local tabs recover after 150 ms, but
+  the remote path never calls `stop_sync`.
+- **Fix:** end an expired update with a one-shot timer.
+
+### Minor
+
+- **Problem 18:** [R] `crates/workspace-model/src/git/actions.rs:157-166` - Discarding a
+  `git add -N` file leaves it empty.
+- **Problem 20:** `crates/app/src/git_page/line_staging.rs:284-298` - If the diff refreshes while
+  its right-click menu is open, the menu can stage other lines. Capture the target lines when it
+  opens.
+- **Problem 22:** [R] `crates/app/src/git_page.rs:775-781` - Pressing Space twice on a deleted file
+  shows a false error. Ignore the key while `running`.
+- **Problem 26:** `crates/app/src/tabs_file.rs:57` - Failed `tabs.json` saves go only to stderr,
+  which Windows release builds don't have.
+- **Problem 31:** `crates/remote/src/server.rs:775` - With no folder given, sessions start in the
+  daemon's folder, not the documented home folder. The two differ only when `agentws-server` was
+  started by hand from another folder (over ssh it starts in home). Fix with Problem 11.
+- **Problem 35:** `crates/term-core/src/prompt.rs:698-702` - Suggestions and command recording stop
+  after a program dies during a synchronized update.
+- **Problem 38:** `crates/app/src/terminal_view.rs:806-814` - `hide()` leaves a scroll bar drag
+  active, so the terminal follows the mouse on return.
+- **Problem 45:** `crates/app/src/file_viewer.rs:754` - A file that becomes too large, binary or
+  unreadable keeps showing its old text with no sign.
+- **Problem 47:** `crates/app/src/file_viewer.rs:654-663` - Text typed during a slow save is lost
+  when the viewer then moves on.
+- **Problem 48:** `crates/app/src/file_explorer.rs:541-569` - Constant changes keep restarting a
+  slow folder read, so it may never finish.
+- **Problem 52:** `crates/app/src/settings_page/merge_requests.rs:400` - A hand-edited `gitlab_url`
+  with a trailing slash isn't normalized, so its token and subscriptions aren't found.
+- **Problem 57:** `crates/app/src/settings_page.rs:1409` - Leaving an unedited text field writes its
+  old value over a newer one on disk.
+- **Problem 59:** `crates/app/src/launcher.rs:487` - An empty `PATH` entry can pick a program from
+  the current folder. Skip non-absolute entries.
+- **Problem 62:** [R] `scripts/ci-code-changed.sh:24` - Moving a code file into `docs/` counts as
+  docs only, so CI is skipped. Add `--no-renames`.
