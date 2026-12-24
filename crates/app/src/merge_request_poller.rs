@@ -190,6 +190,12 @@ pub fn inject_alerts(alerts: Vec<Alert>, cx: &mut App) {
     poller_mut(cx).record_alerts(alerts);
 }
 
+/// Lists as a poll would leave them (tests of what is offered on a listed merge request).
+#[cfg(test)]
+pub fn inject_sections(sections: Sections, cx: &mut App) {
+    poller_mut(cx).sections = Arc::new(sections);
+}
+
 /// A count of merge requests with something new as a poll would leave it (tests of the chips).
 #[cfg(test)]
 pub fn inject_new_count(count: usize, cx: &mut App) {

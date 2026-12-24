@@ -76,7 +76,7 @@ fn press(h: &mut PanesHarness, keys: &str) {
     h.cx.run_until_parked();
 }
 
-fn set_switch(h: &mut PanesHarness, on: bool) {
+pub(super) fn set_switch(h: &mut PanesHarness, on: bool) {
     h.cx.update(|_, cx| {
         settings_file::update(cx, |settings| {
             settings.merge_requests_page = FeatureSwitch::new(on);
@@ -521,7 +521,7 @@ fn a_toast_click_shows_the_page_with_the_keyboard(cx: &mut gpui_kit::TestAppCont
     );
 }
 
-fn reminder(iid: u64) -> Alert {
+pub(super) fn reminder(iid: u64) -> Alert {
     Alert {
         news: vec![AlertKind::Reminder(
             "Reminder: no review yet, ready for 3 d".to_owned(),
@@ -608,7 +608,7 @@ fn closing_a_merge_requests_toast_leaves_the_others(cx: &mut gpui_kit::TestAppCo
     assert_eq!(toasts(&mut h), 1, "no toast for !9: nothing happens");
 }
 
-fn claude_at(program: &str) -> crate::launcher::Launcher {
+pub(super) fn claude_at(program: &str) -> crate::launcher::Launcher {
     use workspace_model::LauncherIcon;
     use workspace_model::agents::CLAUDE;
 
@@ -632,7 +632,7 @@ fn review_run() -> AgentRun {
     }
 }
 
-fn last_launch(h: &mut PanesHarness) -> term_core::LaunchSpec {
+pub(super) fn last_launch(h: &mut PanesHarness) -> term_core::LaunchSpec {
     h.cx.update(|_, cx| cx.global::<LastDetachedLaunch>().0.clone())
 }
 

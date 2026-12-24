@@ -28,7 +28,7 @@ use crate::merge_request_poller::{self, MergeRequestPoller, PollView};
 use crate::project_picker;
 use crate::settings_file::{self, AppSettings};
 
-mod agent_run;
+pub(crate) mod agent_run;
 mod list;
 mod reminder_menu;
 #[cfg(test)]
@@ -116,6 +116,11 @@ impl MergeRequestsPage {
     #[cfg(test)]
     pub(crate) fn renders(&self) -> usize {
         self.renders
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected(&self) -> Option<(u64, u64)> {
+        self.selected
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {

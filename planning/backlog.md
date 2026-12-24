@@ -15,8 +15,6 @@ On the Merge Requests page, to shorten the wait between the steps of a review.
 
 #### C. Reacting to alerts
 
-- **Run the agent from the alert's toast**: a "Run" button when a prompt is set for the merge
-  request's state, doing what A does on its row; a click elsewhere still shows the page.
 - **Add a setting to run the agent in a separate git worktree**, so uncommitted work in the
   project's folder doesn't block a review. An alternative to "Check out the merge request's branch
   first", off by default. Settle first where the worktrees go, whether a second run on the same

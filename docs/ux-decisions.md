@@ -629,6 +629,11 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   list), like an agent toast selecting its tab; it doesn't count as opening it, Enter then
   does. Rejected: opening the browser from a toast (an unexpected app switch, and the page
   shows the state around it). [UX agent]
+- **"Run" on an alert's or reminder's toast** does what A does on its row; its tooltip names the
+  prompt. Only on a toast about one merge request, with a prompt set and the agent found. The toast
+  still hides by itself. If the row now offers something else, the page shows instead of running a
+  prompt the user didn't see. With the page switched off since, it only closes the toast, like a
+  click on it. Not marked read, as with A. [UX agent]
 - **Gating**: the "In-app notifications" switch gates the toasts, reminders' too; no toast while the
   page shows in the active window (its rows update); alerts held back this way are not shown later,
   and a reminder held back counts as given (its row mark shows it). A toast raised while the window
@@ -704,11 +709,10 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   "Snooze" submenu (1 hour, 4 hours, 1 day, 1 week) and "Stop reminding" on a row whose current
   state was reminded at least once, and the page keys S (the same presets as a menu at the
   row) and X; a toast click already selects the row, so it is one step away. Rejected: a toast
-  action button (gpui-component allows one, which turns auto-hide off, so reminders would pile
-  up, and toasts take no keyboard). "Stop reminding" over the spec's "clear": clearing already
-  means Mark as read's effect on the clock. Either takes the clock out of the count at once
-  and closes that merge request's toast (also a news one); the dot (news) is untouched.
-  [UX agent] [pipeline]
+  action button (four durations don't fit a toast's one button, which is Run's, and toasts take no
+  keyboard). "Stop reminding" over the spec's "clear": clearing already means Mark as read's effect
+  on the clock. Either takes the clock out of the count at once and closes that merge request's
+  toast (also a news one); the dot (news) is untouched. [UX agent] [pipeline]
 - **A snooze or stop holds only for the state it was given in** (reason and start): a new
   state forgets it and follows the usual delays from its own start. A snooze ending reminds
   at the next poll where the state still holds, as a fresh reminder (toast, clock, count),

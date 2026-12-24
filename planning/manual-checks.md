@@ -127,6 +127,13 @@ not what was already tested. Remove an entry once checked; a failed check become
   but come back with the taskbar or Alt+Tab: the toast hides about 10 seconds later. The same with
   the window minimized while the merge request is opened.
 
+- "Run" on a merge request toast (Windows and Linux against a real GitLab with a second account;
+  gpui tests clicked it with injected alerts and lists): with a prompt set for Waiting for review
+  and another tab selected, the other account opens a merge request: its toast has a small outlined
+  Run after the text, in Light, Sepia and Dark, also with a long title; hovering it shows "Run
+  <prompt>" over the toast and keeps the toast up. Click it: the agent's tab opens as with A, the
+  page doesn't show. With another app in front, one click on Run activates the window and runs.
+
 - Merge request system notifications (Windows installed and portable, GNOME and KDE on Linux,
   against a real GitLab with a second account; gpui tests used the test platform, no real one was
   sent): with Settings → Notifications → Merge request notifications just turned on and another app

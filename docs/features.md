@@ -200,7 +200,9 @@ directly to model APIs.
   `{iid}`, `{url}`, `{project}`, `{branch}` filled in; empty: no action) and the agent to run it
   (Claude Code or Copilot CLI); "Run <prompt>" in the row's menu (one per prompt set that applies,
   in the settings' order) and A (the first of them) open a new agent tab below the selected one with
-  the prompt as its launch argument, used once.
+  the prompt as its launch argument, used once. "Run" on the toast of an alert or reminder about one
+  merge request does what A does; if A would by then run something else, it shows the merge request
+  instead.
 - Run a merge request's agent in its project's folder: a local folder per subscribed project
   (Settings → Merge Requests, empty: the selected tab's folder), checked off the UI thread, and
   suggested from the open tabs' repositories whose `origin` is the project. The tab opens next

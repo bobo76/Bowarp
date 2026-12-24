@@ -8,6 +8,7 @@ use gpui_kit::{Context, ElementId, Window};
 use workspace_model::ToastKind;
 use workspace_model::gitlab::alert_notice::{self, AlertNotice};
 
+use super::toast_run::with_run_button;
 use super::{MergeRequestAlert, SUMMARY_ID, WorkspaceView, alert_id};
 use crate::{merge_request_poller, settings_file};
 
@@ -66,6 +67,8 @@ impl WorkspaceView {
     ) {
         let toast = alert_notification(notice, notice.text.clone(), cx)
             .delivery(NotificationDelivery::InApp);
+        // Before the next line: the button leaves the toast hiding on time.
+        let toast = with_run_button(toast, notice.key, cx);
         let toast = self.keep_toast_while_inactive(toast, notice_id(notice), window, cx);
         window.push_notification(toast, cx);
     }
