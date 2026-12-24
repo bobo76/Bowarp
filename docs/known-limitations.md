@@ -437,9 +437,11 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   a project's first 2,000 alerts as opened once newer ones close and it enters the list. Pressing
   Refresh or changing the settings at the very moment a check is saving drops its alerts. If
   `merge_requests.json` cannot be read (permissions), checks and read marks are skipped, with a log
-  warning, until it can; a "To re-check" found by a skipped check alerts only once that merge
-  request is updated again or the app restarts (others' are read only when updated). A missing or
-  broken file counts as nothing seen.
+  warning, until it can; a "To re-check" or threads dealt with found by a skipped check alert only
+  once that merge request is read again: updated, a thread you wrote in open, or the app restarted.
+  A missing or broken file counts as nothing seen. Once all your threads are resolved, one reopened
+  shows only when the merge request's update time changes. Threads dealt with need GitLab to say who
+  resolved them and when.
 - Only notify me of merge requests I review: GitLab doesn't say who assigned a reviewer, so making
   yourself one also alerts "You were asked to review". Being removed and asked again between two
   checks, or asked for a new review while still a reviewer, doesn't alert. On a server that sends no
@@ -475,14 +477,14 @@ to do is in [planning/backlog.md](../planning/backlog.md); the target spec is
   bots and CI included (a bot's comment moves a merge request out of "Waiting for review").
   Approvals don't count as a review, so an approved merge request with no comment still waits for
   review (and keeps its "no review yet" reminders); its row says who approved it. Approvals are read
-  with the comments, so only once the merge request was updated (GitLab's approval note updates it);
+  with the comments, mostly once the merge request was updated (GitLab's approval note updates it);
   an instance or project answering the approvals request with 403/404 shows none. Pushes come from
   diff versions: a rebase or a force-push counts as a push (To re-check) even when nothing changed.
   Only the first 2,000 threads and versions of a merge request are read (20 pages of 100). A state
   that couldn't be read shows "State unknown" until the next check reads it. Others' Drafts are
   never read (they are hidden). Your own merge requests are read at every check (4+ requests each,
-  as resolving a thread or a pipeline ending may not change their update time), others' only once
-  updated.
+  as resolving a thread or a pipeline ending may not change their update time), others' once
+  updated, and at every check while a thread you wrote in is open (3+ requests each).
 - A merge request's agent prompt (Run <prompt>, A) checks only this machine for the agent: from
   a remote tab the item is disabled when the agent isn't installed here, although the tab would
   open on the host, and the Windows `.cmd` check doesn't apply to the host. A one-word Claude

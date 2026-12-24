@@ -9,6 +9,55 @@ user would notice; the details after it are for whoever builds it. The target is
 
 ## Backlog
 
+### Merge Requests
+
+On the Merge Requests page, to shorten the wait between the steps of a review. In order:
+A (the review loop), B (merging), C (reacting to alerts).
+
+#### A. Review loop
+
+- **Show how many of your threads are resolved** on a To review row ("To re-check · 3 of 5
+  resolved"), counting the resolvable threads the user wrote in.
+- **Keep reminding when the author pushes often.** Each push restarts "Remind after" and drops the
+  snooze or stop, as `threads_open` (`gitlab/reminders.rs`) starts at the author's last move:
+  start at their first move after the user's last note instead.
+- **Count your approval as a review.** Approving without a comment leaves "To re-check" or "Waiting
+  for review" and its reminders (`to_review_state` in `gitlab/review_state.rs` reads notes only).
+  Add an "Approved by you" state, which a later push turns into "To re-check" with its alert. It
+  needs the approval's time: look at the approval system note, read with the discussions.
+- **Keep the "no review yet" reminder until you reviewed, when you are an assigned reviewer.**
+  Today anyone's first comment ends it for everybody (`no_review_yet` in `gitlab/reminders.rs`).
+- **Add a setting listing whose comments to ignore** (bots such as SonarQube or CI), by username.
+  "Ignore comments from" (empty by default): their notes count in no state, alert, dot or
+  reminder.
+
+#### B. Merging
+
+- **Show when your merge request is ready to merge, or what blocks it**: pipeline failed or
+  running, conflicts, rebase needed, approvals missing. Alert once when it becomes ready. The
+  request for each of the user's own merge requests is already made at every check
+  (`gitlab/pipelines.rs`), which keeps only the pipeline's id and whether it failed: read the merge
+  status there too. Check first which fields the oldest GitLab to support sends.
+- **Add agent prompts for a failed pipeline, conflicts and ready to merge**, next to the four of
+  Settings → Merge Requests → Agent prompts (`PromptSlot` in `gitlab/agent_prompt.rs`), empty by
+  default. Needs the item above; decide which prompt runs when several apply (e.g. threads to
+  address and a failed pipeline).
+
+#### C. Reacting to alerts
+
+- **Show an alert that comes while the page is open but the app is in the background.** Today it is
+  dropped for good whenever the page shows (`show_merge_request_alerts` in
+  `workspace_view/merge_requests_pane.rs`): hold it back only while the window is active too.
+- **Add a switch for system notifications of merge request alerts and reminders** (off by default),
+  so they are seen from another app. It adds to the in-app toasts and never flashes the taskbar
+  (docs/ux-decisions.md "Merge Requests page").
+- **Run the agent from the alert's toast**: a "Run" button when a prompt is set for the merge
+  request's state, doing what A does on its row; a click elsewhere still shows the page.
+- **Add a setting to run the agent in a separate git worktree**, so uncommitted work in the
+  project's folder doesn't block a review. An alternative to "Check out the merge request's branch
+  first", off by default. Settle first where the worktrees go, whether a second run on the same
+  merge request reuses its worktree, and when they are removed (never with uncommitted changes).
+
 ### General
 
 - **Open the window without waiting on startup work.** `main` (`crates/app/src/main.rs`)

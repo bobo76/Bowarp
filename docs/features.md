@@ -164,8 +164,9 @@ directly to model APIs.
 - Alert the user when someone else opens a merge request in a subscribed project, or moves one out
   of Draft, when someone comments on, approves or resolves the last open thread of one of the user's
   merge requests, when the pipeline of one of those fails, and when someone else's needs a re-check
-  (its author pushed or replied after the user's last comment). With only the assigned reviewers
-  notified, also when the user is made a reviewer of a known one.
+  (its author pushed or replied after the user's last comment), once more when all the threads the
+  user wrote in are resolved, by anyone, or answered by its author. With only the assigned
+  reviewers notified, also when the user is made a reviewer of a known one.
 - Remind, while a merge request is open and not a Draft:
   - nobody has reviewed it yet: every subscriber but its author (only its assigned reviewers with
     that switch on);

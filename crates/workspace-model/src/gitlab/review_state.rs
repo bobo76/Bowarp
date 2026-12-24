@@ -4,8 +4,9 @@
 //! "marked as ready" time, which reminders read) and its diff
 //! versions (`/versions`, one per push: commit dates lie after a rebase). A reviewer note is a
 //! note by anyone but the author. [`ReviewStates`] keeps each merge request's state with the
-//! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed,
-//! with who approved it (`approvals`), read along.
+//! `updated_at` it was read at, so a poll reads again only those whose `updated_at` changed, or
+//! where a thread resolved would matter, as that may not change it
+//! ([`ReviewStates::needs_reading`]), with who approved it (`approvals`), read along.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -39,8 +40,8 @@ pub enum ReviewState {
     ThreadsToAddress(usize),
     /// No reviewer note yet.
     WaitingForReview,
-    /// To review: the author pushed, or replied in a thread the user wrote in, after the
-    /// user's last note.
+    /// To review: after the user's last note, the author pushed, replied in a thread the user
+    /// wrote in, or all the user's threads were dealt with ([`Activity::threads_dealt_with`]).
     ToRecheck,
     /// Mine: reviewers commented and threads are open, the user replied last in each.
     WaitingOnReviewers,
@@ -142,6 +143,13 @@ pub struct Thread {
     pub notes: Vec<Note>,
 }
 
+/// What dealt with a thread: when, and by whom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Dealt {
+    at: i64,
+    by: u64,
+}
+
 impl Thread {
     /// A resolvable thread not resolved yet.
     pub(super) fn open(&self) -> bool {
@@ -156,6 +164,35 @@ impl Thread {
 
     pub(super) fn written_in_by(&self, user_id: u64) -> bool {
         self.notes.iter().any(|note| note.author_id == user_id)
+    }
+
+    /// The notes after `user_id`'s last one: all of them when they never wrote in it.
+    pub(super) fn notes_after_last_by(&self, user_id: u64) -> &[Note] {
+        let start = self
+            .notes
+            .iter()
+            .rposition(|note| note.author_id == user_id)
+            .map_or(0, |last| last + 1);
+        &self.notes[start..]
+    }
+
+    /// What dealt with it for `user_id`: resolving it, by anyone, else the author's first answer
+    /// after the user's last note. None when nothing did, or GitLab doesn't say who resolved it
+    /// or when.
+    fn dealt_with(&self, author_id: u64, user_id: u64) -> Option<Dealt> {
+        if self.resolved {
+            return Some(Dealt {
+                at: self.resolved_at?,
+                by: self.resolved_by?,
+            });
+        }
+        self.notes_after_last_by(user_id)
+            .iter()
+            .find(|note| note.author_id == author_id)
+            .map(|answer| Dealt {
+                at: answer.created,
+                by: author_id,
+            })
     }
 
     /// Whether `author_id` wrote in it after `time`.
@@ -256,8 +293,33 @@ impl Activity {
             .max()
     }
 
+    /// Whether a thread `user_id` wrote in is open.
+    fn has_open_thread_of(&self, user_id: u64) -> bool {
+        self.threads
+            .iter()
+            .any(|thread| thread.open() && thread.written_in_by(user_id))
+    }
+
+    /// How many resolvable threads `user_id` wrote in, once `author_id` or others dealt with them
+    /// all after the user's last note. None when there are none, one is left, or the user made
+    /// the last move by resolving one.
+    pub(super) fn threads_dealt_with(&self, author_id: u64, user_id: u64) -> Option<usize> {
+        let last_note = self.last_note_by(user_id)?;
+        let dealt = self
+            .threads
+            .iter()
+            .filter(|thread| thread.resolvable && thread.written_in_by(user_id))
+            .map(|thread| thread.dealt_with(author_id, user_id))
+            .collect::<Option<Vec<Dealt>>>()?;
+        let latest = dealt.iter().map(|dealt| dealt.at).max()?;
+        let by_user = dealt
+            .iter()
+            .any(|dealt| dealt.at == latest && dealt.by == user_id);
+        (latest > last_note && !by_user).then_some(dealt.len())
+    }
+
     /// Whether `author_id` pushed, or replied in a thread `user_id` wrote in, after `time`.
-    fn author_moved_since(&self, author_id: u64, user_id: u64, time: i64) -> bool {
+    pub(super) fn author_moved_since(&self, author_id: u64, user_id: u64, time: i64) -> bool {
         self.pushes.iter().any(|&push| push > time)
             || self.threads.iter().any(|thread| {
                 thread.written_in_by(user_id) && thread.written_after(author_id, time)
@@ -300,7 +362,8 @@ fn to_review_state(activity: &Activity, author_id: u64, user_id: u64) -> ReviewS
     let Some(last) = activity.last_note_by(user_id) else {
         return ReviewState::ReviewedByOthers;
     };
-    if activity.author_moved_since(author_id, user_id, last) {
+    let dealt_with = activity.threads_dealt_with(author_id, user_id).is_some();
+    if dealt_with || activity.author_moved_since(author_id, user_id, last) {
         ReviewState::ToRecheck
     } else {
         ReviewState::WaitingOnAuthor
@@ -483,6 +546,8 @@ struct Entry {
     reminder: Option<Arc<Reminder>>,
     /// Its approval words as last read (none until read, or when nobody approved).
     approval: Option<Arc<Approval>>,
+    /// Someone else's: whether a thread the user wrote in was open when last read.
+    open_thread_of_user: bool,
 }
 
 /// The review states the last polls read, for one user.
@@ -494,18 +559,20 @@ pub struct ReviewStates {
 
 impl ReviewStates {
     /// Whether `request`'s activity is read this poll: it changed since it was last read, or
-    /// the user did. Others' Drafts are hidden, so never read. The user's own merge requests
-    /// are read every poll (2+ requests each): resolving a thread may not bump `updated_at`.
+    /// the user did. Others' Drafts are hidden, so never read. The user's own merge requests, and
+    /// others' where a thread the user wrote in is open, are read every poll (3+ requests each):
+    /// resolving a thread may not bump `updated_at`.
     pub fn needs_reading(&self, request: &MergeRequest, user_id: u64) -> bool {
         if request.draft && request.author_id != user_id {
             return false;
         }
-        let known = self
-            .entries
-            .get(&(request.project_id, request.iid))
-            .and_then(|entry| entry.updated_at.as_deref());
-        let unchanged = known == Some(request.updated_at.as_str());
-        self.user_id != Some(user_id) || request.author_id == user_id || !unchanged
+        if self.user_id != Some(user_id) || request.author_id == user_id {
+            return true;
+        }
+        let Some(entry) = self.entries.get(&(request.project_id, request.iid)) else {
+            return true;
+        };
+        entry.open_thread_of_user || entry.updated_at.as_ref() != Some(&request.updated_at)
     }
 
     pub fn state(&self, key: Key) -> ReviewState {
@@ -570,6 +637,8 @@ impl ReviewStates {
             notes: Some(NoteTimes::of(activity, user_id)),
             reminder: reminders::reminder(request, activity, user_id).map(Arc::new),
             approval: approvals::approval_text(&activity.approvers, user_id).map(Arc::new),
+            open_thread_of_user: request.author_id != user_id
+                && activity.has_open_thread_of(user_id),
         };
         self.entries
             .insert((request.project_id, request.iid), entry);
@@ -585,6 +654,10 @@ impl ReviewStates {
                 .get(&key)
                 .and_then(|entry| entry.reminder.clone()),
             approval: self.approval(key),
+            open_thread_of_user: self
+                .entries
+                .get(&key)
+                .is_some_and(|entry| entry.open_thread_of_user),
         };
         self.entries.insert(key, entry);
     }

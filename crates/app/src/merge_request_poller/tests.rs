@@ -912,6 +912,44 @@ fn a_push_after_the_users_comment_alerts_and_counts_until_read(cx: &mut TestAppC
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Ada's thread on a merge request, open.
+const ADA_THREAD: &str = r#"[{"notes":[{"author":{"id":1,"name":"Ada"},
+    "created_at":"2026-12-05T10:00:00Z","system":false,"resolvable":true,"resolved":false}]}]"#;
+
+/// Ada's thread, resolved by Bob.
+const ADA_THREAD_RESOLVED: &str = r#"[{"notes":[{"author":{"id":1,"name":"Ada"},
+    "created_at":"2026-12-05T10:00:00Z","system":false,"resolvable":true,"resolved":true,
+    "resolved_by":{"id":2,"name":"Bob"},"resolved_at":"2026-12-06T10:00:00Z"}]}]"#;
+
+#[gpui::test]
+fn the_users_thread_resolved_alerts_though_the_update_time_stayed(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = seen_dir("dealt-with");
+    cx.update(|cx| use_seen_file(SeenFile::new(dir.join("merge_requests.json")), cx));
+    server.reply(&path(3), list(&[merge_request(1, 2, false)]));
+    reply_review(&server, 1, ADA_THREAD);
+    start_polling(cx);
+    assert_eq!((raised(cx).0, count(cx)), (0, 0));
+    server.take_all();
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(
+        server.take_all()[2..],
+        review_paths(1),
+        "read again while open"
+    );
+
+    reply_review(&server, 1, ADA_THREAD_RESOLVED);
+    advance(cx, FIVE_MINUTES);
+    let news = vec![((3, 1), AlertKind::ThreadsDealtWith(1))];
+    assert_eq!((raised(cx), count(cx)), ((1, news), 1));
+    let state = shown(cx).sections.to_review[0].review;
+    assert_eq!(state, ReviewState::ToRecheck);
+    server.take_all();
+    advance(cx, FIVE_MINUTES);
+    assert_eq!(server.take_all().len(), 2, "then only the user and list");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Bob's thread, resolved by Bob, on a merge request Carol approved.
 const RESOLVED_THREAD: &str = r#"[{"notes":[{"author":{"id":2},
     "created_at":"2026-12-05T10:00:00Z","system":false,"resolvable":true,"resolved":true,

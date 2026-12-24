@@ -473,7 +473,7 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   Drafts are hidden, with a muted count line at the end of To review; no toggle in v1. [UX agent]
 - **Rows**: title (one line, ellipsis) with the state label right-aligned (icon plus text, never
   color alone; no border, background or padding, which read as a button); a muted second line with
-  !iid, the author (To review only), who approved it (see States) and a coarse age ("3 d")
+  !iid, the author (To review only), who approved it (see Approvals) and a coarse age ("3 d")
   recomputed when the page renders, no timer. In each section the rows are grouped under a header
   per project with an open merge request (its path and count), the projects sorted by their most
   urgent merge request, then by path; within a project, sorted by state, what waits on the user
@@ -509,23 +509,44 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   or stop its reminders (see Snooze) [UX agent]; Tab walks
   header buttons and the list. [UX agent]
 - **States come from GitLab's timestamps only** (never the local clock), computed by a pure
-  workspace-model function from the merge request, its discussions (system notes ignored)
-  and its diff versions (each a push; commit dates lie after a rebase). A reviewer note is a
-  note by anyone but the author. Mine: "N threads to address" (unresolved resolvable threads
-  whose last note isn't the user's) [pipeline: a reviewer's reply in a thread the user started
-  counts too], else "Waiting for review" (no
-  reviewer note yet), else "Waiting on reviewers" (unresolved threads, the user replied
-  last), else "No open threads". To review: "Waiting for review" (no reviewer note yet),
-  "To re-check" (the author pushed, or replied in a thread the user wrote in, after the
-  user's last note), "Waiting on author" (the user commented, nothing since), "Reviewed by
-  others" (others commented, the user didn't). Only the first state of each list and "To
-  re-check" draw in the info color; the passive ones are muted. [UX agent] Approvals don't change
-  the state (an approval without a comment still waits for review) but are shown, reversing
-  "Approvals are not read in v1": muted on the row's second line after the author and before
-  the age, "Approved by you", "Approved by 2" or "Approved by you and 2", its tooltip naming
-  them (the user as "you", first); nothing when nobody approved. Read from the merge request's
-  approvals (`approved_by`) with its discussions, so only once its update time changed (an
-  approval adds a system note, which touches the merge request). [pipeline]
+  workspace-model function from the merge request, its discussions (system notes ignored, but for
+  "marked as ready" and the user's own approvals) and its diff versions (each a push; commit dates
+  lie after a rebase). A reviewer note is a note by anyone but the author. Mine: "N threads to
+  address" (unresolved resolvable threads whose last note isn't the user's) [pipeline: a reviewer's
+  reply in a thread the user started counts too], else "Waiting for review" (no review yet),
+  else "Waiting on reviewers" (unresolved threads, the user replied last), else "No open threads".
+  To review: "Waiting for review" (nobody but the author commented or approved, or the user is an
+  assigned reviewer who hasn't reviewed, whoever else did: it waits on them, with that state's
+  color, place and prompt), "To re-check" (since the user's last review, their newest note or
+  approval, the author pushed, replied in a thread the user wrote in, or all the user's threads were
+  dealt with, see Dealt with), "Approved by you" (see Approvals), "Waiting on author" (the user
+  reviewed, nothing since), "Reviewed by others" (others reviewed, the user didn't and isn't an
+  assigned reviewer). Only the first state of each list and "To re-check" draw in the info color;
+  the passive ones are muted. [UX agent]
+- **Dealt with**: a resolvable thread the user wrote in is dealt with once resolved, by anyone, or
+  once the author answered after the user's last note in it, whatever a third person adds. All of
+  them dealt with since the user's last review makes the row "To re-check" even without a push or a
+  reply; not when the user made the last move by resolving a thread, nor when GitLab doesn't say who
+  or when. Comments that can't be resolved don't count, and with none but those there is nothing to
+  deal with. Only some resolved, without a push or a reply, stays "Waiting on author". [UX agent]
+- **"3 of 5 resolved" follows the state** on a To review row, after " · ", muted even when the state
+  is in color (the color says whose turn it is): the resolvable threads the user wrote in. On "To
+  re-check" and "Waiting on author" always, none and all resolved included ("0 of 1 resolved"); on
+  "Approved by you" only while one is open; nothing without such a thread. The title is cut before
+  it. Tooltip "Threads you wrote in: 3 of 5 resolved". Not in toasts, whose reminder already says
+  how many are open. [UX agent]
+- **Approvals count as reviews**: "Approved by you" while GitLab lists the user's approval and
+  nothing calls them back, a check icon, muted, sorted after "Reviewed by others", with no agent
+  prompt. After an approval only a push makes it "To re-check": replies and resolved threads are
+  then usually the author finishing up. A comment the user writes after approving keeps the state,
+  and replies count again from it. An approval removed by a push still dates the user's review (so
+  "To re-check"); one the user withdrew doesn't. An approval whose time GitLab doesn't give keeps
+  "Approved by you" until it is removed: no alert is better than a false one. Someone else's
+  approval is a review too ("Reviewed by others"; Mine leaves "Waiting for review"). Who approved is
+  also shown muted on the row's second line before the age, "Approved by you", "Approved by 2" or
+  "Approved by you and 2", its tooltip naming them (the user as "you", first); left out when it
+  would only repeat the state. [UX agent] Read from the merge request's approvals (`approved_by`)
+  with its discussions. [pipeline]
 - **Polling**: "Check every" N minutes on Settings → Merge Requests, default 5, 1 to 60.
   Polls run off the UI thread while the switch is on, a URL and token are set and a project is
   subscribed, whether the page shows or not, starting at launch (token read then, off the UI
@@ -537,43 +558,50 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   keyboard while busy, and gives it back to the page when a good refresh removes it. [pipeline]
 - **Request budget**: per poll, one open-merge-requests list per project, then discussions, versions
   and approvals only for merge requests whose update time changed since the last poll (a note or a
-  push changes it) and for the user's own at every poll, then one more request for each of the
-  user's own, its pipeline (one ending may not change the update time) [pipeline], a few requests at
-  a time. A 429 waits for its Retry-After; a network error keeps the lists and retries at the next
-  interval. [UX agent]
+  push changes it) and, at every poll, for the user's own and for others' where a thread the user
+  wrote in is open (resolving one may not change the update time; Drafts excepted) [UX agent], then
+  one more request for each of the user's own, its pipeline (one ending may not change the update
+  time) [pipeline], a few requests at a time. A 429 waits for its Retry-After; a network error keeps
+  the lists and retries at the next interval. [UX agent]
 - **Seen state** (merge_requests.json, per instance URL, by GitLab timestamps, never the local
   clock): per merge request, whether it is known and was a Draft, what was already alerted, where
   its review stood (whether the user was an assigned reviewer, who else approved, whether a thread
-  was open, the user's note "To re-check" was last alerted after), the last failed pipeline alerted,
-  and what the user has read. Alerting never marks read: the read mark moves only when the user
-  opens the merge request (click, Enter), uses Mark as read, or writes a note (everything before
-  it). A project with no entry yet (first run, no or unreadable file, newly subscribed, new instance
-  URL) is recorded silently as alerted and read: no toast, no dot, as a first day of all-green rows
-  would teach users to ignore the dot. An entry without the review or the pipeline (an older
-  version's file, not read yet) records it silently too [pipeline]. Being offline or closed is not a
-  baseline: what changed meanwhile alerts at the next poll. [UX agent]
+  was open, the user's review "To re-check" was last alerted after, and the one "threads dealt with"
+  was), the last failed pipeline alerted, and what the user has read. Alerting never marks read: the
+  read mark moves only when the user opens the merge request (click, Enter), uses Mark as read,
+  writes a note or approves (everything before it). A project with no entry yet (first run, no or
+  unreadable file, newly subscribed, new instance URL) is recorded silently as alerted and read: no
+  toast, no dot, as a first day of all-green rows would teach users to ignore the dot. An entry
+  without the review or the pipeline (an older version's file, not read yet) records it silently too
+  [pipeline], as does one without the "threads dealt with" mark, along with a "To re-check" due to
+  nothing but that [UX agent]. Being offline or closed is not a baseline: what changed meanwhile
+  alerts at the next poll. [UX agent]
 - **Alerts**: someone else's merge request appearing not a Draft ("Opened by <author>"), one seen as
-  a Draft no longer being one ("Ready for review, out of Draft", with the dot until opened), and on the user's own merge
-  requests, Drafts included, any non-system note by someone else, replies included ("<name>
-  commented", or "N new comments" since the user last read it). A review moving on alerts too:
-  someone else approved the user's ("Approved by <name>", "Approved by 2" for several new ones) or
-  resolved its last open thread ("No open threads", only when GitLab says who resolved the last
-  one), and someone else's went "To re-check", once until the user comments again. The pipeline of
-  one of the user's failing alerts too ("Pipeline failed"), whoever started it, the user's own push
-  included; once per pipeline, so one retried that fails again stays silent, and not one that
-  passes, runs or is canceled. Not an approval withdrawn (the user's own push can reset them),
-  "Reviewed by others", approvals on others' merge requests, the thread count alone, nor "State
-  unknown". Several news about one merge request in one check are one toast, joined by " · "
-  ("Approved by Bob · No open threads", "Bob commented · Pipeline failed", the pipeline last), so
-  nothing is recorded without being said; a comment's toast leaves out "No open threads", which it
-  covers. Someone else's hidden Draft going "To re-check" is recorded silently, when it leaves Draft
-  (it isn't read before). One that appears in a known project says what already happened to it
-  ("Opened by Bob · To re-check"), like its comments. [pipeline] The user's own actions never alert
-  (but a pipeline they started does); comments on others' merge requests only get the dot (spec).
-  Toast title is the merge request's title, the text adds its project and !iid; info kind,
-  auto-hide, close button, like agent toasts. One toast per merge request, keyed by it, so a newer
-  alert replaces the older; more than three merge requests in one poll make one summary toast
-  instead ("N merge requests have news"), so a return from offline is one toast. [UX agent]
+  a Draft no longer being one ("Ready for review, out of Draft", with the dot until opened), and on
+  the user's own merge requests, Drafts included, any non-system note by someone else, replies
+  included ("<name> commented", or "N new comments" since the user last read it). A review moving on
+  alerts too: someone else approved the user's ("Approved by <name>", "Approved by 2" for several
+  new ones) or resolved its last open thread ("No open threads", only when GitLab says who resolved
+  the last one), and someone else's went "To re-check", once until the user reviews again. Once
+  more, also once per review, when all the user's threads are dealt with: "All your threads are
+  dealt with" ("Your thread is dealt with" for one), in place of "To re-check" when one check finds
+  both, which uses up both alerts. Threads reopened then resolved again stay silent until the user
+  reviews again. [UX agent] The pipeline of one of the user's failing alerts too ("Pipeline
+  failed"), whoever started it, the user's own push included; once per pipeline, so one retried that
+  fails again stays silent, and not one that passes, runs or is canceled. Not an approval withdrawn
+  (the user's own push can reset them), "Reviewed by others", approvals on others' merge requests,
+  the thread count alone, nor "State unknown". Several news about one merge request in one check are
+  one toast, joined by " · " ("Approved by Bob · No open threads", "Bob commented · Pipeline
+  failed", the pipeline last), so nothing is recorded without being said; a comment's toast leaves
+  out "No open threads", which it covers. Someone else's hidden Draft going "To re-check" is
+  recorded silently, when it leaves Draft (it isn't read before). One that appears in a known
+  project says what already happened to it ("Opened by Bob · To re-check"), like its comments.
+  [pipeline] The user's own actions never alert (but a pipeline they started does); comments on
+  others' merge requests only get the dot (spec). Toast title is the merge request's title, the text
+  adds its project and !iid; info kind, auto-hide, close button, like agent toasts. One toast per
+  merge request, keyed by it, so a newer alert replaces the older; more than three merge requests in
+  one poll make one summary toast instead ("N merge requests have news"), so a return from offline
+  is one toast. [UX agent]
 - **"Only notify me of merge requests I review"** (off: every subscriber is a reviewer): on, others'
   merge requests alert and remind only when the user is an assigned reviewer; the user's own notify
   as before, and one with no reviewer assigned doesn't notify, which the setting says. Lists and
@@ -600,44 +628,57 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   and after the icon in the title bar button, whose tooltip says it in words. Status, so the
   notifications switch doesn't hide it and the window title's "(N)" stays tabs only. "To re-check"
   counts as something new (a push leaves no note, so a saved unseen mark sets its dot, cleared like
-  it: opened, marked read, or a newer note by the user), and so does a failed pipeline, with the
-  same mark; approvals and "No open threads" don't, as they ask nothing of the user [pipeline].
-  Cleared per merge request like the dot, never by just showing the page, so count and dots agree.
-  Rejected: reopening the row by itself when news arrives (it brings back a row the user closed).
-  [UX agent]
+  it: opened, marked read, or a newer review by the user), so do all their threads being dealt with,
+  and so does a failed pipeline, with the same mark; approvals and "No open threads" don't, as they
+  ask nothing of the user [pipeline]. Cleared per merge request like the dot, never by just showing
+  the page, so count and dots agree. Rejected: reopening the row by itself when news arrives (it
+  brings back a row the user closed). [UX agent]
 - **Reminders are toasts like alerts**, sharing their per-merge-request key, click and summary rule;
   the text after project and !iid starts with "Reminder:" and names the reason with a coarse age,
-  fixed when shown: "no review yet, ready for 3 d"; "your turn, <name> commented 2 d ago"; "<author>
-  replied (or pushed) 1 d ago, N threads still open". In one poll an alert beats a reminder for the
-  same merge request (the reminder counts as given); a summary including reminders says "N merge
-  requests have news or reminders". Only reminders of this user (the app knows no other subscriber).
-  [UX agent] With "Only notify me of merge requests I review" on, one about someone else's merge
-  request the user isn't a reviewer of is skipped entirely: no toast, clock, snooze words or count,
-  and not recorded as given, so it comes at the next check once the switch is off. [user] Clocks and
-  snooze words showing follow the switch at once, both ways; a saved snooze or stop is kept.
-  [pipeline]
-- **A reminder repeats while its reason holds**: due once the reason has lasted the first
-  delay, measured from GitLab's time of the event that started it (ready for review: creation
-  or the last "marked as ready" note; your turn: while the page shows "threads to address" for the user's own merge request, since
-  the earliest reviewer note still unanswered in those threads [pipeline]; threads open: the
-  author's last reply or push), then again every "Remind again every" after it was last given. A
-  new reason or start is a new state (what Snooze and Stop reminding key on). Checked
-  only at polls, no timer of its own; one due while the app was closed comes once at the next
-  poll. Drafts never remind, and becoming one drops a due reminder. Opening the merge request,
-  Mark as read or M takes it out of the count until the next repeat; showing a toast doesn't.
-  The last time given is kept in merge_requests.json, re-read before reminding like alerts.
-  A project's first sight reminds too, through the summary toast: what is stuck is the point.
-  [UX agent]
-- **Reminder settings**: a "Reminders" group after the subscriptions in Settings → Merge
-  Requests: a "Reminders" switch, on by default, then "Remind after" and "Remind again every",
-  sliders in whole hours (1 to a week, a day by default each). The page switch off disables the
-  Reminders switch too (value kept), like the subscription rows; either switch off disables the
-  sliders. [pipeline] Off: no reminder toasts, clocks or counts. Sliders, like Check every,
-  over a preset dropdown. [UX agent]
+  fixed when shown: "no review yet, ready for 3 d", or "not reviewed by you yet, ready for 3 d" when
+  others did; "your turn, <name> commented 2 d ago"; "<author> replied (or pushed) 1 d ago, N
+  threads still open", from the author's first move since the user's last review, so its age says
+  how long it waits. In one poll an alert beats a reminder for the same merge request (the reminder
+  counts as given); a summary including reminders says "N merge requests have news or reminders".
+  Only reminders of this user (the app knows no other subscriber). [UX agent] With "Only notify me
+  of merge requests I review" on, one about someone else's merge request the user isn't a reviewer
+  of is skipped entirely: no toast, clock, snooze words or count, and not recorded as given, so it
+  comes at the next check once the switch is off. [user] Clocks and snooze words showing follow the
+  switch at once, both ways; a saved snooze or stop is kept. [pipeline]
+- **A reminder repeats while its reason holds**: due once the reason has lasted the first delay,
+  measured from GitLab's time of the event that started it (ready for review: creation or the last
+  "marked as ready" note, until anyone reviews it, or until the user does when they are an assigned
+  reviewer, others' reviews then changing its words but not its start, snooze or stop; your turn:
+  while the page shows "threads to address" for the user's own merge request, since the earliest
+  reviewer note still unanswered in those threads [pipeline]; threads open: the author's first push
+  or reply that makes it "To re-check", so pushing often neither delays it nor ends a snooze or
+  stop), then again every "Remind again every" after it was last given. A new reason or start is a
+  new state (what Snooze and Stop reminding key on). Checked only at polls, no timer of its own; one
+  due while the app was closed comes once at the next poll. Drafts never remind, and becoming one
+  drops a due reminder. Opening the merge request, Mark as read or M takes it out of the count until
+  the next repeat; showing a toast doesn't. The last time given is kept in merge_requests.json,
+  re-read before reminding like alerts. A project's first sight reminds too, through the summary
+  toast: what is stuck is the point. [UX agent]
+- **Reminder settings**: a "Reminders" group after Reviewers in Settings → Merge Requests: a
+  "Reminders" switch, on by default, then "Remind after" and "Remind again every", sliders in whole
+  hours (1 to a week, a day by default each). The page switch off disables the Reminders switch too
+  (value kept), like the subscription rows; either switch off disables the sliders. [pipeline] Off:
+  no reminder toasts, clocks or counts. Sliders, like Check every, over a preset dropdown. [UX
+  agent]
 - **"Show reviewers", "List merge requests I review first" and "Only notify me of merge requests I
   review"**: a "Reviewers" group between the subscriptions and Reminders in Settings → Merge
   Requests, with these three independent switches, off by default, disabled with the page switch off
   (values kept). [user] [pipeline: the group and its place]
+- **"Ignore comments from" is one text field of usernames, separated by commas**, empty by default,
+  after "Check every" in Subscribed projects (it changes what is read, not only the alerts),
+  disabled with the page switch off (value kept). Rejected: a list with × like the subscriptions,
+  long to build for a few names typed once. Whole usernames, any case, an "@" in front allowed, no
+  wildcards; the user's own is without effect. Their comments count nowhere: states, thread counts,
+  alerts, dots, reminders. A thread they started is left out too unless someone besides them and the
+  author wrote in it; then it counts as that person's. Their approval still shows and alerts, as it
+  moves the merge, but isn't a review. Pushes, resolved threads and merge requests of theirs count
+  as anyone's. A change checks at once, reading everything again; comments ignored are recorded as
+  alerted, so removing a name brings no old toast (a dot may come back). [UX agent]
 - **Snooze and Stop reminding live on the row, not the toast**: the right-click menu adds a
   "Snooze" submenu (1 hour, 4 hours, 1 day, 1 week) and "Stop reminding" on a row whose current
   state was reminded at least once, and the page keys S (the same presets as a menu at the
@@ -659,17 +700,16 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   menu then add "Resume reminders" and X toggles a stop, which is the undo (no undo toast);
   resuming lets the usual timing decide at the next poll. Hidden while Reminders is off.
   [UX agent]
-- **Agent prompts are set for the four states where the next move is the user's**, not for
-  all seven: Mine "N threads to address", To review "Waiting for review", "To re-check" and
-  "Reviewed by others" (keyed by section and state, so Mine's own "Waiting for review" has
-  none); the passive states and "State unknown" never offer a run. An "Agent prompts" group
-  after Reminders in Settings → Merge Requests: one "Run with" dropdown for all prompts
-  (Claude Code or Copilot CLI, Claude Code by default; prompts are agent syntax, so one per
-  prompt adds nothing), then one single-line text row per state titled with its label text,
-  its description naming the section, its placeholder an example using the variables. The
-  group description lists `{iid}`, `{url}`, `{project}`, `{branch}` and says empty means
-  no action. Single-line because a line break would submit early. Disabled with the page
-  switch off, values kept, like the subscriptions. [UX agent]
+- **Agent prompts are set for the four states where the next move is the user's**, not for all of
+  them: Mine "N threads to address", To review "Waiting for review", "To re-check" and "Reviewed by
+  others" (keyed by section and state, so Mine's own "Waiting for review" has none); the passive
+  states and "State unknown" never offer a run. An "Agent prompts" group after Reminders in Settings
+  → Merge Requests: one "Run with" dropdown for all prompts (Claude Code or Copilot CLI, Claude Code
+  by default; prompts are agent syntax, so one per prompt adds nothing), then one single-line text
+  row per state titled with its label text, its description naming the section, its placeholder an
+  example using the variables. The group description lists `{iid}`, `{url}`, `{project}`, `{branch}`
+  and says empty means no action. Single-line because a line break would submit early. Disabled with
+  the page switch off, values kept, like the subscriptions. [UX agent]
 - **Running it**: the row menu adds "Run <filled-in prompt>" after Copy link, only when that
   state's prompt is set, cut with an ellipsis at the end when long (the start names the
   command); A runs it on the selected row and does nothing when there is none, as M does

@@ -17,8 +17,9 @@
 //! requests I review" ([`NotifyScope`]) leaves the others' out of the alerts and reminders.
 //! One poll asks for the user, then each project's list, a few at a time, then the
 //! discussions, diff versions and approvals of the merge requests whose `updated_at` changed
-//! since they were read (their review states and approvers), a few at a time, then the pipeline
-//! of each of the user's own (for its alert only); a failed read keeps what was last read.
+//! since they were read, of the user's own and of those where a thread the user wrote in is open
+//! (their review states and approvers), a few at a time, then the pipeline of each of the
+//! user's own (for its alert only); a failed read keeps what was last read.
 //! A rejected token stops polling until the URL or the token changes or the user refreshes;
 //! a 429 waits for its `Retry-After`.
 
@@ -855,7 +856,7 @@ async fn poll_lists(target: &Target, fetch: &Fetch, cx: &AsyncApp) -> PollOutcom
     })
 }
 
-/// The merge requests of the lists just read whose activity changed since it was read.
+/// The merge requests of the lists just read whose activity to read ([`Board::stale_reviews`]).
 fn stale_reviews(
     user_id: u64,
     projects: &[(Project, Result<Vec<MergeRequest>, Failure>)],

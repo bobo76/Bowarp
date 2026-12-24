@@ -1104,6 +1104,133 @@ fn a_hidden_draft_never_alerts_to_recheck() {
     assert_eq!(toasts(&mut state, BOB, moved), ["To re-check"]);
 }
 
+/// A thread of `notes` (author, time) that can be resolved, open or resolved by Bob at a time.
+fn users_thread(notes: &[(u64, i64)], resolved_at: Option<i64>) -> Thread {
+    Thread {
+        notes: activity(notes).notes().cloned().collect(),
+        ..bobs_thread(resolved_at.map(|at| (at, Some(BOB))))
+    }
+}
+
+/// Ada's two threads, written in at 300: each open, or resolved by Bob at a time.
+fn two_threads(resolved: [Option<i64>; 2], pushes: &[i64]) -> Activity {
+    Activity {
+        pushes: pushes.to_vec(),
+        ..threads(resolved.map(|at| users_thread(&[(ADA, 300)], at)).to_vec())
+    }
+}
+
+const ALL_DEALT_WITH: &str = "All your threads are dealt with";
+
+#[test]
+fn threads_dealt_with_after_a_first_push_alert_a_second_time_with_a_dot() {
+    let mut state = known_one(BOB, two_threads([None, None], &[]));
+    let first = two_threads([Some(400), None], &[400]);
+    assert_eq!(toasts(&mut state, BOB, first), ["To re-check"]);
+    state.mark_read(URL, (APP, 1), 450);
+    let pushed = two_threads([Some(400), None], &[400, 500]);
+    assert!(toasts(&mut state, BOB, pushed).is_empty(), "every push");
+    let all = || two_threads([Some(400), Some(600)], &[400, 500]);
+    assert_eq!(toasts(&mut state, BOB, all()), [ALL_DEALT_WITH]);
+    assert!(dot(&state, BOB, &all()));
+    assert!(toasts(&mut state, BOB, all()).is_empty(), "once");
+    state.mark_read(URL, (APP, 1), 650);
+    assert!(!dot(&state, BOB, &all()));
+}
+
+#[test]
+fn threads_only_resolved_alert_once_for_both() {
+    let mut state = known_one(BOB, two_threads([None, None], &[]));
+    let some = two_threads([Some(400), None], &[]);
+    assert!(toasts(&mut state, BOB, some).is_empty(), "some of them");
+    let all = two_threads([Some(400), Some(500)], &[]);
+    assert_eq!(toasts(&mut state, BOB, all), [ALL_DEALT_WITH]);
+    let pushed = two_threads([Some(400), Some(500)], &[600]);
+    assert!(
+        toasts(&mut state, BOB, pushed).is_empty(),
+        "To re-check is used up"
+    );
+}
+
+#[test]
+fn a_first_push_that_deals_with_the_only_thread_makes_one_alert() {
+    let one = |resolved_at, pushes: &[i64]| Activity {
+        pushes: pushes.to_vec(),
+        ..threads(vec![users_thread(&[(ADA, 300)], resolved_at)])
+    };
+    let mut state = known_one(BOB, one(None, &[]));
+    assert_eq!(
+        toasts(&mut state, BOB, one(Some(400), &[390])),
+        ["Your thread is dealt with"]
+    );
+    assert!(toasts(&mut state, BOB, one(Some(400), &[390, 500])).is_empty());
+}
+
+#[test]
+fn threads_reopened_then_resolved_again_wait_for_the_users_next_note() {
+    let mut state = known_one(BOB, two_threads([None, None], &[]));
+    toasts(&mut state, BOB, two_threads([Some(400), Some(400)], &[]));
+    toasts(&mut state, BOB, two_threads([Some(400), None], &[]));
+    let again = two_threads([Some(400), Some(500)], &[]);
+    assert!(toasts(&mut state, BOB, again).is_empty());
+    let noted = |resolved_at| {
+        let new = users_thread(&[(ADA, 600)], resolved_at);
+        threads(vec![users_thread(&[(ADA, 300)], Some(500)), new])
+    };
+    assert!(toasts(&mut state, BOB, noted(None)).is_empty());
+    assert_eq!(toasts(&mut state, BOB, noted(Some(700))), [ALL_DEALT_WITH]);
+}
+
+#[test]
+fn threads_the_user_resolved_last_record_nothing() {
+    let resolved_by = |user| {
+        let by_user = Thread {
+            resolved_by: Some(user),
+            ..users_thread(&[(ADA, 300)], Some(500))
+        };
+        threads(vec![by_user])
+    };
+    let mut state = known_one(BOB, two_threads([None, None], &[]));
+    let before = state.clone();
+    assert!(toasts(&mut state, BOB, resolved_by(ADA)).is_empty());
+    assert_eq!(state, before);
+    let by_bob = toasts(&mut state, BOB, resolved_by(BOB));
+    assert_eq!(by_bob, ["Your thread is dealt with"]);
+}
+
+#[test]
+fn a_hidden_drafts_threads_dealt_with_are_only_recorded() {
+    let mut state = known_one(BOB, two_threads([None, None], &[]));
+    let draft = polled(vec![request(APP, 1, BOB, true)], Vec::new());
+    assert!(check(&mut state, &draft).is_empty());
+    let all = || two_threads([Some(400), Some(400)], &[]);
+    let ready = poll_one(BOB, all());
+    assert_eq!(check(&mut state, &ready), [AlertKind::ReadyForReview]);
+    assert!(toasts(&mut state, BOB, all()).is_empty());
+}
+
+/// Merge request !1 as an older version's file kept it: without the threads dealt with, "To
+/// re-check" never alerted.
+fn without_dealt_with() -> SeenState {
+    let entry = r#"{"alerted":200,"read":200,"rechecked":0}"#;
+    let text = format!(r#"{{"instances":{{"{URL}":{{"projects":{{"10":{{"1":{entry}}}}}}}}}}}"#);
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn an_older_file_records_threads_dealt_with_silently_but_a_push_still_alerts() {
+    let mut state = without_dealt_with();
+    let resolved = two_threads([Some(400), Some(400)], &[]);
+    assert!(toasts(&mut state, BOB, resolved.clone()).is_empty());
+    assert!(!dot(&state, BOB, &resolved));
+    let seen = state.seen(URL, (APP, 1)).unwrap();
+    assert_eq!((seen.rechecked, seen.dealt_with), (Some(300), Some(300)));
+    let mut state = without_dealt_with();
+    let pushed = || two_threads([Some(400), Some(400)], &[500]);
+    assert_eq!(toasts(&mut state, BOB, pushed()), ["To re-check"]);
+    assert!(toasts(&mut state, BOB, pushed()).is_empty(), "both used up");
+}
+
 #[test]
 fn a_projects_first_check_records_where_reviews_stand_silently() {
     let resolved = threads(vec![bobs_thread(None)]);
@@ -1129,6 +1256,10 @@ fn a_merge_request_appearing_in_a_known_project_alerts_what_already_happened() {
         toasts(&mut state, BOB, pushed),
         ["Opened by User 2 · To re-check"]
     );
+    let mut state = known(Vec::new(), Vec::new());
+    let resolved = two_threads([Some(400), Some(400)], &[]);
+    let opened = format!("Opened by User 2 · {ALL_DEALT_WITH}");
+    assert_eq!(toasts(&mut state, BOB, resolved), [opened]);
 }
 
 #[test]
@@ -1169,7 +1300,7 @@ fn a_file_without_the_review_or_with_an_unknown_one_records_it_silently() {
     let entries = [
         r#"{"alerted":200,"read":200}"#,
         r#"{"alerted":200,"read":200,"approvers":"x","open_threads":{},"rechecked":[1],
-            "unseen_news":"y","failed_pipeline":-1,"reviewer":"z"}"#,
+            "dealt_with":{},"unseen_news":"y","failed_pipeline":-1,"reviewer":"z"}"#,
     ];
     for entry in entries {
         let text =
@@ -1196,7 +1327,7 @@ fn the_review_is_kept_in_the_file() {
     toasts(&mut state, BOB, discussed(&[(ADA, 300)], &[400]));
     let text = serde_json::to_string(&state).unwrap();
     assert!(
-        text.contains(r#""rechecked":300,"unseen_news":300"#),
+        text.contains(r#""rechecked":300,"dealt_with":0,"unseen_news":300"#),
         "{text}"
     );
     assert_eq!(serde_json::from_str::<SeenState>(&text).unwrap(), state);
