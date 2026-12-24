@@ -678,7 +678,29 @@ fn notification_groups() -> Vec<SettingGroup> {
             )
             .keywords(["toast", "notification", "agent", "alert", "popup"]),
         ),
+        SettingGroup::new()
+            .title("System notifications")
+            .item(system_merge_requests_row()),
     ]
+}
+
+/// "Merge request notifications" (disabled while the Merge Requests page's switch is off).
+fn system_merge_requests_row() -> SettingItem {
+    gated_switch_row(
+        "Merge request notifications",
+        "Also send merge request alerts and reminders to the system's notifications while the \
+         window isn't active, so you see them from another app. They show merge request titles, \
+         on the lock screen too if your system does. The system must allow notifications from \
+         Agent Workspace.",
+        SettingsField::new(
+            |settings| settings.system_merge_request_notifications.is_on(),
+            |settings, value| {
+                settings.system_merge_request_notifications = FeatureSwitch::new(value);
+            },
+        ),
+        settings_file::merge_requests_page,
+    )
+    .keywords(["gitlab", "merge", "desktop", "windows", "toast"])
 }
 
 /// Command history, its two dependent switches, and the actions that delete what it kept.

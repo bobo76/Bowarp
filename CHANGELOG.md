@@ -89,6 +89,10 @@ omitted unless they affect how the app is used.
   background is no longer lost. Toasts raised in the background stay until shortly after you come
   back to the window.
 
+- Merge Requests: alerts and reminders can also go to the system's notifications while the window
+  isn't active, so you see them from another app (Settings → Notifications → Merge request
+  notifications, off by default).
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

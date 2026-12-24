@@ -15,9 +15,6 @@ On the Merge Requests page, to shorten the wait between the steps of a review.
 
 #### C. Reacting to alerts
 
-- **Add a switch for system notifications of merge request alerts and reminders** (off by default),
-  so they are seen from another app. It adds to the in-app toasts and never flashes the taskbar
-  (docs/ux-decisions.md "Merge Requests page").
 - **Run the agent from the alert's toast**: a "Run" button when a prompt is set for the merge
   request's state, doing what A does on its row; a click elsewhere still shows the page.
 - **Add a setting to run the agent in a separate git worktree**, so uncommitted work in the

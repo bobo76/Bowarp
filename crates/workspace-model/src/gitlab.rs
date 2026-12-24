@@ -3,6 +3,7 @@
 //! is in `connection`, project subscriptions in `projects`.
 
 pub mod agent_prompt;
+pub mod alert_notice;
 pub mod approvals;
 pub mod connection;
 pub mod ignored_users;

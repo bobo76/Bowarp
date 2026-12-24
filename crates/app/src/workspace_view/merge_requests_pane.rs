@@ -1,7 +1,7 @@
 //! The Merge Requests page's place in the workspace: shown in place of the selected tab like
 //! the Git and settings pages (the three take turns), with its row in the sidebar while open,
-//! the toasts of the merge request alerts and reminders, and the count of merge requests with
-//! something new or a reminder not seen on the row and the title-bar button
+//! the toasts and system notifications of the merge request alerts and reminders, and the count
+//! of merge requests with something new or a reminder not seen on the row and the title-bar button
 //! (docs/ux-decisions.md "Merge Requests page").
 
 use std::collections::HashMap;
@@ -10,17 +10,17 @@ use std::path::PathBuf;
 use std::sync::Weak;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::notification::{Notification, NotificationDelivery};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, Selectable, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, IntoElement,
     ParentElement, SharedString, Subscription, Window, prelude::FluentBuilder,
 };
 use term_core::{LaunchSpec, SessionKind};
+use workspace_model::AgentId;
 use workspace_model::gitlab::agent_prompt::{AgentRun, RunProblem};
 use workspace_model::gitlab::review_state::Key;
-use workspace_model::gitlab::seen::{self, Alert};
-use workspace_model::{AgentId, ToastKind};
+use workspace_model::gitlab::seen;
 
 use super::{ToggleMergeRequestsPage, WorkspaceView};
 use crate::assets::PULL_REQUEST_ICON;
@@ -62,13 +62,13 @@ pub(super) struct MergeRequestsPane {
     /// The working trees (their top folders) a run checks its branch out in, or asks about it:
     /// each held by its [`checkout`], so it is free however that ends.
     checkouts: HashMap<PathBuf, Weak<()>>,
-    /// The alert toasts raised while the window was inactive.
+    /// The alerts' toasts and system notifications raised while the window was inactive.
     background_toasts: BackgroundToasts,
     /// Follows the window becoming active or inactive (`follow_window_activation`).
     _activation: Option<Subscription>,
 }
 
-/// Keys the alert toasts: one per merge request, one summary.
+/// Keys the alerts' toasts and system notifications: one per merge request, one summary.
 struct MergeRequestAlert;
 
 impl MergeRequestsPane {
@@ -247,64 +247,6 @@ impl WorkspaceView {
         }
     }
 
-    /// Toast the poller's new alerts and reminders, one per merge request or one summary for
-    /// more than [`seen::MAX_TOASTS`]; none while the page shows in the active window or in-app
-    /// notifications are off (held back for good).
-    fn show_merge_request_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (polls, alerts) = merge_request_poller::alerts(cx);
-        if polls == self.merge_requests.alerts_seen {
-            return;
-        }
-        self.merge_requests.alerts_seen = polls;
-        let shows = settings_file::notifications(cx).shows(ToastKind::MergeRequestAlert);
-        let page_in_view = self.merge_requests.shown && window.is_window_active();
-        if page_in_view || !shows {
-            return;
-        }
-        self.toast_merge_request_alerts(&alerts, window, cx);
-    }
-
-    /// One toast per merge request, or one summary for more than [`seen::MAX_TOASTS`].
-    fn toast_merge_request_alerts(
-        &mut self,
-        alerts: &[Alert],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if alerts.len() > seen::MAX_TOASTS {
-            let summary = Notification::info(seen::summary_text(alerts));
-            self.push_merge_request_toast(summary, None, window, cx);
-            return;
-        }
-        for alert in alerts.iter() {
-            let toast = Notification::info(alert.text()).title(alert.title.clone());
-            self.push_merge_request_toast(toast, Some(alert.key), window, cx);
-        }
-    }
-
-    /// Push merge request `key`'s alert toast, or the summary without one. Its click shows the
-    /// page, with `key` selected.
-    fn push_merge_request_toast(
-        &mut self,
-        toast: Notification,
-        key: Option<Key>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let workspace = cx.entity().downgrade();
-        let id = key.map_or(SUMMARY_ID.into(), alert_id);
-        let toast = toast
-            .id1::<MergeRequestAlert>(id.clone())
-            .delivery(NotificationDelivery::InApp)
-            .on_click(move |_, window, cx| {
-                let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.show_merge_request(key, window, cx);
-                });
-            });
-        let toast = self.keep_toast_while_inactive(toast, id, window, cx);
-        window.push_notification(toast, cx);
-    }
-
     /// Show the page, with merge request `key` selected while it is listed.
     fn show_merge_request(
         &mut self,
@@ -459,11 +401,13 @@ fn alert_id((project_id, iid): Key) -> ElementId {
     ElementId::Name(format!("merge-request-alert-{project_id}-{iid}").into())
 }
 
-/// Close merge request `key`'s toast, if one shows (its reminders snoozed or stopped).
+/// Close merge request `key`'s toast and system notification, if they show (its reminders snoozed
+/// or stopped).
 pub(crate) fn close_merge_request_toast(key: Key, window: &mut Window, cx: &mut App) {
     window.remove_notification1::<MergeRequestAlert>(alert_id(key), cx);
 }
 
+mod alert_notifications;
 mod background_toasts;
 mod checkout;
 mod folder_run;
