@@ -768,9 +768,10 @@ don't change the review state.
 States in Mine: "N threads to address" (open threads where you didn't write last),
 "Waiting for review" (nobody else wrote yet), "Waiting on reviewers" (you answered in every open
 thread), "No open threads". In To review: "Waiting for review" (nobody but the author wrote yet),
-"To re-check" (the author pushed, or answered in a thread you wrote in, since your last comment),
-"Waiting on author" (you commented, nothing since), "Reviewed by others" (others commented, you
-didn't). "State unknown" means its comments couldn't be read; it is read again at the next check.
+"To re-check" (since your last comment, the author pushed or answered in a thread you wrote in, or
+all the threads you wrote in were resolved, by anyone, or answered by the author), "Waiting on
+author" (you commented, nothing since), "Reviewed by others" (others commented, you didn't).
+"State unknown" means its comments couldn't be read; it is read again at the next check.
 The first state of each section and "To re-check" stand out in color. Each section lists first the
 project whose merge request waits on you most (ties by path), and in each project what waits on you
 first, then the longest waiting (least recently updated). With **List merge requests I review
@@ -822,9 +823,10 @@ The lists are checked every few minutes (**Check every**, Settings → Merge Req
 thread, from the app's start, whether the page shows or not; never while the switch is off, no URL
 or token is set, or no project is subscribed. Refresh restarts the interval, and when GitLab answers
 "too many requests" the next check waits as long as it asks. A merge request's comments, pushes (for
-its state) and approvals are read again only once it was updated since the last check; your own
-merge requests are read at every check, with their pipeline. The stored token is read once per run:
-at the app's start while the switch is on and a project is subscribed (on Linux a locked keyring
+its state) and approvals are read again only once it was updated since the last check; those where a
+thread you wrote in is open are read at every check, and so are your own merge requests, with their
+pipeline. The stored token is read once per run: at the app's start while the switch is on and a
+project is subscribed (on Linux a locked keyring
 asks to unlock then), else the first time the page or the Merge Requests settings page shows.
 
 Checks alert you with a toast (title: the merge request's title; text: its project and !iid and what
@@ -834,9 +836,14 @@ included ("Name commented", or "N new comments" since you last opened it), appro
 by Name", or "Approved by 2") or resolved its last open thread ("No open threads"); the pipeline of
 one of yours failed ("Pipeline failed", once per pipeline, also one your own push started); or the
 author of someone else's pushed, or answered in a thread you wrote in, after your last comment ("To
-re-check", once until you comment again). Your own actions never alert otherwise, nor do comments
-and approvals on others' merge requests, or an approval withdrawn. One toast per merge request (a
-newer alert replaces it), saying all that happened since the last check ("Approved by Name · No open
+re-check", once until you comment again); or all the threads you wrote in on someone else's are
+resolved, by anyone, or answered by the author ("All your threads are dealt with", or "Your
+thread is dealt with", also once until you comment again, and not when you resolved the last one
+yourself). When one check finds both, only the second is said, and a later push stays silent. Your
+own actions never alert otherwise, nor do comments and approvals on others' merge requests, or an
+approval withdrawn.
+One toast per merge request (a newer alert replaces it), saying all that happened since the last
+check ("Approved by Name · No open
 threads", "Name commented · Pipeline failed"; a comment's leaves out "No open threads"); more than
 three in one check make one "N merge requests have news" toast. Clicking a toast shows the page with
 that merge request selected (the page alone once it left the list); it doesn't count as opening it.
@@ -887,8 +894,9 @@ The Merge Requests row (while it is open) and the title bar button show how many
 requests have something new or a reminder due you haven't seen, as a green check and a number (the
 button's tooltip says it in words): someone else's merge request you haven't opened since it
 appeared, one with a comment or reply by someone else since you last opened it, yours and others'
-alike, one that went "To re-check" or one of yours whose pipeline failed since then, or one with an
-alarm clock. It counts each merge request once, whatever the number of comments, and isn't hidden by
+alike, one that went "To re-check" or where all the threads you wrote in were dealt with since then,
+one of yours whose pipeline failed since then, or one with an alarm clock. It counts each merge
+request once, whatever the number of comments, and isn't hidden by
 In-app notifications nor added to the window title. Opening a merge request (click, Enter or Open in
 browser), Mark as read or writing a comment on it takes it out of the count, as does snoozing or
 stopping a reminder-only one; just showing the page doesn't. Nothing new counts at a project's first

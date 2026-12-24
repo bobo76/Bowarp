@@ -86,12 +86,10 @@ fn your_turn(request: &MergeRequest, activity: &Activity, user_id: u64) -> Optio
 
 /// When the notes after the user's last one in `thread` began; none when the user wrote last.
 fn unanswered_since(thread: &Thread, user_id: u64) -> Option<i64> {
-    let after_user = thread
-        .notes
-        .iter()
-        .rposition(|note| note.author_id == user_id)
-        .map_or(0, |last| last + 1);
-    thread.notes.get(after_user).map(|note| note.created)
+    thread
+        .notes_after_last_by(user_id)
+        .first()
+        .map(|note| note.created)
 }
 
 /// The author moved after the user's last note, and a thread the user wrote in is open: since

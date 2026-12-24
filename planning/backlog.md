@@ -16,12 +16,6 @@ A (the review loop), B (merging), C (reacting to alerts).
 
 #### A. Review loop
 
-- **Alert again when the author has dealt with all your threads**, not only at their first push.
-  Today "To re-check" alerts once per note of the user (`to_recheck` in
-  `workspace-model/src/gitlab/seen.rs`), so fixes made in two rounds stay silent the second time.
-  Alert a second time once every thread the user wrote in is resolved or was last answered by the
-  author, also when they only resolved threads (today it stays "Waiting on author"); not at every
-  push.
 - **Show how many of your threads are resolved** on a To review row ("To re-check · 3 of 5
   resolved"), counting the resolvable threads the user wrote in.
 - **Keep reminding when the author pushes often.** Each push restarts "Remind after" and drops the

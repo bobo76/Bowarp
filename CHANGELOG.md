@@ -53,6 +53,10 @@ omitted unless they affect how the app is used.
 - Settings: `settings.json` may start with a byte order mark and may be a symbolic link, which
   saving keeps. On Windows, a window moved while maximized opens again on the right screen.
 
+- Merge Requests: a second alert says when all the threads you wrote in on someone else's merge
+  request are dealt with (resolved, or answered by the author), after the one for their first
+  push. It comes also when the threads were only resolved, which now shows as "To re-check".
+
 ## 0.4.20
 
 - Merge Requests: "Only notify me of merge requests I review" (Settings → Merge Requests →

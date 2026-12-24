@@ -420,7 +420,7 @@ impl Board {
     }
 
     /// The merge requests among `projects` (a poll's lists) whose activity to read for
-    /// `user_id`: those that changed since read; none when a list hit a 429.
+    /// `user_id` ([`ReviewStates::needs_reading`]); none when a list hit a 429.
     pub fn stale_reviews(
         &self,
         user_id: u64,

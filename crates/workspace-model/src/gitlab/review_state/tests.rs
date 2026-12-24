@@ -388,6 +388,82 @@ fn to_review_is_to_recheck_when_the_author_replied_in_a_thread_the_user_wrote_in
     );
 }
 
+/// A thread of `notes` resolved at `at` by `by`, as far as GitLab says.
+fn resolved(notes: &[(u64, i64)], at: Option<i64>, by: Option<u64>) -> Thread {
+    Thread {
+        resolved_at: at,
+        resolved_by: by,
+        ..thread(true, true, notes)
+    }
+}
+
+/// How many of Ada's threads on Bob's merge request were dealt with (none: not all).
+fn dealt_with(threads: Vec<Thread>) -> Option<usize> {
+    activity(threads, &[10]).threads_dealt_with(BOB, ADA)
+}
+
+#[test]
+fn threads_are_dealt_with_once_each_is_resolved_or_answered_by_the_author() {
+    let by_bob = || resolved(&[(ADA, 20)], Some(40), Some(BOB));
+    let answered = || open(&[(ADA, 21), (BOB, 41)]);
+    assert_eq!(dealt_with(vec![by_bob(), answered()]), Some(2));
+    let by_carol = resolved(&[(ADA, 20)], Some(40), Some(CAROL));
+    assert_eq!(dealt_with(vec![by_carol]), Some(1), "resolved by anyone");
+    let left = open(&[(ADA, 22), (CAROL, 42)]);
+    assert_eq!(
+        dealt_with(vec![by_bob(), left]),
+        None,
+        "a third person's answer"
+    );
+    let third_last = open(&[(ADA, 22), (BOB, 41), (CAROL, 42)]);
+    assert_eq!(
+        dealt_with(vec![third_last]),
+        Some(1),
+        "nor does it undo the author's"
+    );
+    let asked_again = open(&[(ADA, 20), (BOB, 30), (ADA, 31)]);
+    assert_eq!(dealt_with(vec![by_bob(), asked_again]), None);
+}
+
+#[test]
+fn only_resolvable_threads_the_user_wrote_in_are_dealt_with() {
+    let by_bob = || resolved(&[(ADA, 20)], Some(40), Some(BOB));
+    let ignored = || vec![comment(ADA, 21), open(&[(CAROL, 22)])];
+    assert_eq!(dealt_with(ignored()), None, "nothing to deal with");
+    let with_one = [ignored(), vec![by_bob()]].concat();
+    assert_eq!(dealt_with(with_one), Some(1));
+    let noted_later = vec![by_bob(), comment(ADA, 40)];
+    assert_eq!(
+        dealt_with(noted_later),
+        None,
+        "not after the user's last note"
+    );
+}
+
+#[test]
+fn threads_the_user_or_nobody_known_resolved_last_are_not_dealt_with() {
+    let answered = || open(&[(ADA, 20), (BOB, 40)]);
+    let with = |at, by| dealt_with(vec![answered(), resolved(&[(ADA, 20)], at, by)]);
+    assert_eq!(with(Some(41), Some(ADA)), None, "the user's last move");
+    assert_eq!(with(Some(40), Some(ADA)), None, "in the same second");
+    assert_eq!(with(Some(39), Some(ADA)), Some(2), "the author moved last");
+    assert_eq!(with(Some(30), None), None, "nobody known");
+    assert_eq!(with(None, Some(BOB)), None, "no time");
+}
+
+#[test]
+fn to_review_is_to_recheck_once_all_the_users_threads_are_resolved_without_a_push() {
+    let by_bob = || resolved(&[(ADA, 20)], Some(40), Some(BOB));
+    let one_left = vec![by_bob(), open(&[(ADA, 21)])];
+    assert_eq!(to_review(one_left, &[10]), ReviewState::WaitingOnAuthor);
+    assert_eq!(
+        to_review(vec![by_bob(), by_bob()], &[10]),
+        ReviewState::ToRecheck
+    );
+    let by_user = vec![resolved(&[(ADA, 20)], Some(40), Some(ADA))];
+    assert_eq!(to_review(by_user, &[10]), ReviewState::WaitingOnAuthor);
+}
+
 #[test]
 fn system_notes_count_for_nobody() {
     let body = r#"[{"notes":[{"author":{"id":1},"created_at":"2026-12-01T10:00:00Z",
@@ -493,6 +569,29 @@ fn my_own_merge_requests_are_read_every_poll() {
         states.needs_reading(&mine, ADA),
         "resolving a thread may leave updated_at as it was"
     );
+}
+
+#[test]
+fn others_are_read_every_poll_while_a_thread_the_user_wrote_in_is_open() {
+    let mr = request(BOB, false, "a");
+    let read_again = |thread| {
+        let mut states = ReviewStates::default();
+        read(&mut states, &mr, Ok(activity(vec![thread], &[10])));
+        states.needs_reading(&mr, ADA)
+    };
+    assert!(read_again(open(&[(ADA, 20)])));
+    assert!(!read_again(open(&[(CAROL, 20)])), "not the user's");
+    assert!(!read_again(comment(ADA, 20)), "nothing to resolve");
+    assert!(!read_again(resolved(&[(ADA, 20)], Some(40), Some(BOB))));
+    let mut states = ReviewStates::default();
+    let theirs = || Ok(activity(vec![open(&[(ADA, 20)])], &[10]));
+    read(&mut states, &mr, theirs());
+    assert!(
+        !states.needs_reading(&request(BOB, true, "a"), ADA),
+        "a Draft"
+    );
+    read(&mut states, &mr, Err(Failure::Failed("down".to_owned())));
+    assert!(states.entries[&KEY].open_thread_of_user, "kept");
 }
 
 #[test]

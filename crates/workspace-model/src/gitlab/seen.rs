@@ -2,8 +2,8 @@
 //! "Seen state" and "Alerts"): `merge_requests.json` in the config folder, per instance URL,
 //! per subscribed project, per open merge request: whether it was a Draft and the user its
 //! reviewer, the newest note alerted, where its review stood (approvers, open threads, To
-//! re-check), its last failed pipeline alerted and the time up to which the user read it (GitLab's
-//! times in seconds since 1970, never the local clock).
+//! re-check, the user's threads dealt with), its last failed pipeline alerted and the time up to
+//! which the user read it (GitLab's times in seconds since 1970, never the local clock).
 //! [`SeenState::check`] turns a good poll into alerts and moves the marks. [`SeenFile`] reads the
 //! file again before each change and writes it back (read-modify-write: a write racing another
 //! instance may lose an entry, accepted). [`SeenState::is_new`] says which merge requests have
@@ -85,6 +85,11 @@ pub struct Seen {
     #[serde(default, deserialize_with = "crate::settings::lenient")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rechecked: Option<i64>,
+    /// Someone else's: the user's note (its time) that "All your threads are dealt with" was last
+    /// alerted after (0: never), once per note of the user like `rechecked`.
+    #[serde(default, deserialize_with = "crate::settings::lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dealt_with: Option<i64>,
     /// The user's merge request: the id of the last failed pipeline alerted (0: none failed so
     /// far), so it alerts once per pipeline. None until recorded, like the review's.
     #[serde(default, deserialize_with = "crate::settings::lenient")]
@@ -127,6 +132,7 @@ impl Seen {
             approvers: mine.then(BTreeSet::new),
             open_threads: mine.then_some(false),
             rechecked: (!mine).then_some(0),
+            dealt_with: (!mine).then_some(0),
             failed_pipeline: mine.then_some(0),
             ..Self::default()
         }
@@ -219,6 +225,9 @@ pub enum AlertKind {
     NoOpenThreads,
     /// Someone else's merge request moved on after the user's last note.
     ToRecheck,
+    /// All the threads the user wrote in on someone else's merge request, that many, were dealt
+    /// with after the user's last note.
+    ThreadsDealtWith(usize),
     /// A pipeline of the user's merge request failed.
     PipelineFailed,
     /// A reminder fell due: its words ([`Reminder::text`]).
@@ -237,6 +246,8 @@ impl AlertKind {
             Self::Approvals(count) => format!("Approved by {count}"),
             Self::NoOpenThreads => ReviewState::NoOpenThreads.text(),
             Self::ToRecheck => ReviewState::ToRecheck.text(),
+            Self::ThreadsDealtWith(1) => "Your thread is dealt with".to_owned(),
+            Self::ThreadsDealtWith(_) => "All your threads are dealt with".to_owned(),
             Self::PipelineFailed => "Pipeline failed".to_owned(),
             Self::Reminder(text) => text.clone(),
         }
@@ -710,9 +721,10 @@ impl<'a> PollCheck<'a> {
         closed.then_some(AlertKind::NoOpenThreads)
     }
 
-    /// Someone else's merge request waits for the user again: once per note of the user, with
-    /// the dot. What happened while it was a Draft (hidden, its activity not read) is only
-    /// recorded, once it leaves Draft: "Ready for review" says it.
+    /// Someone else's merge request waits for the user again: once per note of the user, and once
+    /// more when all their threads are dealt with, with the dot. What happened while it was a
+    /// Draft (hidden, its activity not read) is only recorded, once it leaves Draft: "Ready for
+    /// review" says it.
     fn to_recheck(
         &self,
         request: &MergeRequest,
@@ -724,15 +736,33 @@ impl<'a> PollCheck<'a> {
             .last_note_by(self.user_id)
             .filter(|_| waits)
             .unwrap_or(0);
-        let before = seen.rechecked;
-        // The highest: the user deleting a note doesn't alert again after an older one.
-        seen.rechecked = before.max(Some(own_note));
-        let was_hidden = request.draft || seen.draft;
-        if was_hidden || before.is_none_or(|alerted| own_note <= alerted) {
+        let news = self.recheck_news(request, activity, own_note, seen);
+        if request.draft || seen.draft {
             return None;
         }
-        seen.unseen_news = Some(own_note);
-        Some(AlertKind::ToRecheck)
+        seen.unseen_news = news.as_ref().map(|_| own_note).or(seen.unseen_news);
+        news
+    }
+
+    /// What calls the user back after `own_note` (0: nothing does), recorded in `seen`: all their
+    /// threads dealt with, which covers "To re-check", else that.
+    fn recheck_news(
+        &self,
+        request: &MergeRequest,
+        activity: &Activity,
+        own_note: i64,
+        seen: &mut Seen,
+    ) -> Option<AlertKind> {
+        let threads = activity.threads_dealt_with(request.author_id, self.user_id);
+        // An older version's file: what the threads dealt with alone call back for isn't news.
+        let old_news = seen.dealt_with.is_none()
+            && !activity.author_moved_since(request.author_id, self.user_id, own_note);
+        let dealt_with = raise(&mut seen.dealt_with, threads.map_or(0, |_| own_note));
+        let recheck = raise(&mut seen.rechecked, own_note) && !old_news;
+        threads
+            .filter(|_| dealt_with)
+            .map(AlertKind::ThreadsDealtWith)
+            .or(recheck.then_some(AlertKind::ToRecheck))
     }
 
     /// The user's merge request: a note by the user reads everything before it; notes by
@@ -778,6 +808,14 @@ fn status_change(request: &MergeRequest, known: Option<&Seen>) -> Option<AlertKi
         Some(seen) if seen.draft => Some(AlertKind::ReadyForReview),
         Some(_) => None,
     }
+}
+
+/// Raise `alerted`, the user's note last alerted after, to `own_note`: whether that is news, not
+/// when nothing was recorded yet. It never goes down: the user deleting a note doesn't alert again
+/// after an older one.
+fn raise(alerted: &mut Option<i64>, own_note: i64) -> bool {
+    let before = alerted.replace(own_note.max(alerted.unwrap_or(0)));
+    before.is_some_and(|before| own_note > before)
 }
 
 fn newest_note(activity: &Activity) -> Option<i64> {

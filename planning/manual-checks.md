@@ -117,6 +117,15 @@ not what was already tested. Remove an entry once checked; a failed check become
   comment of yours clears the dot, and a push after your comment toasts again. Restart: nothing
   re-toasts; the first start after updating toasts none of the approvals already there.
 
+- Toast when all your threads are dealt with (Windows and Linux against a real GitLab with a second
+  account; tests used canned answers, nothing drove GitLab): with the page closed, write two threads
+  on the other account's merge request. It pushes: "To re-check"; it resolves one: nothing; it
+  resolves or answers the other: within one check "All your threads are dealt with", with the green
+  dot and the count. With new threads it only resolves, without a push: the row goes from "Waiting
+  on author" to "To re-check" with that toast alone, also when resolving doesn't change the update
+  time; one thread: "Your thread is dealt with". You resolving the last one: nothing. The first
+  start after updating toasts none already dealt with.
+
 - Merge request pipeline toasts (Windows and Linux against a real GitLab with CI and a `read_api`
   token; tests used canned answers, nothing drove GitLab): with the page closed, push a commit
   that fails CI to one of your merge requests (then to a Draft): within one check of its end a
