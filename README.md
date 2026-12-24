@@ -877,13 +877,14 @@ check ("Approved by Name · No open threads", "Name commented · Pipeline failed
 Ready to merge"; a comment's leaves out "No open threads"); more than three in one check make one "N
 merge requests have news" toast. Clicking a toast shows the page with that merge request selected
 (the page alone once it left the list); it doesn't count as opening it. No toast appears while the
-page shows (those alerts are not shown later) or with In-app notifications off, and none asks the
-system for attention. What was alerted and read, who approved, the last failed pipeline and whether
-yours were ready to merge are kept in `merge_requests.json` in the config folder, re-read before
-each check, so another instance mostly doesn't repeat an alert; a project seen for the first time
-(first start, newly subscribed, another GitLab URL) is recorded without alerts, and what changed
-while the app was closed or offline alerts at the next check. Writing a comment or approving marks
-everything before it read.
+page shows in the active window (those alerts are not shown later) or with In-app notifications off,
+and none asks the system for attention. A toast that comes while the window is inactive stays until
+10 seconds after you are back in it, counted again if you leave before. What was alerted and read,
+who approved, the last failed pipeline and whether yours were ready to merge are kept in
+`merge_requests.json` in the config folder, re-read before each check, so another instance mostly
+doesn't repeat an alert; a project seen for the first time (first start, newly subscribed, another
+GitLab URL) is recorded without alerts, and what changed while the app was closed or offline alerts
+at the next check. Writing a comment or approving marks everything before it read.
 
 With **Only notify me of merge requests I review** on (Settings → Merge Requests, Reviewers),
 others' merge requests alert and remind only when you are one of their reviewers on GitLab, so one
@@ -904,13 +905,14 @@ don't put it off, nor end its snooze or stop. A reminder comes once the reason h
 after**, then again every **Remind again every** while it holds, unless snoozed or stopped; Drafts
 never remind. Reminders are toasts like alerts, after the project and !iid, sharing their merge
 request's toast, click and the summary ("N merge requests have news or reminders"); in one check an
-alert wins over a reminder for the same merge request. A reminder held back (page showing, In-app
-notifications off) still counts as given. A reminder you haven't seen puts an alarm clock where the
-green dot goes (the dot wins when both apply), and on its project header when no row there has a
-dot; opening the merge request, Mark as read or M clears it until the next repeat, and snoozing or
-stopping clears it. A project seen for the first time reminds too (in the summary toast past three),
-and one that fell due while the app was closed comes once at the next check. When each merge request
-was last reminded, and its snooze or stop, is kept in `merge_requests.json`.
+alert wins over a reminder for the same merge request. A reminder held back (page showing in the
+active window, In-app notifications off) still counts as given. A reminder you haven't seen puts an
+alarm clock where the green dot goes (the dot wins when both apply), and on its project header when
+no row there has a dot; opening the merge request, Mark as read or M clears it until the next
+repeat, and snoozing or stopping clears it. A project seen for the first time reminds too (in the
+summary toast past three), and one that fell due while the app was closed comes once at the next
+check. When each merge request was last reminded, and its snooze or stop, is kept in
+`merge_requests.json`.
 
 A merge request reminded of at least once for its current reason offers, on right-click, a
 **Snooze** submenu (1 hour, 4 hours, 1 day, 1 week) and **Stop reminding**; with it selected,

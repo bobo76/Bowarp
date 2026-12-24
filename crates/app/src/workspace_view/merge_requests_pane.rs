@@ -34,6 +34,8 @@ use crate::{shortcuts, sidebar};
 const TITLE: &str = "Merge Requests";
 /// The title-bar button's element id.
 const BUTTON_ID: &str = "open-merge-requests";
+/// The summary toast's key.
+const SUMMARY_ID: &str = "merge-request-alerts";
 
 #[derive(Default)]
 pub(super) struct MergeRequestsPane {
@@ -60,6 +62,10 @@ pub(super) struct MergeRequestsPane {
     /// The working trees (their top folders) a run checks its branch out in, or asks about it:
     /// each held by its [`checkout`], so it is free however that ends.
     checkouts: HashMap<PathBuf, Weak<()>>,
+    /// The alert toasts raised while the window was inactive.
+    background_toasts: BackgroundToasts,
+    /// Follows the window becoming active or inactive (`follow_window_activation`).
+    _activation: Option<Subscription>,
 }
 
 /// Keys the alert toasts: one per merge request, one summary.
@@ -75,6 +81,8 @@ impl MergeRequestsPane {
             window,
             WorkspaceView::follow_merge_request_poller,
         );
+        let activation =
+            cx.observe_window_activation(window, WorkspaceView::follow_window_activation);
         Self {
             enabled: settings_file::merge_requests_page(cx),
             _switch: Some(switch),
@@ -82,6 +90,7 @@ impl MergeRequestsPane {
             _alerts: Some(alerts),
             new_count: merge_request_poller::new_count(cx),
             counts_reminder: merge_request_poller::counts_a_reminder(cx),
+            _activation: Some(activation),
             ..Self::default()
         }
     }
@@ -239,8 +248,8 @@ impl WorkspaceView {
     }
 
     /// Toast the poller's new alerts and reminders, one per merge request or one summary for
-    /// more than [`seen::MAX_TOASTS`]; none while the page shows or in-app notifications are
-    /// off (held back for good).
+    /// more than [`seen::MAX_TOASTS`]; none while the page shows in the active window or in-app
+    /// notifications are off (held back for good).
     fn show_merge_request_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (polls, alerts) = merge_request_poller::alerts(cx);
         if polls == self.merge_requests.alerts_seen {
@@ -248,7 +257,8 @@ impl WorkspaceView {
         }
         self.merge_requests.alerts_seen = polls;
         let shows = settings_file::notifications(cx).shows(ToastKind::MergeRequestAlert);
-        if self.merge_requests.shown || !shows {
+        let page_in_view = self.merge_requests.shown && window.is_window_active();
+        if page_in_view || !shows {
             return;
         }
         self.toast_merge_request_alerts(&alerts, window, cx);
@@ -256,41 +266,42 @@ impl WorkspaceView {
 
     /// One toast per merge request, or one summary for more than [`seen::MAX_TOASTS`].
     fn toast_merge_request_alerts(
-        &self,
+        &mut self,
         alerts: &[Alert],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if alerts.len() > seen::MAX_TOASTS {
-            let summary = Notification::info(seen::summary_text(alerts))
-                .id1::<MergeRequestAlert>("merge-request-alerts");
+            let summary = Notification::info(seen::summary_text(alerts));
             self.push_merge_request_toast(summary, None, window, cx);
             return;
         }
         for alert in alerts.iter() {
-            let toast = Notification::info(alert.text())
-                .title(alert.title.clone())
-                .id1::<MergeRequestAlert>(alert_id(alert.key));
+            let toast = Notification::info(alert.text()).title(alert.title.clone());
             self.push_merge_request_toast(toast, Some(alert.key), window, cx);
         }
     }
 
-    /// Push an alert toast whose click shows the page, with merge request `key` selected.
+    /// Push merge request `key`'s alert toast, or the summary without one. Its click shows the
+    /// page, with `key` selected.
     fn push_merge_request_toast(
-        &self,
+        &mut self,
         toast: Notification,
         key: Option<Key>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let workspace = cx.entity().downgrade();
+        let id = key.map_or(SUMMARY_ID.into(), alert_id);
         let toast = toast
+            .id1::<MergeRequestAlert>(id.clone())
             .delivery(NotificationDelivery::InApp)
             .on_click(move |_, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| {
                     workspace.show_merge_request(key, window, cx);
                 });
             });
+        let toast = self.keep_toast_while_inactive(toast, id, window, cx);
         window.push_notification(toast, cx);
     }
 
@@ -453,8 +464,10 @@ pub(crate) fn close_merge_request_toast(key: Key, window: &mut Window, cx: &mut 
     window.remove_notification1::<MergeRequestAlert>(alert_id(key), cx);
 }
 
+mod background_toasts;
 mod checkout;
 mod folder_run;
+use self::background_toasts::BackgroundToasts;
 use self::folder_run::{Branch, project_folder};
 #[cfg(test)]
 mod tests;

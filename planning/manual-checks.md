@@ -107,19 +107,25 @@ not what was already tested. Remove an entry once checked; a failed check become
   leave the states; it comments on yours: no toast, dot or reminder; it approves: the toast and
   "Approved by 1" show. Empty the field: its threads count again without an old toast.
 
-- Merge request alerts (Windows and Linux against a real GitLab with a second account; tests
-  used canned answers and injected alerts): with the page closed, the other account opens a
-  merge request in a subscribed project: within one check an info toast titled with it reads
-  "group/project !N · Opened by Name", hides by itself and has a close button; a Draft opened
-  then marked ready toasts "Ready for review, out of Draft". A comment or reply on one of your
-  merge requests toasts "Name commented", two more before you open it "3 new comments". Five
-  new merge requests at once (or after unplugging the network a while) make one "5 merge
-  requests have news" toast. Clicking a toast shows the page with that row selected and the
-  keyboard on the page (arrows move from it); with the page showing, nothing toasts; In-app
-  notifications off, nothing toasts. Opening it (click, Enter) then a new comment counts only
-  that one. Restart the app: nothing re-toasts; a newly subscribed project doesn't toast its
-  existing merge requests. `merge_requests.json` in the config folder holds the marks and loses
-  merged or closed ones.
+- Merge request alerts (Windows and Linux against a real GitLab with a second account; tests used
+  canned answers and injected alerts): with the page closed, the other account opens a merge request
+  in a subscribed project: within one check an info toast titled with it reads "group/project !N ·
+  Opened by Name", hides by itself and has a close button; a Draft opened then marked ready toasts
+  "Ready for review, out of Draft". A comment or reply on one of your merge requests toasts "Name
+  commented", two more before you open it "3 new comments". Five new merge requests at once (or
+  after unplugging the network a while) make one "5 merge requests have news" toast. Clicking a
+  toast shows the page with that row selected and the keyboard on the page (arrows move from it);
+  with the page showing in the active window, nothing toasts; In-app notifications off, nothing
+  toasts. Opening it (click, Enter) then a new comment counts only that one. Restart the app:
+  nothing re-toasts; a newly subscribed project doesn't toast its existing merge requests.
+  `merge_requests.json` in the config folder holds the marks and loses merged or closed ones.
+
+- Merge request toasts of an inactive window (Windows and Linux against a real GitLab with a second
+  account; gpui tests checked when they show and hide with injected alerts): with the Merge Requests
+  page showing and another app in front, the other account opens a merge request: its toast shows
+  and stays. One click on it both activates the window and selects the row. Again with a second one,
+  but come back with the taskbar or Alt+Tab: the toast hides about 10 seconds later. The same with
+  the window minimized while the merge request is opened.
 
 - Merge request review toasts (Windows and Linux against a real GitLab with a second account;
   tests used canned answers, nothing drove GitLab): with the page closed, the other account

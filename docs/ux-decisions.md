@@ -629,12 +629,13 @@ Rejected: whole-window glass (contrast loss), translucent cell colors (agent UIs
   list), like an agent toast selecting its tab; it doesn't count as opening it, Enter then
   does. Rejected: opening the browser from a toast (an unexpected app switch, and the page
   shows the state around it). [UX agent]
-- **Gating**: the "In-app notifications" switch gates the toasts, reminders' too; no toast
-  while the page shows (its rows update); alerts held back this way are not shown later, and a
-  reminder held back counts as given (its row mark shows it). No window
-  attention request: a merge request is never blocking like a waiting agent, and polls
-  would flash the taskbar for hours. Each poll re-reads merge_requests.json before alerting,
-  so a second instance mostly finds the alert taken; a duplicate from a race is accepted.
+- **Gating**: the "In-app notifications" switch gates the toasts, reminders' too; no toast while the
+  page shows in the active window (its rows update); alerts held back this way are not shown later,
+  and a reminder held back counts as given (its row mark shows it). A toast raised while the window
+  is inactive stays until shortly after it is active again: nothing flashes for it, so hiding on
+  time would lose it. No window attention request: a merge request is never blocking like a waiting
+  agent, and polls would flash the taskbar for hours. Each poll re-reads merge_requests.json before
+  alerting, so a second instance mostly finds the alert taken; a duplicate from a race is accepted.
   [UX agent]
 - **Count**: the number of merge requests with something new or a reminder not yet seen (the dot's
   and the clock's rows, once per merge request), not of alerts, shown as the group-summary chip

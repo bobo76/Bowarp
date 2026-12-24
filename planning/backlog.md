@@ -15,9 +15,6 @@ On the Merge Requests page, to shorten the wait between the steps of a review.
 
 #### C. Reacting to alerts
 
-- **Show an alert that comes while the page is open but the app is in the background.** Today it is
-  dropped for good whenever the page shows (`show_merge_request_alerts` in
-  `workspace_view/merge_requests_pane.rs`): hold it back only while the window is active too.
 - **Add a switch for system notifications of merge request alerts and reminders** (off by default),
   so they are seen from another app. It adds to the in-app toasts and never flashes the taskbar
   (docs/ux-decisions.md "Merge Requests page").
