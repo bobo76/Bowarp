@@ -849,7 +849,6 @@ fn commands_run_in_the_tab_folder_rank_first_in_suggestion_and_popup(
     assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// A character typed but not on screen yet isn't in the command line the popup replaces.
 /// A shell tab at its prompt with the popup open after "x" was typed, which doesn't show: the
 /// shell runs `script` then.
 #[cfg(unix)]
@@ -949,6 +948,20 @@ fn a_key_after_a_pick_that_waits_drops_it(cx: &mut gpui_kit::TestAppContext) {
     view.update(cx, |view, cx| {
         view.handle_history_key(&Keystroke::parse("enter").unwrap(), cx);
         view.handle_history_key(&Keystroke::parse("up").unwrap(), cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.history_popup.is_some()));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn another_chip_after_a_pick_that_waits_drops_it(cx: &mut gpui_kit::TestAppContext) {
+    let view = popup_over_unshown_text("sleep 5", cx);
+    view.update(cx, |view, cx| {
+        view.handle_history_key(&Keystroke::parse("enter").unwrap(), cx);
+        view.select_history_chip(HistoryScope::All, cx);
     });
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));

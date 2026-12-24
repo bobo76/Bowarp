@@ -6,6 +6,10 @@ const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 /// Ends a device control string (8-bit C1 form).
 const STRING_TERMINATOR: u8 = 0x9c;
+/// The most bytes kept: a program may never end its sequence. Far longer than a link or a title.
+const MAX_KEPT: usize = 1024 * 1024;
+/// Starts an operating system command with no number, which terminals ignore.
+const IGNORED_COMMAND: &[u8] = b"\x1b];";
 
 /// Where `vte`'s parser is, as far as telling when a sequence ends needs it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,10 +33,13 @@ enum State {
 pub(crate) struct Unfinished {
     state: State,
     bytes: Vec<u8>,
+    /// The sequence is longer than `MAX_KEPT`: no more of it is kept.
+    too_long: bool,
 }
 
 impl Unfinished {
-    /// The bytes since the last finished sequence or character.
+    /// The bytes since the last finished sequence or character; of one longer than `MAX_KEPT`,
+    /// enough for a parser to skip the rest.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -59,18 +66,38 @@ impl Unfinished {
     fn advance(&mut self, byte: u8) {
         // An escape ends whatever came before it, a string included.
         if byte == ESC {
-            self.bytes.clear();
+            self.clear();
             self.bytes.push(byte);
             self.state = State::Escape;
             return;
         }
         let next = self.next_state(byte);
         if next == State::Ground {
-            self.bytes.clear();
+            self.clear();
         } else if !self.runs_at_once(byte) {
-            self.bytes.push(byte);
+            self.keep(byte);
         }
         self.state = next;
+    }
+
+    fn clear(&mut self) {
+        self.bytes.clear();
+        self.too_long = false;
+    }
+
+    fn keep(&mut self, byte: u8) {
+        if self.too_long {
+            return;
+        }
+        if self.bytes.len() < MAX_KEPT {
+            self.bytes.push(byte);
+            return;
+        }
+        self.too_long = true;
+        // With its middle missing, the command would set a wrong title or clipboard.
+        if self.state == State::Osc {
+            self.bytes = IGNORED_COMMAND.to_vec();
+        }
     }
 
     /// A control character inside a sequence takes effect at once: it is not part of it.
@@ -163,5 +190,19 @@ mod tests {
         ] {
             assert_eq!(unfinished(output), end, "{output:?}");
         }
+    }
+
+    #[test]
+    fn a_sequence_that_never_ends_is_kept_up_to_a_limit() {
+        let endless = |start: &[u8]| [start, &vec![b'a'; MAX_KEPT + 10]].concat();
+        for start in [&b"\x1b_"[..], b"\x1bPq"] {
+            let output = endless(start);
+            assert_eq!(unfinished(&output), output[..MAX_KEPT]);
+        }
+        let command = endless(b"\x1b]52;c;");
+        assert_eq!(unfinished(&command), IGNORED_COMMAND);
+        // What comes after it is kept again.
+        let next = [&command[..], b"\x07\x1b]0;ti"].concat();
+        assert_eq!(unfinished(&next), b"\x1b]0;ti");
     }
 }

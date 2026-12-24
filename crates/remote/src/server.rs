@@ -47,7 +47,7 @@ pub struct Server {
 #[derive(Default)]
 struct Inner {
     sessions: Mutex<HashMap<u64, Arc<Hosted>>>,
-    session_ids: SessionIds,
+    session_counter: SessionCounter,
     next_client: AtomicU64,
     connections: AtomicUsize,
     /// When the last connection ended or the last session was closed.
@@ -60,9 +60,9 @@ struct Inner {
 /// Gives each session its id. A client that lost its connection asks for its session by id, maybe
 /// from a server started since: the ids start at a random place, so that they are not those of
 /// another session there.
-struct SessionIds(AtomicU64);
+struct SessionCounter(AtomicU64);
 
-impl SessionIds {
+impl SessionCounter {
     /// How many places there are to start at, and how far apart: short enough to be typed in
     /// `agentws-server show <id>`.
     const STARTS: u64 = 1_000_000;
@@ -73,7 +73,7 @@ impl SessionIds {
     }
 }
 
-impl Default for SessionIds {
+impl Default for SessionCounter {
     fn default() -> Self {
         // The standard library's only source of randomness: each state has its own keys.
         let random = RandomState::new().build_hasher().finish();
@@ -575,7 +575,7 @@ impl Server {
             return Err(io::Error::other("the server is stopping"));
         }
         let launch = launch_spec(spec)?;
-        let id = self.inner.session_ids.next();
+        let id = self.inner.session_counter.next();
         let fanout = Arc::new(Mutex::new(Fanout {
             mirror: Mirror::new(size, Arc::new(|_| {})),
             clients: HashMap::new(),

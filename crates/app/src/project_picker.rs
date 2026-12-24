@@ -304,12 +304,9 @@ impl ListDelegate for ProjectDelegate {
         let (url, project) = (self.url.clone(), project.clone());
         let subscriptions = &settings_file::settings(cx).gitlab_subscriptions;
         let shown = subscriptions.is_subscribed(&url, project.id);
-        if !shown {
-            merge_request_poller::subscribe(&url, project, cx);
-            return;
+        match shown {
+            true => merge_request_poller::unsubscribe(&url, project.id, cx),
+            false => merge_request_poller::subscribe(&url, project, cx),
         }
-        settings_file::update(cx, |settings| {
-            settings.gitlab_subscriptions.remove(&url, project.id)
-        });
     }
 }
