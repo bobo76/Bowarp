@@ -29,18 +29,29 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = spec.cwd.clone();
         let retry = spec.clone();
         let failed =
             move |workspace: &mut Self, error, window: &mut Window, cx: &mut Context<Self>| {
-                if !workspace.tabs.is_empty() {
-                    workspace.warn_start_error(&error, window, cx);
-                    return;
-                }
-                workspace.last_closed_folder = folder;
-                workspace.show_start_failure(error, Some(retry), window, cx);
+                workspace.report_start_failure(error, retry, window, cx);
             };
         self.start_with_fallback(spec, failed, window, cx);
+    }
+
+    /// Say why `retry` didn't start: in a toast when the window has a tab, else in the empty
+    /// state, whose launchers then open in its folder.
+    fn report_start_failure(
+        &mut self,
+        error: StartError,
+        retry: LaunchSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.tabs.is_empty() {
+            self.warn_start_error(&error, window, cx);
+            return;
+        }
+        self.last_closed_folder = retry.cwd.clone();
+        self.show_start_failure(error, Some(retry), window, cx);
     }
 
     /// Show `error` in the empty state (the window has no tab) and give it the keyboard.
@@ -117,12 +128,17 @@ impl WorkspaceView {
         else {
             return;
         };
-        let failed = |workspace: &mut Self, latest, _: &mut Window, cx: &mut Context<Self>| {
-            if let Some(failure) = &mut workspace.start_failure {
+        let retry = spec.clone();
+        let failed =
+            move |workspace: &mut Self, latest, window: &mut Window, cx: &mut Context<Self>| {
+                let Some(failure) = &mut workspace.start_failure else {
+                    // Another tab opened meanwhile, which cleared the error shown.
+                    workspace.report_start_failure(latest, retry, window, cx);
+                    return;
+                };
                 failure.error.retry_failed(latest);
                 cx.notify();
-            }
-        };
+            };
         self.start_with_fallback(spec, failed, window, cx);
     }
 

@@ -244,3 +244,56 @@ fn a_restarted_tab_keeps_its_ended_session_until_the_next_one_runs(
     assert_ne!(view(&h), ended);
     assert_eq!(tab_ids(&h), [id]);
 }
+
+#[gpui::test]
+fn a_failed_tab_kept_for_its_unsaved_edits_can_be_restarted(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = harness("start-unsaved", cx);
+    h.open_dirty_viewer();
+    let spec = missing(&h);
+    open(&mut h, spec);
+    let id = tab_ids(&h)[1];
+    // As if the file had been opened beside the tab still starting.
+    let workspace = h.workspace.clone();
+    workspace.update(&mut h.cx, |workspace, _| {
+        workspace.tabs[1].viewer = workspace.tabs[0].viewer.take();
+    });
+    h.cx.run_until_parked();
+    assert!(h.cx.update(|window, cx| window.has_active_dialog(cx)));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+
+    assert_eq!(tab_ids(&h).len(), 2, "cancelled: the tab stays");
+    workspace.read_with(&h.cx, |workspace, cx| {
+        assert!(!workspace.tabs[1].view.read(cx).is_starting());
+        assert!(workspace.can_restart(id, cx));
+    });
+}
+
+#[gpui::test]
+fn a_retry_that_fails_after_another_tab_opened_says_so(cx: &mut gpui_kit::TestAppContext) {
+    let mut h = harness("start-retry", cx);
+    close(&mut h, 0);
+    let workspace = h.workspace.clone();
+    // An agent, which has no fallback shell.
+    let mut spec = missing(&h);
+    spec.kind = SessionKind::Agent(workspace_model::agents::CLAUDE);
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| w.open_first_tab(spec, window, cx));
+    });
+    h.cx.run_until_parked();
+    assert_eq!(toasts(&mut h.cx), 0, "the empty state says why");
+
+    h.cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.retry_start(window, cx);
+            // What another tab opening meanwhile does.
+            workspace.forget_empty_state();
+        });
+    });
+    starts_succeed(&mut h);
+    let shell = missing(&h);
+    open(&mut h, shell);
+    h.cx.run_until_parked();
+    assert_eq!(tab_ids(&h).len(), 1, "only the other tab is left");
+    assert_eq!(toasts(&mut h.cx), 1, "the failed retry is told");
+}

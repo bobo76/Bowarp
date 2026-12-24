@@ -413,7 +413,7 @@ fn sync(cx: &mut App) {
     follow_reminders_switch(cx);
     follow_notify_scope(cx);
     follow_review_order(cx);
-    forget_changed_subscriptions(cx);
+    forget_unsubscribed(cx);
     let wanted = wanted(cx);
     let current = cx
         .try_global::<MergeRequestPoller>()
@@ -478,11 +478,28 @@ struct Subscribed {
     projects: BTreeSet<u64>,
 }
 
+/// Subscribe to `project` of `url`, as the user asked here. What `merge_requests.json` has of it
+/// goes: another instance that didn't know it was unsubscribed may have put it back.
+pub fn subscribe(url: &str, project: Project, cx: &mut App) {
+    let id = project.id;
+    let mut added = false;
+    settings_file::update(cx, |settings| {
+        let subscriptions = &mut settings.gitlab_subscriptions;
+        added = !subscriptions.is_subscribed(url, id);
+        subscriptions.subscribe(url, project);
+    });
+    if added {
+        change_seen_on(url.into(), cx, move |seen, url| {
+            seen.forget_projects(url, &[id])
+        });
+    }
+}
+
 /// Projects unsubscribed since the last look: what was seen of them leaves
 /// `merge_requests.json` (another instance's checks may not know they went, so no check does
-/// it). So does what is there of the projects newly subscribed: such an instance may have put it
-/// back.
-fn forget_changed_subscriptions(cx: &mut App) {
+/// it). Not of those newly subscribed: another instance may have subscribed to them long before
+/// this one read the settings again, and its user's marks and snoozes are there ([`subscribe`]).
+fn forget_unsubscribed(cx: &mut App) {
     let settings = settings_file::settings(cx);
     let url = settings.gitlab_url.as_str();
     let projects = settings.gitlab_subscriptions.projects(url);
@@ -496,18 +513,16 @@ fn forget_changed_subscriptions(cx: &mut App) {
     if before.as_ref() == Some(&subscribed) {
         return;
     }
-    let changed: Vec<u64> = before
+    let gone: Vec<u64> = before
         .filter(|before| before.url == subscribed.url)
-        .map(|before| &before.projects ^ &subscribed.projects)
+        .map(|before| &before.projects - &subscribed.projects)
         .unwrap_or_default()
         .into_iter()
         .collect();
     let url = subscribed.url.clone();
     poller_mut(cx).subscribed = Some(subscribed);
-    if !changed.is_empty() {
-        change_seen_on(url, cx, move |seen, url| {
-            seen.forget_projects(url, &changed)
-        });
+    if !gone.is_empty() {
+        change_seen_on(url, cx, move |seen, url| seen.forget_projects(url, &gone));
     }
 }
 

@@ -21,7 +21,7 @@ use workspace_model::gitlab::connection::{self, HttpOutcome, TestResult};
 use workspace_model::gitlab::projects::{self, Project, ProjectQuery};
 
 use crate::gitlab_connection::{self, Fetch};
-use crate::{gitlab_token, settings_file};
+use crate::{gitlab_token, merge_request_poller, settings_file};
 
 #[cfg(test)]
 mod tests;
@@ -304,9 +304,12 @@ impl ListDelegate for ProjectDelegate {
         let (url, project) = (self.url.clone(), project.clone());
         let subscriptions = &settings_file::settings(cx).gitlab_subscriptions;
         let shown = subscriptions.is_subscribed(&url, project.id);
-        settings_file::update(cx, |settings| match shown {
-            true => settings.gitlab_subscriptions.remove(&url, project.id),
-            false => settings.gitlab_subscriptions.subscribe(&url, project),
+        if !shown {
+            merge_request_poller::subscribe(&url, project, cx);
+            return;
+        }
+        settings_file::update(cx, |settings| {
+            settings.gitlab_subscriptions.remove(&url, project.id)
         });
     }
 }

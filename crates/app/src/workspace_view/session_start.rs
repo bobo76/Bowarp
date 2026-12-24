@@ -150,8 +150,11 @@ impl WorkspaceView {
             self.select_tab(before, window, cx);
             self.focus_after_close(window, cx);
         }
-        // A file opened beside it meanwhile may have unsaved edits.
+        // A file opened beside it meanwhile may have unsaved edits: the tab stays when the user
+        // cancels the question.
         if let Some(index) = self.tab_index(tab_id) {
+            let view = self.tabs[index].view.clone();
+            view.update(cx, |view, cx| view.program_not_started(cx));
             self.close_tab_checking_edits(index, window, cx);
         }
     }

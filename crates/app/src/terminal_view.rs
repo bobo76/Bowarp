@@ -1282,6 +1282,19 @@ impl TerminalView {
 
     fn on_exited(&mut self, code: Option<i32>, cx: &mut Context<Self>) {
         self.notify_exit(code, cx);
+        self.end_process(code, cx);
+        if self.resume_failed(code) {
+            cx.emit(ResumeFailed);
+            return;
+        }
+        // A failed agent keeps its last screen, so its error can be read.
+        if self.kind().has_shell_fallback() && code == Some(0) {
+            cx.emit(AgentExited);
+        }
+    }
+
+    /// No program runs in the tab from now on.
+    fn end_process(&mut self, code: Option<i32>, cx: &mut Context<Self>) {
         self.process = ProcessState::Exited(code);
         let had = self.restartable_command().is_some();
         self.running_command = None;
@@ -1294,14 +1307,6 @@ impl TerminalView {
         }
         self.subagents.clear();
         cx.emit(TabChanged);
-        if self.resume_failed(code) {
-            cx.emit(ResumeFailed);
-            return;
-        }
-        // A failed agent keeps its last screen, so its error can be read.
-        if self.kind().has_shell_fallback() && code == Some(0) {
-            cx.emit(AgentExited);
-        }
     }
 
     /// Tell the sidebar once the running command has run for [`RUNNING_AFTER`], when its status

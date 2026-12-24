@@ -1282,9 +1282,26 @@ fn subscribing_forgets_what_another_instance_kept_of_the_project(cx: &mut TestAp
         &path(3),
         list(&[merge_request(1, 2, false), merge_request(2, 2, false)]),
     );
+    cx.update(|cx| subscribe(URL, project(3), cx));
+    cx.run_until_parked();
+    assert_eq!((raised(cx).0, count(cx)), (1, 0), "only the first alert");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// This instance reads the settings again long after another one subscribed to the project.
+#[gpui::test]
+fn a_subscription_made_in_another_instance_keeps_what_it_saw(cx: &mut TestAppContext) {
+    let server = setup(cx, &[3]);
+    let dir = count_one(cx, &server, "count-subscribed-elsewhere");
+    let file = dir.join("merge_requests.json");
+    let kept = std::fs::read(&file).unwrap();
+    update_settings(cx, |settings| settings.gitlab_subscriptions.remove(URL, 3));
+    assert_eq!(count(cx), 0);
+    std::fs::write(&file, kept).unwrap();
+
     update_settings(cx, |settings| {
         settings.gitlab_subscriptions.subscribe(URL, project(3))
     });
-    assert_eq!((raised(cx).0, count(cx)), (1, 0), "only the first alert");
+    assert_eq!(count(cx), 1, "still not opened");
     let _ = std::fs::remove_dir_all(&dir);
 }

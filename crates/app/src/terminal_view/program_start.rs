@@ -99,6 +99,14 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// The program could not start: the tab, if it stays, is as one whose program exited, so it
+    /// can be restarted.
+    pub fn program_not_started(&mut self, cx: &mut Context<Self>) {
+        self.starting = None;
+        self.end_process(None, cx);
+        cx.notify();
+    }
+
     pub(crate) fn is_starting(&self) -> bool {
         self.starting.is_some()
     }
