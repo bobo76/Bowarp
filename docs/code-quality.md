@@ -127,6 +127,11 @@ benches too. Variants:
 `.github/workflows/ubuntu.yml` and `windows.yml` build, test and package the app on pushes to
 `main`, `v*` tags and pull requests; a tag also publishes a GitHub release.
 
+The release build (`linux-build`, `windows-build`) and the tests (`linux-test`, `windows-test`)
+run as parallel jobs, and a release needs both. Tests run in debug on every branch: `main` fills
+the dependency cache pull requests restore, so both must use the same profile, and release tests
+are slow to link (thin LTO, one codegen unit).
+
 `ubuntu.yml` also runs three quality jobs:
 
 | Job | Command |
@@ -135,12 +140,12 @@ benches too. Variants:
 | `fmt` | `cargo fmt --all --check` |
 | `deny` | `cargo deny check advisories bans licenses sources`, configured by `deny.toml` |
 
-The `build` and `release` jobs do not depend on them, so the binaries and the release are
+The build, test and `release` jobs do not depend on them, so the binaries and the release are
 produced whether they pass or not. A failure shows as a red check on the pull request; making a
 job a required check in branch protection turns it into a gate, with no workflow change.
 
 Ubuntu alone is enough unless `#[cfg(windows)]` code needs linting too. Rejected: a Clippy step
-with `continue-on-error: true` inside the `build` job, which keeps the job green so failures go
+with `continue-on-error: true` inside the build job, which keeps the job green so failures go
 unnoticed in the log, and lengthens the build (Clippy cannot reuse the release build).
 
 Run the same checks locally before pushing:

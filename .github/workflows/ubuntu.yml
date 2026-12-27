@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its outdated run; main and tag runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Pull requests that only change documentation skip the jobs below (scripts/ci-code-changed.sh).
   changes:
@@ -40,12 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install GPUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libvulkan-dev libwayland-dev \
-            libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libssl-dev clang cmake zsh
+      - uses: ./.github/actions/install-gpui-deps
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -64,16 +64,6 @@ jobs:
             exit 1
           fi
 
-      # Branches reuse the release dependencies for speed; main keeps debug
-      # assertions and overflow checks.
-      - name: Test (release)
-        if: github.ref != 'refs/heads/main'
-        run: cargo test --release --workspace --locked
-
-      - name: Test (debug)
-        if: github.ref == 'refs/heads/main'
-        run: cargo test --workspace --locked
-
       - name: Package
         run: |
           name=agent-workspace-linux-x64
@@ -88,6 +78,24 @@ jobs:
           path: agent-workspace-linux-x64.tar.gz
           archive: false
 
+  # Debug on every branch: keeps debug assertions and overflow checks, and pull requests reuse the
+  # dependencies cached by main.
+  linux-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/install-gpui-deps
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Test
+        run: cargo test --workspace --locked
+
   clippy:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -95,12 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install GPUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libvulkan-dev libwayland-dev \
-            libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libssl-dev clang cmake
+      - uses: ./.github/actions/install-gpui-deps
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with: { components: clippy }
@@ -136,7 +139,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: linux-build
+    needs: [linux-build, linux-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

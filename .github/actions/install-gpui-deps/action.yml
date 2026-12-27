@@ -1,0 +1,12 @@
+name: Install GPUI build dependencies
+description: Ubuntu packages needed to build the app, and zsh for the shell integration tests.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential pkg-config libvulkan-dev libwayland-dev \
+          libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+          libssl-dev clang cmake zsh
