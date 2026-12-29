@@ -71,8 +71,8 @@ gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] 
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-registry = "0.6"
-windows-sys = { version = "0.61", features = [
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_System_ProcessStatus",
