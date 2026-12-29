@@ -90,7 +90,7 @@ features = ["keychain"]
 
 # The Secret Service over zbus (pure Rust, no libdbus to install).
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies.zbus-secret-service-keyring-store]
-version = "1"
+version = "2"
 features = ["crypto-rust"]
 
 [target.'cfg(unix)'.dependencies]
