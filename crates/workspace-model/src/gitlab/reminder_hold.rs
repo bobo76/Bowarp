@@ -102,7 +102,11 @@ fn until_format(ahead: i64) -> &'static str {
 fn local_time(time: i64, zone: &TimeZone, format: &str) -> String {
     Timestamp::from_second(time).map_or_else(
         |_| String::new(),
-        |time| time.to_zoned(zone.clone()).strftime(format).to_string(),
+        |time| {
+            time.to_zoned_datetime(zone.clone())
+                .strftime(format)
+                .to_string()
+        },
     )
 }
 
