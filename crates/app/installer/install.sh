@@ -21,8 +21,13 @@ refresh_caches() {
   if command -v update-desktop-database > /dev/null; then
     update-desktop-database -q "$data_home/applications" || true
   fi
-  if command -v gtk-update-icon-cache > /dev/null && [[ -f "$icon_root/index.theme" ]]; then
-    gtk-update-icon-cache -q -t "$icon_root" || true
+  # A cache that predates our icons hides them. Touching the folder marks it outdated, and -t
+  # rebuilds it without an index.theme, which the per-user folder usually lacks.
+  if [[ -d "$icon_root" ]]; then
+    touch "$icon_root"
+  fi
+  if [[ -f "$icon_root/icon-theme.cache" ]] && command -v gtk-update-icon-cache > /dev/null; then
+    gtk-update-icon-cache -q -f -t "$icon_root" || true
   fi
 }
 
