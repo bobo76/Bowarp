@@ -5,6 +5,9 @@ omitted unless they affect how the app is used.
 
 ## Unreleased
 
+- Linux installer: the app's icon shows even when another app left an outdated icon cache; the
+  desktop showed a gear instead.
+
 ## 0.4.21
 
 - Startup and new tabs: the window opens without waiting for the saved tabs' programs, which start
