@@ -830,7 +830,7 @@ async fn poll(
     }
     let (time, zone) = cx
         .background_spawn(async {
-            let now = jiff::Zoned::now();
+            let now = jiff::ZonedDateTime::now();
             (
                 now.strftime(UPDATED_FORMAT).to_string(),
                 now.time_zone().clone(),
